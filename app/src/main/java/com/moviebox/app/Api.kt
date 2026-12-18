@@ -57,7 +57,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.5 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.6 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -219,7 +219,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.5 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.6 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -297,6 +297,14 @@ object Api {
         val ratingParam = if (minRating > 0) "&vote_average.gte=$minRating&vote_count.gte=100" else ""
         val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=popularity.desc" +
             genreParam + yearParam + ratingParam) ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
+    }
+    /** کشف TMDB با پارامترهای آماده (ژانر، زبان، سال، مدت و…) */
+    fun tmdbDiscoverParams(key: String, isTv: Boolean, params: String): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val type = if (isTv) "tv" else "movie"
+        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=popularity.desc&vote_count.gte=50" + params) ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
     }
