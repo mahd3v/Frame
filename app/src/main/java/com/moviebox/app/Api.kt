@@ -66,7 +66,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.8 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.9 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -228,7 +228,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.8 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.9 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -367,53 +367,76 @@ object Api {
         .thenByDescending { if (it.quality.contains("دوبله")) 1 else 0 }
         .thenByDescending { it.seeds }
 
+    /** یک بار پرسیدن یک منبع داخلی و تبدیل streamهایش به Source. */
+    private fun fetchBuiltInSource(base: String, type: String, id: String): List<Source> {
+        val out = mutableListOf<Source>()
+        val s = get("$base/stream/$type/$id.json") ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("streams") }.getOrNull() ?: return emptyList()
+        var taken = 0
+        for (i in 0 until arr.length()) {
+            if (taken >= 40) break
+            val st = arr.optJSONObject(i) ?: continue
+            val url = st.optString("url")
+            val hash = st.optString("infoHash")
+            // ورودی‌های externalUrl (مثل دونیت) منبع پخش نیستند
+            if (st.optString("externalUrl").isNotBlank() && url.isBlank() && hash.isBlank()) continue
+            if (url.isBlank() && hash.isBlank()) continue
+            val name = st.optString("name").replace("\n", " ")
+            val title = st.optString("title").ifBlank { st.optString("description") }
+            val text = "$name $title $url"
+            val baseQuality = when {
+                text.contains("2160p") || text.contains("4k", true) -> "2160p"
+                text.contains("1080p") -> "1080p"
+                text.contains("720p") -> "720p"
+                text.contains("480p") -> "480p"
+                else -> if (url.isNotBlank()) "مستقیم" else "SD"
+            }
+            val lang = when {
+                text.contains("دوبله") || text.contains("Dubbed", true) || text.contains("/DUB/") -> " • دوبله"
+                text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس"
+                else -> ""
+            }
+            val quality = baseQuality + lang
+            val size = Regex("💾\\s*([0-9.]+\\s*[GM]B)").find(title)?.groupValues?.get(1) ?: ""
+            val seeds = Regex("👤\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val headers = mutableMapOf<String, String>()
+            val reqH = st.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")
+                ?.optJSONObject("request")
+            reqH?.keys()?.forEach { k -> headers[k] = reqH.optString(k) }
+            out += Source(
+                name = title.lineSequence().firstOrNull()?.ifBlank { name } ?: name,
+                quality = quality, size = size, seeds = seeds, peers = 0,
+                magnet = if (hash.isNotBlank()) magnet(hash, title) else "",
+                provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
+            )
+            taken++
+        }
+        return out
+    }
+
     fun builtInStreams(imdb: String, isTv: Boolean, season: Int = 0, episode: Int = 0): List<Source> {
         if (imdb.isBlank()) return emptyList()
         val id = if (isTv) "$imdb:$season:$episode" else imdb
         val type = if (isTv) "series" else "movie"
         val out = mutableListOf<Source>()
-        for (base in Prefs.builtInSources) {
-            val s = get("$base/stream/$type/$id.json") ?: continue
-            val arr = runCatching { JSONObject(s).optJSONArray("streams") }.getOrNull() ?: continue
-            var taken = 0
-            for (i in 0 until arr.length()) {
-                if (taken >= 40) break
-                val st = arr.optJSONObject(i) ?: continue
-                val url = st.optString("url")
-                val hash = st.optString("infoHash")
-                // ورودی‌های externalUrl (مثل دونیت) منبع پخش نیستند
-                if (st.optString("externalUrl").isNotBlank() && url.isBlank() && hash.isBlank()) continue
-                if (url.isBlank() && hash.isBlank()) continue
-                val name = st.optString("name").replace("\n", " ")
-                val title = st.optString("title").ifBlank { st.optString("description") }
-                val text = "$name $title $url"
-                val baseQuality = when {
-                    text.contains("2160p") || text.contains("4k", true) -> "2160p"
-                    text.contains("1080p") -> "1080p"
-                    text.contains("720p") -> "720p"
-                    text.contains("480p") -> "480p"
-                    else -> if (url.isNotBlank()) "مستقیم" else "SD"
+        for ((index, base) in Prefs.builtInSources.withIndex()) {
+            // منبع اول (پخش مستقیم فارسی) گاهی با پاسخ موفق ولی stream خالی برمی‌گردد و
+            // تلاش دوباره معمولاً جواب می‌دهد؛ پس فقط برای همان منبع تا ۳ بار تلاش می‌کنیم
+            // و به محض پیدا شدن منبع مستقیم می‌ایستیم. بقیه منبع‌ها یک بار پرسیده می‌شوند.
+            val maxAttempts = if (index == 0) 3 else 1
+            var best: List<Source> = emptyList()
+            for (attempt in 1..maxAttempts) {
+                val fetched = fetchBuiltInSource(base, type, id)
+                if (fetched.any { it.isDirect }) { best = fetched; break }
+                // اگر هیچ تلاشی مستقیم نداد، کامل‌ترین پاسخ (مثلاً تورنتی) نگه داشته می‌شود
+                if (fetched.size > best.size) best = fetched
+                if (attempt < maxAttempts) {
+                    try { Thread.sleep(700) } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt(); break
+                    }
                 }
-                val lang = when {
-                    text.contains("دوبله") || text.contains("Dubbed", true) || text.contains("/DUB/") -> " • دوبله"
-                    text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس"
-                    else -> ""
-                }
-                val quality = baseQuality + lang
-                val size = Regex("💾\\s*([0-9.]+\\s*[GM]B)").find(title)?.groupValues?.get(1) ?: ""
-                val seeds = Regex("👤\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val headers = mutableMapOf<String, String>()
-                val reqH = st.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")
-                    ?.optJSONObject("request")
-                reqH?.keys()?.forEach { k -> headers[k] = reqH.optString(k) }
-                out += Source(
-                    name = title.lineSequence().firstOrNull()?.ifBlank { name } ?: name,
-                    quality = quality, size = size, seeds = seeds, peers = 0,
-                    magnet = if (hash.isNotBlank()) magnet(hash, title) else "",
-                    provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
-                )
-                taken++
             }
+            out += best
         }
         // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر
         return out.sortedWith(sourceOrder)
