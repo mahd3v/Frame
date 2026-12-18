@@ -83,7 +83,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/4.8 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/5.0 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -231,12 +231,7 @@ object Api {
             val hash = t.optString("info_hash")
             if (hash.isBlank() || hash.all { it == '0' }) continue
             val name = t.optString("name")
-            val quality = when {
-                name.contains("2160p") || name.contains("4K", true) -> "2160p"
-                name.contains("1080p") -> "1080p"
-                name.contains("720p") -> "720p"
-                else -> "SD"
-            }
+            val quality = qualityFrom(name) ?: "SD"
             out += Source(
                 name = name, quality = quality, size = humanSize(t.optLong("size")),
                 seeds = t.optString("seeders").toIntOrNull() ?: 0,
@@ -286,7 +281,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/4.8 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/5.0 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -534,10 +529,7 @@ object Api {
                 if (t.optString("season").toIntOrNull() != season) continue
                 if (t.optString("episode").toIntOrNull() != episode) continue
                 val name = t.optString("filename")
-                val quality = when {
-                    name.contains("2160p") -> "2160p"; name.contains("1080p") -> "1080p"
-                    name.contains("720p") -> "720p"; else -> "SD"
-                }
+                val quality = qualityFrom(name) ?: "SD"
                 out += Source(name, quality, humanSize(t.optLong("size_bytes")),
                     t.optInt("seeds"), t.optInt("peers"),
                     t.optString("magnet_url").ifBlank { magnet(t.optString("hash"), name) }, "EZTV")
@@ -552,16 +544,73 @@ object Api {
      * stream با url مستقیم (HLS/MP4، بدون تورنت) اول، stream با infoHash از مسیر تورنت.
      * {base}/stream/movie/{imdb}.json یا {base}/stream/series/{imdb}:{season}:{episode}.json
      */
-    /** مستقیم‌ها اول (کیفیت بالاتر و دوبله جلوتر)، بعد تورنتی‌ها با سیدر بیشتر */
+    /**
+     * کیفیت واقعی از نام فایل/عنوان خوانده می‌شود، نه از نام برند منبع:
+     * «4KHDHub 1080p» و فایل «...1080p...4kHdHub.com.mkv» باید 1080p باشند،
+     * نه به‌خاطر «4K» داخل نام برند 2160p. اول کیفیت صریح مثل 1080p در
+     * متن‌های اولویت‌دار (نام فایل، عنوان، توضیح، لینک، نام منبع) پیدا می‌شود؛
+     * فقط اگر هیچ‌کدام کیفیت صریح نداشت، 4K/UHD مستقل حساب می‌شود.
+     */
+    private fun explicitQuality(text: String): String? =
+        Regex("""(?i)(?<![0-9])(2160|1440|1080|720|576|480|360)p(?![0-9])""")
+            .find(text)?.groupValues?.get(1)?.let { "${it}p" }
+
+    private fun standalone4k(text: String): Boolean {
+        // نام برندها و پسوندهای فایل که 4K جزئی از آن‌هاست حذف شوند
+        val cleaned = text.replace(
+            Regex("""(?i)4khdhub|hdhub4u|ds4k|4khd"""), " ")
+        return Regex("""(?i)(?<![A-Za-z0-9])(4K|UHD)(?![A-Za-z0-9])""").containsMatchIn(cleaned)
+    }
+
+    fun qualityFrom(vararg texts: String): String? {
+        for (text in texts) explicitQuality(text)?.let { return it }
+        for (text in texts) if (standalone4k(text)) return "2160p"
+        return null
+    }
+
+    private fun sizeBytes(size: String): Long {
+        val m = Regex("""(?i)([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|GiB|MiB)""").find(size) ?: return Long.MAX_VALUE
+        val value = m.groupValues[1].toDoubleOrNull() ?: return Long.MAX_VALUE
+        val mult = if (m.groupValues[2].startsWith("G", true)) 1073741824.0 else 1048576.0
+        return (value * mult).toLong()
+    }
+
+    /** مستقیم‌ها اول (کیفیت بالاتر و دوبله جلوتر)، بعد تورنتی‌ها با سیدر بیشتر؛
+     *  بین هم‌کیفیت‌ها فایل کوچک‌تر جلوتر است تا پخش راحت‌تر شروع شود. */
     val sourceOrder: Comparator<Source> = compareByDescending<Source> { it.isDirect }
         .thenByDescending {
             when {
-                it.quality.contains("2160p") -> 4; it.quality.contains("1080p") -> 3
+                it.quality.contains("2160p") -> 4; it.quality.contains("1440p") -> 4
+                it.quality.contains("1080p") -> 3
                 it.quality.contains("720p") -> 2; it.quality.contains("480p") -> 1; else -> 0
             }
         }
         .thenByDescending { if (it.quality.contains("دوبله")) 1 else 0 }
+        .thenBy { sizeBytes(it.size) }
         .thenByDescending { it.seeds }
+
+    /**
+     * حذف تکراری‌ها: لینک یکسان (بدون کوئری امضاشده)، هش تورنت یکسان، یا
+     * همان فایل با کیفیت و حجم یکسان از آینه‌های مختلف فقط یک بار می‌ماند.
+     * حجم‌های متفاوتِ یک کیفیت نسخه‌های متفاوت‌اند و می‌مانند.
+     */
+    fun cleanSources(list: List<Source>): List<Source> {
+        fun identity(src: Source): String {
+            if (src.url.isNotBlank())
+                return "url:" + src.url.substringBefore("?").substringBefore("#").lowercase()
+            val hash = Regex("""(?i)btih:([a-z0-9]+)""").find(src.magnet)?.groupValues?.get(1)
+            return "magnet:" + (hash?.lowercase() ?: src.magnet.substringBefore("&dn").lowercase())
+        }
+        fun fileKey(src: Source): String {
+            val file = src.name.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+            val size = sizeBytes(src.size)
+            return if (file.isNotBlank() && size != Long.MAX_VALUE)
+                "file:${src.isDirect}:${src.quality}:$size:$file" else identity(src)
+        }
+        return list.distinctBy { identity(it) }
+            .distinctBy { fileKey(it) }
+            .sortedWith(sourceOrder)
+    }
 
     /** یک بار پرسیدن یک منبع داخلی و تبدیل streamهایش به Source. */
     private fun fetchBuiltInSource(base: String, type: String, id: String): List<Source> {
@@ -580,31 +629,35 @@ object Api {
             // لینک‌های جعلی/پیامی بعضی منبع‌ها (data: یا ویدیوی ورود) منبع پخش نیستند
             if (url.startsWith("data:") || url.contains("signin.mp4")) continue
             val name = st.optString("name").replace("\n", " ")
-            val title = st.optString("title").ifBlank { st.optString("description") }
-            val text = "$name $title $url"
-            val baseQuality = when {
-                text.contains("2160p") || text.contains("4k", true) -> "2160p"
-                text.contains("1080p") -> "1080p"
-                text.contains("720p") -> "720p"
-                text.contains("480p") -> "480p"
-                else -> if (url.isNotBlank()) "مستقیم" else "SD"
-            }
+            val title = st.optString("title")
+            val description = st.optString("description")
+            val hints = st.optJSONObject("behaviorHints")
+            // نام فایل واقعی اولویت دارد؛ عنوان/توضیح و لینک بعد از آن‌اند و
+            // نام منبع (مثل 4KHDHub) آخرین است تا برند، کیفیت را جعل نکند.
+            val hintFile = hints?.optString("filename") ?: ""
+            val firstLine = title.ifBlank { description }.lineSequence().firstOrNull() ?: ""
+            val decodedUrl = runCatching { java.net.URLDecoder.decode(url, "UTF-8") }.getOrDefault(url)
+            val baseQuality = qualityFrom(hintFile, firstLine, title, description, decodedUrl, name)
+                ?: if (url.isNotBlank()) "مستقیم" else "SD"
+            val text = "$hintFile $title $description $name $decodedUrl"
             val lang = when {
                 text.contains("دوبله") || text.contains("Dubbed", true) || text.contains("/DUB/") -> " • دوبله"
                 text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس"
                 else -> ""
             }
             val quality = baseQuality + lang
-            val size = Regex("💾\\s*([0-9.]+\\s*[GM]B)").find(title)?.groupValues?.get(1) ?: ""
-            val seeds = Regex("👤\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val videoSize = hints?.optLong("videoSize") ?: 0L
+            val size = if (videoSize > 0) humanSize(videoSize) else
+                Regex("""(?i)([0-9]+(?:\.[0-9]+)?\s*(?:GB|MB|GiB|MiB))""")
+                    .find("$title $description")?.groupValues?.get(1)?.replace(" ", "") ?: ""
+            val seeds = Regex("👤\\s*(\\d+)").find("$title $description")?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val headers = mutableMapOf<String, String>()
-            val reqH = st.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")
-                ?.optJSONObject("request")
+            val reqH = hints?.optJSONObject("proxyHeaders")?.optJSONObject("request")
             reqH?.keys()?.forEach { k -> headers[k] = reqH.optString(k) }
             out += Source(
-                name = title.lineSequence().firstOrNull()?.ifBlank { name } ?: name,
+                name = hintFile.ifBlank { firstLine }.ifBlank { name },
                 quality = quality, size = size, seeds = seeds, peers = 0,
-                magnet = if (hash.isNotBlank()) magnet(hash, title) else "",
+                magnet = if (hash.isNotBlank()) magnet(hash, firstLine.ifBlank { name }) else "",
                 provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
             )
             taken++
@@ -636,16 +689,15 @@ object Api {
             }
             out += best
         }
-        // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر
-        return out.sortedWith(sourceOrder)
+        // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر؛ تکراری‌ها حذف می‌شوند
+        return cleanSources(out)
     }
 
     fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
         val addon = builtInStreams(show.imdb, true, season, episode)
         val all = addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
-        return all.distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
-            .sortedWith(sourceOrder).take(60)
+        return cleanSources(all).take(60)
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
@@ -716,7 +768,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/4.8 Android")
+                    .header("User-Agent", "Frame/5.0 Android")
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
