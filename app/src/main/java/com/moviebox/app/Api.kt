@@ -16,7 +16,7 @@ data class Movie(
     val poster: String, val backdrop: String, val overview: String,
     val genres: List<String>, val imdb: String, val runtime: Int,
     val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
-    val trailer: String = "",
+    val trailer: String = "", val popularity: Double = 0.0, val originalTitle: String = "",
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
@@ -33,6 +33,19 @@ object Prefs {
 
     fun get(c: Context, k: String) = c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
     fun set(c: Context, k: String, v: String) = c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+
+    // ---------- تنظیمات کاربر ----------
+    /** کیفیت پیش‌فرض پخش: auto/480/720/1080/2160 */
+    fun defaultQuality(c: Context) = get(c, "def_quality").ifBlank { "auto" }
+    /** زیرنویس پیش‌فرض: fa/en/off */
+    fun defaultSubtitle(c: Context) = get(c, "def_subtitle").ifBlank { "fa" }
+    fun wifiOnlyDownload(c: Context) = get(c, "wifi_only") == "1"
+    fun onWifi(c: Context): Boolean = runCatching {
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }.getOrDefault(false)
 
     /** کلید مؤثر TMDB: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun tmdbKey(c: Context): String = get(c, "tmdb_key").trim().ifBlank { DEFAULT_TMDB_KEY }
@@ -67,7 +80,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.3 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.5 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -139,6 +152,8 @@ object Api {
         poster = m.optString("poster_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
         backdrop = m.optString("backdrop_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
         overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0, isTv = isTv,
+        popularity = m.optDouble("popularity"),
+        originalTitle = m.optString("original_title").ifBlank { m.optString("original_name") },
     )
 
     fun tmdbRow(key: String, path: String): List<Movie> {
@@ -266,7 +281,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.3 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.5 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -297,6 +312,114 @@ object Api {
         val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, true) } }
     }
+
+    private fun normTitle(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    /** جستجوی جامع: multi+movie+tv در فارسی و انگلیسی، ادغام و مرتب‌سازی با ربط و محبوبیت؛
+     *  عنوان‌های آینده (مثل سریال ۲۰۲۶) هم می‌آیند چون فیلتر تاریخی نداریم. */
+    fun tmdbSearchAll(key: String, q: String): List<Movie> {
+        if (key.isBlank() || q.isBlank()) return emptyList()
+        val enc = URLEncoder.encode(q.trim(), "UTF-8")
+        val jobs = mutableListOf<Pair<String, Boolean?>>()
+        for (lang in listOf("fa-IR", "en-US")) {
+            jobs += "search/multi?language=$lang&query=$enc&include_adult=false" to null
+            jobs += "search/movie?language=$lang&query=$enc&include_adult=false" to false
+            jobs += "search/tv?language=$lang&query=$enc&include_adult=false" to true
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val lists = try {
+            jobs.map { (path, tv) -> pool.submit<List<Movie>> {
+                val body = get("https://api.themoviedb.org/3/$path&api_key=$key") ?: return@submit emptyList()
+                val arr = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull()
+                    ?: return@submit emptyList()
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val mt = o.optString("media_type")
+                    if (mt == "person") return@mapNotNull null
+                    parseTmdb(o, tv ?: (mt == "tv"))
+                }
+            } }.map { runCatching { it.get() }.getOrDefault(emptyList()) }
+        } finally { pool.shutdown() }
+        val merged = LinkedHashMap<String, Movie>()
+        for (m in lists.flatten()) {
+            val k = (if (m.isTv) "tv" else "movie") + m.id
+            val old = merged[k]
+            merged[k] = if (old == null) m else old.copy(
+                title = old.title.ifBlank { m.title },
+                poster = old.poster.ifBlank { m.poster },
+                backdrop = old.backdrop.ifBlank { m.backdrop },
+                overview = old.overview.ifBlank { m.overview },
+                popularity = maxOf(old.popularity, m.popularity),
+                originalTitle = old.originalTitle.ifBlank { m.originalTitle },
+            )
+        }
+        val nq = normTitle(q)
+        fun score(m: Movie): Int {
+            val titles = listOf(m.title, m.originalTitle).map(::normTitle).filter { it.isNotBlank() }
+            return when {
+                titles.any { it == nq } -> 4
+                titles.any { it.startsWith(nq) } -> 3
+                titles.any { it.contains(nq) } -> 2
+                else -> 1
+            }
+        }
+        return merged.values.sortedWith(
+            compareByDescending<Movie> { score(it) }
+                .thenByDescending { it.popularity }
+                .thenByDescending { it.year }
+                .thenByDescending { it.rating }
+        ).take(60)
+    }
+
+    /** تبدیل IMDb به رکورد TMDB (برای نتیجه‌های کاتالوگ فارسی) */
+    fun tmdbFindByImdb(key: String, imdb: String, isTv: Boolean): Movie? {
+        if (key.isBlank() || !imdb.startsWith("tt")) return null
+        val body = get("https://api.themoviedb.org/3/find/$imdb?api_key=$key&language=fa-IR&external_source=imdb_id")
+            ?: return null
+        val j = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val arr = j.optJSONArray(if (isTv) "tv_results" else "movie_results")
+            ?: j.optJSONArray(if (isTv) "movie_results" else "tv_results") ?: return null
+        val o = arr.optJSONObject(0) ?: return null
+        return parseTmdb(o, isTv).copy(imdb = imdb)
+    }
+
+    /** جستجو در کاتالوگ منبع فارسی (دوبله/زیرنویس)؛ نتیجه‌ها با TMDB تطبیق داده می‌شوند */
+    fun persianCatalogSearch(key: String, q: String): List<Movie> {
+        if (q.isBlank()) return emptyList()
+        val base = Prefs.builtInSources.first()
+        val enc = URLEncoder.encode(q.trim(), "UTF-8")
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val metas = try {
+            listOf("movie" to "persian-streams-movies", "series" to "persian-streams-series")
+                .map { (type, cid) -> pool.submit<List<Movie>> {
+                    val body = get("$base/catalog/$type/$cid/search=$enc.json") ?: return@submit emptyList()
+                    val arr = runCatching { JSONObject(body).optJSONArray("metas") }.getOrNull()
+                        ?: return@submit emptyList()
+                    (0 until minOf(8, arr.length())).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val imdb = o.optString("id")
+                        if (!imdb.startsWith("tt")) return@mapNotNull null
+                        val name = o.optString("name")
+                        // فقط نتیجه‌های مرتبط با عبارت جستجو
+                        val nq = normTitle(q); val nn = normTitle(name)
+                        if (!nn.contains(nq) && !nq.split(" ").all { nn.contains(it) }) return@mapNotNull null
+                        tmdbFindByImdb(key, imdb, type == "series") ?: Movie(
+                            id = "imdb$imdb", title = name,
+                            year = o.optString("releaseInfo").take(4).toIntOrNull() ?: 0,
+                            rating = o.optString("imdbRating").toDoubleOrNull() ?: 0.0,
+                            poster = o.optString("poster"), backdrop = o.optString("background"),
+                            overview = o.optString("description"), genres = emptyList(),
+                            imdb = imdb, runtime = 0, isTv = type == "series", originalTitle = name,
+                        )
+                    }
+                } }.flatMap { runCatching { it.get() }.getOrDefault(emptyList()) }
+        } finally { pool.shutdown() }
+        return metas.distinctBy { (if (it.isTv) "tv" else "movie") + it.id }
+    }
+
+    /** جستجوی مستقیم تورنت با عنوان (Apibay) برای وقتی آرشیو TMDB ضعیف است */
+    fun torrentTitleSearch(q: String): List<Source> = apibay(q).take(20)
+
     /** جزئیات سریال + شماره فصل‌ها */
     fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return show to listOf(1)
@@ -335,23 +458,44 @@ object Api {
             }
         }
     }
-    /** فیلتر کشف TMDB: ژانر/سال/حداقل امتیاز */
-    fun tmdbDiscover(key: String, isTv: Boolean, genreId: Int, year: Int, minRating: Double): List<Movie> {
-        if (key.isBlank()) return emptyList()
+    data class DiscoverPage(val movies: List<Movie>, val totalPages: Int)
+    /**
+     * فیلتر کشف TMDB برای جستجوی پیشرفته: نوع/ژانر/بازه سال/حداقل امتیاز/مرتب‌سازی/زبان اصلی/صفحه.
+     * نکته مهم: آی‌دی ژانر فیلم و سریال در TMDB یکی نیست (مثلاً اکشن فیلم 28 است ولی سریال 10759)؛
+     * فهرست ژانر هر نوع در MainActivity جداست و اینجا فقط پارامترها ساخته می‌شوند.
+     */
+    fun tmdbDiscoverPage(key: String, isTv: Boolean, genreId: Int, yearFrom: Int, yearTo: Int,
+                         minRating: Double, sort: String, lang: String, page: Int): DiscoverPage {
+        if (key.isBlank()) return DiscoverPage(emptyList(), 0)
         val type = if (isTv) "tv" else "movie"
-        val yearParam = if (year > 0) (if (isTv) "&first_air_date_year=$year" else "&primary_release_year=$year") else ""
-        val genreParam = if (genreId > 0) "&with_genres=$genreId" else ""
-        val ratingParam = if (minRating > 0) "&vote_average.gte=$minRating&vote_count.gte=100" else ""
-        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=popularity.desc" +
-            genreParam + yearParam + ratingParam) ?: return emptyList()
-        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
+        val dateField = if (isTv) "first_air_date" else "primary_release_date"
+        val sortBy = when (sort) {
+            "rating" -> "vote_average.desc"
+            "newest" -> "$dateField.desc"
+            else -> "popularity.desc"
+        }
+        val sb = StringBuilder("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=$sortBy&page=${page.coerceAtLeast(1)}")
+        if (genreId > 0) sb.append("&with_genres=$genreId")
+        if (yearFrom > 0) sb.append("&$dateField.gte=$yearFrom-01-01")
+        if (yearTo > 0) sb.append("&$dateField.lte=$yearTo-12-31")
+        if (minRating > 0) sb.append("&vote_average.gte=$minRating&vote_count.gte=${if (minRating >= 8.0) 100 else 50}")
+        else if (sort == "rating") sb.append("&vote_count.gte=200")
+        else if (sort == "newest") sb.append("&vote_count.gte=5")
+        if (lang.isNotBlank()) sb.append("&with_original_language=$lang")
+        val body = get(sb.toString()) ?: return DiscoverPage(emptyList(), 0)
+        val j = runCatching { JSONObject(body) }.getOrNull() ?: return DiscoverPage(emptyList(), 0)
+        val arr = j.optJSONArray("results") ?: return DiscoverPage(emptyList(), 0)
+        return DiscoverPage(
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } },
+            j.optInt("total_pages", 1))
     }
     /** کشف TMDB با پارامترهای آماده (ژانر، زبان، سال، مدت و…) */
     fun tmdbDiscoverParams(key: String, isTv: Boolean, params: String): List<Movie> {
         if (key.isBlank()) return emptyList()
         val type = if (isTv) "tv" else "movie"
-        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=popularity.desc&vote_count.gte=50" + params) ?: return emptyList()
+        // اگر پارامتر آماده خودش sort_by دارد (مثل کلاسیک) دوباره اضافه نمی‌شود تا تکراری نشود
+        val sort = if (params.contains("sort_by=")) "" else "&sort_by=popularity.desc"
+        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR$sort&vote_count.gte=50" + params) ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
     }
@@ -553,7 +697,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/3.3 Android")
+                    .header("User-Agent", "Frame/3.5 Android")
                     .header("Accept", "application/octet-stream")
                 if (have > 0) b.header("Range", "bytes=$have-")
                 downloadHttp.newCall(b.build()).execute().use { r ->
