@@ -1531,6 +1531,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var epLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val detailListState = rememberLazyListState()
 
     LaunchedEffect(movie0.id) {
         val detailFresh = FrameCache.detailAge(ctx, movie0) < FrameCache.DETAIL_FRESH_MS
@@ -1606,6 +1607,19 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
             epLoading = false
         }
     }
+    // قسمت انتخاب‌شده بالای لیست (زیر چیپ‌های فصل) با باکس‌ها می‌نشیند؛
+    // با آمدن قسمت‌های فصل، قسمت اول خودکار انتخاب می‌شود تا باکس‌ها آماده باشند.
+    LaunchedEffect(episodes, season) {
+        if (movie.isTv && episodes.isNotEmpty() &&
+            (selectedEp == null || selectedEp!!.season != season)) {
+            loadEpisode(episodes.first())
+        }
+    }
+    fun selectEpisode(ep: Episode) {
+        loadEpisode(ep)
+        // برگرد بالای بخش قسمت‌ها تا کارت انتخاب‌شده و باکس‌ها دیده شوند
+        scope.launch { detailListState.animateScrollToItem(1) }
+    }
 
     if (showLoginPrompt) AlertDialog(
         onDismissRequest = { showLoginPrompt = false },
@@ -1624,7 +1638,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
                 Text("بعداً", color = Silver, fontFamily = Vazir)
             }
         })
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize(), state = detailListState) {
         item {
             Box(Modifier.fillMaxWidth().height(420.dp)) {
                 NetImage(movie.backdrop.ifBlank { movie.poster }, Modifier.fillMaxSize())
@@ -1749,11 +1763,43 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
                 }
                 if (epLoading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp), color = Red)
             }
+            // کارت قسمت انتخاب‌شده + باکس‌ها، چسبیده زیر چیپ‌های فصل و بالای لیست قسمت‌ها
+            if (selectedEp != null) {
+                item {
+                    val ep = selectedEp!!
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF26282E))
+                        .border(1.dp, Red, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        NetImage(ep.still, Modifier.width(110.dp).height(64.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("فصل ${ep.season} قسمت ${ep.number}" +
+                                if (ep.name.isNotBlank()) " • ${ep.name}" else "",
+                                color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                            if (ep.overview.isNotBlank())
+                                Text(ep.overview, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Icon(Icons.Filled.PlayCircle, null, tint = Red)
+                    }
+                    SourceBoxes(epSources, epLoading, movie.trailer,
+                        onPlay = { src -> play(PlayReq(movie, src, null, null,
+                            "فصل ${ep.season} قسمت ${ep.number}", ep.season, ep.number,
+                            sources = epSources)) },
+                        onDownload = { src -> startOfflineDownload(ctx,
+                            "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope, movie.poster) })
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
             items(episodes) { ep ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (selectedEp?.number == ep.number) Color(0xFF26282E) else Card)
-                    .clickable { loadEpisode(ep) }.padding(10.dp),
+                    .background(if (selectedEp?.number == ep.number && selectedEp?.season == ep.season)
+                        Color(0xFF26282E) else Card)
+                    .clickable { selectEpisode(ep) }.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     NetImage(ep.still, Modifier.width(110.dp).height(64.dp).clip(RoundedCornerShape(8.dp)))
                     Spacer(Modifier.width(12.dp))
@@ -1764,23 +1810,8 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
                             Text(ep.overview, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(Icons.Filled.PlayCircle, null, tint = Silver)
-                }
-            }
-            if (selectedEp != null) {
-                item {
-                    Text("منبع‌های فصل ${selectedEp!!.season} قسمت ${selectedEp!!.number}",
-                        color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp, modifier = Modifier.padding(16.dp))
-                }
-                item {
-                    val ep = selectedEp!!
-                    SourceBoxes(epSources, epLoading, movie.trailer,
-                        onPlay = { src -> play(PlayReq(movie, src, null, null,
-                            "فصل ${ep.season} قسمت ${ep.number}", ep.season, ep.number,
-                            sources = epSources)) },
-                        onDownload = { src -> startOfflineDownload(ctx,
-                            "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope, movie.poster) })
+                    Icon(Icons.Filled.PlayCircle, null,
+                        tint = if (selectedEp?.number == ep.number && selectedEp?.season == ep.season) Red else Silver)
                 }
             }
         } else {
