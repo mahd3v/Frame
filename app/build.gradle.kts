@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 34
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 30
-        versionName = "3.9"
+        versionCode = 33
+        versionName = "4.2"
     }
     signingConfigs {
         create("moviebox") {
@@ -50,6 +50,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("com.frostwire:jlibtorrent:1.2.0.18")
     implementation("com.frostwire:jlibtorrent-android-arm64:1.2.0.18")
     implementation("com.frostwire:jlibtorrent-android-arm:1.2.0.18")
