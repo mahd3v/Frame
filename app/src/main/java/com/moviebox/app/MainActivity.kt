@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
@@ -136,6 +139,7 @@ sealed class Screen {
     object Search : Screen()
     object Downloads : Screen()
     object Settings : Screen()
+    object Notifications : Screen()
     data class Detail(val movie: Movie) : Screen()
     data class Player(val req: PlayReq) : Screen()
 }
@@ -161,6 +165,14 @@ fun NetImage(url: String, modifier: Modifier) {
 fun App() {
     val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    val notifPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        FavNotify.schedule(ctx)
+        if (FavNotify.enabled(ctx) && !FavNotify.hasPermission(ctx) &&
+            android.os.Build.VERSION.SDK_INT >= 33)
+            notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var homeRefresh by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -362,16 +374,18 @@ fun App() {
     // برگشت از تب‌های جستجو/دانلودها/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
-        screen is Screen.Settings) {
+        screen is Screen.Settings || screen is Screen.Detail ||
+        screen is Screen.Notifications) {
         homeRefresh++; screen = Screen.Home
     }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().padding(bottom = if (screen is Screen.Player) 0.dp else 84.dp)) {
             when (val s = screen) {
                 is Screen.Home -> HomeScreen(homeRefresh,
                     open = { screen = Screen.Detail(it) },
                     seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
                     requireLogin = { screen = Screen.Settings },
+                    openNotifications = { screen = Screen.Notifications },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
                             Source(entry.sourceName, "", "", 0, 0,
@@ -411,6 +425,10 @@ fun App() {
                     },
                     requireLogin = { screen = Screen.Settings })
                 is Screen.Settings -> MyFrameScreen(updateMsg) { checkUpdate(true) }
+                is Screen.Notifications -> NotificationsScreen(
+                    onBack = { homeRefresh++; screen = Screen.Home },
+                    requireLogin = { screen = Screen.Settings },
+                    open = { screen = Screen.Detail(it) })
                 is Screen.Detail -> DetailScreen(s.movie, onBack = { screen = Screen.Home },
                     requireLogin = { screen = Screen.Settings }) { req ->
                     screen = Screen.Player(req)
@@ -424,44 +442,62 @@ fun App() {
             }
         }
         if (screen !is Screen.Player) {
-            // نوار پایین واریانت ۳: آیکن‌های خطی مینیمال روی نوار تیره؛
-            // فقط آیکن و برچسب فعال قرمز می‌شوند، بدون دایره یا هایلایت قرصی.
-            Surface(
-                Modifier.fillMaxWidth(),
-                color = Color(0xFF0A0A0C),
-                shadowElevation = 0.dp,
+            // نوار پایین شیشه‌ای شماره ۳ (انتخاب محمد): پیل شناور گرد و نیمه‌شفاف
+            // با حاشیه روشن ظریف؛ فقط آیکن و برچسب آیتم فعال قرمز می‌شوند.
+            val pillShape = RoundedCornerShape(32.dp)
+            Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .shadow(18.dp, pillShape, clip = false)
+                    .clip(pillShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF2A2A30).copy(alpha = 0.88f),
+                                Color(0xFF101014).copy(alpha = 0.82f),
+                            )
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.38f),
+                                Color.White.copy(alpha = 0.10f),
+                            )
+                        ),
+                        pillShape,
+                    )
             ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232323)))
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        listOf(
-                            Triple(Icons.Outlined.Home, "خانه", screen is Screen.Home),
-                            Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
-                            Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
-                            Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
-                        ).forEachIndexed { i, (icon, label, sel) ->
-                            val tint = if (sel) Red else Silver
-                            Column(
-                                Modifier.weight(1f)
-                                    .clickable {
-                                        when (i) {
-                                            0 -> { homeRefresh++; screen = Screen.Home }
-                                            1 -> screen = Screen.Search
-                                            2 -> screen = Screen.Downloads
-                                            else -> screen = Screen.Settings
-                                        }
-                                    }.padding(vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
-                                Spacer(Modifier.height(3.dp))
-                                Text(label, color = tint, fontFamily = Vazir, fontSize = 11.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
-                            }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    listOf(
+                        Triple(Icons.Outlined.Home, "خانه", screen is Screen.Home),
+                        Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
+                        Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
+                        Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
+                    ).forEachIndexed { i, (icon, label, sel) ->
+                        val tint = if (sel) Red else Color(0xFFD6D6DA)
+                        Column(
+                            Modifier.weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable {
+                                    when (i) {
+                                        0 -> { homeRefresh++; screen = Screen.Home }
+                                        1 -> screen = Screen.Search
+                                        2 -> screen = Screen.Downloads
+                                        else -> screen = Screen.Settings
+                                    }
+                                }.padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text(label, color = tint, fontFamily = Vazir, fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
@@ -642,6 +678,7 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
 @Composable
 fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                seeAll: (RowSpec, List<Movie>, List<ContinueEntry>) -> Unit, requireLogin: () -> Unit,
+               openNotifications: () -> Unit,
                resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
     // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
@@ -718,11 +755,16 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 Text("خانه", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 19.sp)
                 Spacer(Modifier.weight(1f))
-                Icon(Icons.Filled.Cast, null, tint = Color.White)
-                Spacer(Modifier.width(18.dp))
-                Icon(Icons.Filled.Download, null, tint = Color.White)
-                Spacer(Modifier.width(18.dp))
-                Icon(Icons.Filled.Notifications, null, tint = Color.White)
+                Box(Modifier.clickable { openNotifications() }) {
+                    Icon(Icons.Filled.Notifications, "اعلان‌ها", tint = Color.White)
+                    val unread = remember(refresh) { FavNotify.unread(ctx) }
+                    if (unread > 0) Box(Modifier.align(Alignment.TopEnd).size(17.dp)
+                        .clip(CircleShape).background(Red),
+                        contentAlignment = Alignment.Center) {
+                        Text("$unread", color = Color.White, fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -794,17 +836,24 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                             Icon(Icons.Filled.PlayArrow, null, tint = Color.Black)
                             Text("پخش", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
+                        var heroFav by remember(hero.id, favorites) {
+                            mutableStateOf(Library.isFavorite(ctx, hero))
+                        }
                         Button(onClick = {
                             if (!Account.isLoggedIn(ctx)) {
                                 Toast.makeText(ctx, "برای لیست من اول ثبت‌نام یا وارد شو", Toast.LENGTH_LONG).show()
                                 requireLogin()
                             } else {
-                                Library.toggleFavorite(ctx, hero)
-                                Toast.makeText(ctx, "به لیست من اضافه شد", Toast.LENGTH_SHORT).show()
+                                heroFav = Library.toggleFavorite(ctx, hero)
+                                Toast.makeText(ctx,
+                                    if (heroFav) "به لیست من اضافه شد" else "از لیست من حذف شد",
+                                    Toast.LENGTH_SHORT).show()
                             }
                         }, shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xCC333333))) {
-                            Icon(Icons.Filled.Add, null, tint = Color.White)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (heroFav) Red else Color(0xCC333333))) {
+                            Icon(if (heroFav) Icons.Filled.Check else Icons.Filled.Add, null,
+                                tint = Color.White)
                             Text("لیست من", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1327,7 +1376,8 @@ fun startOfflineDownload(ctx: android.content.Context, title: String, src: Sourc
 
 /**
  * دو باکس بزرگ منبع:
- * ۱) «پخش آنلاین» — فقط پخش؛ کیفیت‌های لینک مستقیم (دوبله/زیرنویس) را باز می‌کند، بدون هیچ دکمه دانلودی.
+ * ۱) «پخش آنلاین» — فقط پخش؛ دو زیرباکس «بخش ایران» (مستقیم دوبله/زیرنویس) و «تورنت» (پخش آنلاین تورنت)
+ *    دارد و هر کدام لیست کیفیت خودش را باز می‌کند، بدون هیچ دکمه دانلودی.
  * ۲) «دانلود» — فقط دانلود؛ دو زیرباکس «دانلود با لینک مستقیم» و «دانلود با تورنت» دارد
  *    و هر کدام لیست کیفیت/لینک خودش را باز می‌کند، بدون دکمه پخش.
  */
@@ -1336,6 +1386,8 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                 onPlay: (Source) -> Unit, onDownload: (Source) -> Unit) {
     val ctx = LocalContext.current
     var openPlay by remember(sources) { mutableStateOf(false) }
+    var openPlayDirect by remember(sources) { mutableStateOf(false) }
+    var openPlayTorrent by remember(sources) { mutableStateOf(false) }
     var openDownload by remember(sources) { mutableStateOf(false) }
     var openDlDirect by remember(sources) { mutableStateOf(false) }
     var openDlTorrent by remember(sources) { mutableStateOf(false) }
@@ -1357,16 +1409,58 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                 Column(Modifier.weight(1f)) {
                     Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(if (loading) "در حال بررسی لینک‌ها…" else "${direct.size} کیفیت • دوبله و زیرنویس فارسی",
+                    Text(if (loading) "در حال بررسی لینک‌ها…"
+                        else "بخش ایران و تورنت • ${direct.size + torrent.size} منبع",
                         color = Color.White.copy(alpha = 0.85f), fontFamily = Vazir, fontSize = 13.sp)
                 }
                 Icon(if (openPlay) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
             }
         }
         if (openPlay) {
-            if (direct.isEmpty() && !loading)
-                Text("لینک پخش مستقیمی پیدا نشد.", color = Silver, fontFamily = Vazir)
-            direct.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
+            // زیرباکس: بخش ایران (پخش مستقیم دوبله/زیرنویس، بدون دانلود)
+            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF262626))
+                .clickable { openPlayDirect = !openPlayDirect }.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = Color(0xFF8FE388), modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("بخش ایران", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("${direct.size} کیفیت • دوبله و زیرنویس فارسی", color = Silver,
+                            fontFamily = Vazir, fontSize = 12.sp)
+                    }
+                    Icon(if (openPlayDirect) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        null, tint = Color.White)
+                }
+            }
+            if (openPlayDirect) {
+                if (direct.isEmpty() && !loading)
+                    Text("لینک پخش مستقیمی پیدا نشد.", color = Silver, fontFamily = Vazir)
+                direct.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
+            }
+            // زیرباکس: تورنت (پخش آنلاین تورنت، بدون دانلود)
+            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF262626))
+                .clickable { openPlayTorrent = !openPlayTorrent }.padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.PlayArrow, null, tint = Silver, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("تورنت", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("${torrent.size} منبع • پخش آنلاین تورنت", color = Silver,
+                            fontFamily = Vazir, fontSize = 12.sp)
+                    }
+                    Icon(if (openPlayTorrent) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        null, tint = Color.White)
+                }
+            }
+            if (openPlayTorrent) {
+                if (torrent.isEmpty() && !loading)
+                    Text("منبع تورنتی پیدا نشد.", color = Silver, fontFamily = Vazir)
+                torrent.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
+            }
         }
         // باکس ۲: دانلود (فقط دانلود) با دو زیرباکس
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -1572,7 +1666,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Bg))))
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
-                    Icon(Icons.Filled.ArrowBack, null, tint = Color.White)
+                    Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
                 IconButton(onClick = { toggleFav() },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
@@ -1913,6 +2007,75 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                         }
                     }
                 }
+        }
+    }
+}
+
+
+@Composable
+fun NotificationsScreen(onBack: () -> Unit, requireLogin: () -> Unit, open: (Movie) -> Unit) {
+    val ctx = LocalContext.current
+    var items by remember { mutableStateOf(FavNotify.items(ctx)) }
+    LaunchedEffect(Unit) { FavNotify.markAllRead(ctx) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White,
+                modifier = Modifier.size(28.dp).clickable { onBack() })
+            Spacer(Modifier.width(8.dp))
+            Text("اعلان‌ها", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 24.sp)
+            Spacer(Modifier.weight(1f))
+            if (items.isNotEmpty()) Text("پاک کردن همه", color = Red, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                modifier = Modifier.clickable { FavNotify.clear(ctx); items = emptyList() })
+        }
+        Spacer(Modifier.height(16.dp))
+        if (!Account.isLoggedIn(ctx)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                .clickable { requireLogin() }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Person, null, tint = Red, modifier = Modifier.size(30.dp))
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("برای اعلان علاقه‌مندی‌ها وارد شو", color = Color.White,
+                        fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("قسمت جدید و کیفیت بهتر فقط برای کاربر ثبت‌نام‌شده خبر داده می‌شود",
+                        color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Notifications, null, tint = Color.DarkGray,
+                        modifier = Modifier.size(64.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("اعلانی نیست", color = Silver, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("قسمت جدید یا کیفیت بهتر علاقه‌مندی‌هایت اینجا می‌آید",
+                        color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                }
+            }
+        } else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items) { n ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                    .clickable { n.movie?.takeIf { it.id.isNotBlank() }?.let(open) }
+                    .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (n.movie != null) NetImage(n.movie.poster,
+                        Modifier.width(52.dp).height(76.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(n.title, color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(n.body, color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                        Text(java.text.SimpleDateFormat("yyyy/MM/dd HH:mm",
+                            java.util.Locale.US).format(java.util.Date(n.ts)),
+                            color = Color.Gray, fontSize = 11.sp)
+                    }
+                    if (!n.read) Box(Modifier.size(9.dp).clip(CircleShape).background(Red))
+                }
+            }
         }
     }
 }
