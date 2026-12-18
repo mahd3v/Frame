@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,7 +126,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/3.3 Android")
+                .header("User-Agent", "Frame/3.5 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -512,18 +513,135 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         Spacer(Modifier.height(28.dp))
         Text("تنظیمات", color = Color.White, fontFamily = Vazir,
             fontWeight = FontWeight.Bold, fontSize = 19.sp)
-        Text("فریم نسخه ۳٫۳", color = Silver, fontFamily = Vazir)
+        Spacer(Modifier.height(10.dp))
+
+        var defQuality by remember { mutableStateOf(Prefs.defaultQuality(ctx)) }
+        Text("کیفیت پیش‌فرض پخش", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("auto" to "خودکار (بهترین)", "480" to "480p", "720" to "720p",
+                "1080" to "1080p", "2160" to "4K").forEach { (v, label) ->
+                FilterChip(selected = defQuality == v,
+                    onClick = { defQuality = v; Prefs.set(ctx, "def_quality", v) },
+                    label = { Text(label, fontFamily = Vazir) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Red, selectedLabelColor = Color.White,
+                        labelColor = Silver))
+            }
+        }
+        var defSub by remember { mutableStateOf(Prefs.defaultSubtitle(ctx)) }
+        Text("زیرنویس پیش‌فرض", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("fa" to "فارسی", "en" to "انگلیسی", "off" to "خاموش").forEach { (v, label) ->
+                FilterChip(selected = defSub == v,
+                    onClick = { defSub = v; Prefs.set(ctx, "def_subtitle", v) },
+                    label = { Text(label, fontFamily = Vazir) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Red, selectedLabelColor = Color.White,
+                        labelColor = Silver))
+            }
+        }
+        var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("دانلود فقط با وای‌فای", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold)
+                Text("با اینترنت سیم‌کارت دانلود شروع نمی‌شود", color = Color.Gray,
+                    fontFamily = Vazir, fontSize = 12.sp)
+            }
+            Switch(checked = wifiOnly, onCheckedChange = {
+                wifiOnly = it; Prefs.set(ctx, "wifi_only", if (it) "1" else "0")
+            }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                checkedTrackColor = Red))
+        }
+
+        var cacheMb by remember { mutableStateOf(FrameCache.cacheSize(ctx) / 1048576) }
+        var confirmClearCache by remember { mutableStateOf(false) }
+        var confirmDeleteDownloads by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { confirmClearCache = true }, Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.CleaningServices, null, tint = Silver)
+            Spacer(Modifier.width(6.dp))
+            Text("پاک کردن کش ($cacheMb مگابایت)", fontFamily = Vazir, color = Color.White)
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(onClick = { confirmDeleteDownloads = true }, Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF8A8A))
+            Spacer(Modifier.width(6.dp))
+            Text("حذف همه فایل‌های دانلودشده (${Library.downloads(ctx).size})",
+                fontFamily = Vazir, color = Color(0xFFFF8A8A))
+        }
+        if (confirmClearCache) {
+            AlertDialog(onDismissRequest = { confirmClearCache = false }, containerColor = Card,
+                title = { Text("پاک کردن کش؟", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold) },
+                text = { Text("پوسترها و داده‌های ذخیره‌شده پاک می‌شوند و دوباره گرفته می‌شوند. دانلودها و حساب کاربری دست نمی‌خورند.",
+                    color = Silver, fontFamily = Vazir) },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmClearCache = false
+                        scope.launch {
+                            val freed = withContext(Dispatchers.IO) { FrameCache.clearAll(ctx) }
+                            cacheMb = 0
+                            msg = "کش پاک شد (${freed / 1048576} مگابایت آزاد شد)"
+                        }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                        Text("پاک کن", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearCache = false }) {
+                        Text("انصراف", color = Silver, fontFamily = Vazir)
+                    }
+                })
+        }
+        if (confirmDeleteDownloads) {
+            AlertDialog(onDismissRequest = { confirmDeleteDownloads = false }, containerColor = Card,
+                title = { Text("حذف همه دانلودها؟", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold) },
+                text = { Text("همه فیلم‌ها و قسمت‌های دانلودشده از گوشی حذف می‌شوند و قابل برگشت نیست.",
+                    color = Silver, fontFamily = Vazir) },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmDeleteDownloads = false
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                Library.downloads(ctx).forEach { e ->
+                                    if (e.filePath.isNotBlank())
+                                        runCatching { java.io.File(e.filePath).delete() }
+                                    Library.removeDownload(ctx, e)
+                                }
+                                runCatching { java.io.File(ctx.filesDir, "downloads")
+                                    .listFiles()?.forEach { it.delete() } }
+                            }
+                            msg = "همه دانلودها حذف شد"
+                        }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                        Text("حذف کن", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmDeleteDownloads = false }) {
+                        Text("انصراف", color = Silver, fontFamily = Vazir)
+                    }
+                })
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+        Text("فریم نسخه ۳٫۵", color = Silver, fontFamily = Vazir)
+        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ همه امکانات رایگان است.",
+            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
+        Text("منبع‌ها: کاتالوگ TMDB/YTS، منبع‌های داخلی پخش مستقیم و تورنت، زیرنویس OpenSubtitles.",
+            color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = checkUpdate) {
             Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red)
         }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
-        Spacer(Modifier.height(18.dp))
-        Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-        Text("منبع‌ها: کاتالوگ TMDB/YTS، منبع‌های داخلی پخش مستقیم و تورنت، زیرنویس OpenSubtitles.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
 
         Spacer(Modifier.height(20.dp))
     }
