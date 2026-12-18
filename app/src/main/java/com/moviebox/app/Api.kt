@@ -56,6 +56,9 @@ object Prefs {
     // منبع‌های داخلی پخش مستقیم/تورنت؛ برای کاربر نامرئی‌اند و تنظیماتی ندارند
     val builtInSources = listOf(
         "https://stremio.alirostami.com/streams",
+        // منبع مستقیم دوم (تست زنده ۲۰۲۶-۱۲-۱۸: برای Breaking Bad/Inception لینک مستقیم داد؛
+        // برای سریال ترکی Çukur/Ezel چیزی نداشت، پس جایگزین منبع فارسی نیست و فقط پشتیبان است)
+        "https://hdhub.thevolecitor.qzz.io",
         "https://torrentio.strem.fun",
         "https://comet.elfhosted.com",
         "https://mediafusion.elfhosted.com",
@@ -80,7 +83,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.9 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/4.2 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -283,7 +286,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.9 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/4.2 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -445,6 +448,18 @@ object Api {
         return show.copy(imdb = imdb, genres = genres, cast = cast,
             overview = j.optString("overview").ifBlank { show.overview }, trailer = trailerKey(j)) to seasons.ifEmpty { listOf(1) }
     }
+
+    /** آخرین قسمت پخش‌شده سریال (فصل، قسمت) برای اعلان قسمت جدید */
+    fun tmdbLastEpisode(key: String, show: Movie): Pair<Int, Int>? {
+        if (key.isBlank() || !show.id.startsWith("tmdb")) return null
+        val tid = show.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR") ?: return null
+        val last = runCatching { JSONObject(s).optJSONObject("last_episode_to_air") }.getOrNull()
+            ?: return null
+        val season = last.optInt("season_number"); val ep = last.optInt("episode_number")
+        return if (season > 0 && ep > 0) season to ep else null
+    }
+
     fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
         val tid = show.id.removePrefix("tmdb")
@@ -565,6 +580,8 @@ object Api {
             // ورودی‌های externalUrl (مثل دونیت) منبع پخش نیستند
             if (st.optString("externalUrl").isNotBlank() && url.isBlank() && hash.isBlank()) continue
             if (url.isBlank() && hash.isBlank()) continue
+            // لینک‌های جعلی/پیامی بعضی منبع‌ها (data: یا ویدیوی ورود) منبع پخش نیستند
+            if (url.startsWith("data:") || url.contains("signin.mp4")) continue
             val name = st.optString("name").replace("\n", " ")
             val title = st.optString("title").ifBlank { st.optString("description") }
             val text = "$name $title $url"
@@ -702,7 +719,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/3.9 Android")
+                    .header("User-Agent", "Frame/4.2 Android")
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
