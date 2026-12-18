@@ -20,7 +20,8 @@ data class Movie(
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
     val peers: Int, val magnet: String, val provider: String,
-)
+    val url: String = "", val headers: Map<String, String> = emptyMap(),
+) { val isDirect get() = url.isNotBlank() }
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
 object Prefs {
@@ -37,6 +38,14 @@ object Prefs {
 
     /** کلید مؤثر OpenSubtitles: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun openSubtitlesKey(c: Context): String = get(c, "os_key").trim().ifBlank { DEFAULT_OPENSUBTITLES_KEY }
+
+    // منبع‌های داخلی پخش مستقیم/تورنت؛ برای کاربر نامرئی‌اند و تنظیماتی ندارند
+    val builtInSources = listOf(
+        "https://stremio.alirostami.com/streams",
+        "https://torrentio.strem.fun",
+        "https://comet.elfhosted.com",
+        "https://mediafusion.elfhosted.com",
+    )
 }
 
 object Api {
@@ -57,7 +66,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.6 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.8 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -139,7 +148,7 @@ object Api {
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids")
             ?: return movie
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return movie
         val genres = mutableListOf<String>()
@@ -149,7 +158,7 @@ object Api {
         val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
         for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
         return movie.copy(
-            imdb = j.optString("imdb_id"), runtime = j.optInt("runtime"), genres = genres, cast = cast,
+            imdb = j.optString("imdb_id").ifBlank { j.optJSONObject("external_ids")?.optString("imdb_id") ?: "" }, runtime = j.optInt("runtime"), genres = genres, cast = cast,
             overview = j.optString("overview").ifBlank { movie.overview },
         )
     }
@@ -219,7 +228,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.6 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.8 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -341,10 +350,81 @@ object Api {
         }
         return out.sortedByDescending { it.seeds }
     }
+
+    // ---------- منبع‌های داخلی (پروتکل stream استریمیو، نامرئی برای کاربر) ----------
+    /**
+     * stream با url مستقیم (HLS/MP4، بدون تورنت) اول، stream با infoHash از مسیر تورنت.
+     * {base}/stream/movie/{imdb}.json یا {base}/stream/series/{imdb}:{season}:{episode}.json
+     */
+    /** مستقیم‌ها اول (کیفیت بالاتر و دوبله جلوتر)، بعد تورنتی‌ها با سیدر بیشتر */
+    val sourceOrder: Comparator<Source> = compareByDescending<Source> { it.isDirect }
+        .thenByDescending {
+            when {
+                it.quality.contains("2160p") -> 4; it.quality.contains("1080p") -> 3
+                it.quality.contains("720p") -> 2; it.quality.contains("480p") -> 1; else -> 0
+            }
+        }
+        .thenByDescending { if (it.quality.contains("دوبله")) 1 else 0 }
+        .thenByDescending { it.seeds }
+
+    fun builtInStreams(imdb: String, isTv: Boolean, season: Int = 0, episode: Int = 0): List<Source> {
+        if (imdb.isBlank()) return emptyList()
+        val id = if (isTv) "$imdb:$season:$episode" else imdb
+        val type = if (isTv) "series" else "movie"
+        val out = mutableListOf<Source>()
+        for (base in Prefs.builtInSources) {
+            val s = get("$base/stream/$type/$id.json") ?: continue
+            val arr = runCatching { JSONObject(s).optJSONArray("streams") }.getOrNull() ?: continue
+            var taken = 0
+            for (i in 0 until arr.length()) {
+                if (taken >= 40) break
+                val st = arr.optJSONObject(i) ?: continue
+                val url = st.optString("url")
+                val hash = st.optString("infoHash")
+                // ورودی‌های externalUrl (مثل دونیت) منبع پخش نیستند
+                if (st.optString("externalUrl").isNotBlank() && url.isBlank() && hash.isBlank()) continue
+                if (url.isBlank() && hash.isBlank()) continue
+                val name = st.optString("name").replace("\n", " ")
+                val title = st.optString("title").ifBlank { st.optString("description") }
+                val text = "$name $title $url"
+                val baseQuality = when {
+                    text.contains("2160p") || text.contains("4k", true) -> "2160p"
+                    text.contains("1080p") -> "1080p"
+                    text.contains("720p") -> "720p"
+                    text.contains("480p") -> "480p"
+                    else -> if (url.isNotBlank()) "مستقیم" else "SD"
+                }
+                val lang = when {
+                    text.contains("دوبله") || text.contains("Dubbed", true) || text.contains("/DUB/") -> " • دوبله"
+                    text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس"
+                    else -> ""
+                }
+                val quality = baseQuality + lang
+                val size = Regex("💾\\s*([0-9.]+\\s*[GM]B)").find(title)?.groupValues?.get(1) ?: ""
+                val seeds = Regex("👤\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val headers = mutableMapOf<String, String>()
+                val reqH = st.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")
+                    ?.optJSONObject("request")
+                reqH?.keys()?.forEach { k -> headers[k] = reqH.optString(k) }
+                out += Source(
+                    name = title.lineSequence().firstOrNull()?.ifBlank { name } ?: name,
+                    quality = quality, size = size, seeds = seeds, peers = 0,
+                    magnet = if (hash.isNotBlank()) magnet(hash, title) else "",
+                    provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
+                )
+                taken++
+            }
+        }
+        // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر
+        return out.sortedWith(sourceOrder)
+    }
+
     fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
-        val all = eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
-        return all.distinctBy { it.magnet.substringBefore("&dn") }.sortedByDescending { it.seeds }.take(25)
+        val addon = builtInStreams(show.imdb, true, season, episode)
+        val all = addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
+        return all.distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
+            .sortedWith(sourceOrder).take(60)
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
