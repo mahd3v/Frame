@@ -20,6 +20,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -99,8 +103,27 @@ data class PlayReq(
     val sources: List<Source> = emptyList(),
 )
 
+/** مشخصات ردیف خانه برای صفحه «مشاهده همه»؛ خالی بودن هر دو مسیر یعنی ردیف محلی (ادامه تماشا/علاقه‌مندی) */
+data class RowSpec(val title: String, val tmdbPath: String = "", val isTv: Boolean = false,
+                   val ytsSort: String = "")
+
+val HOME_ROW_SPECS = mapOf(
+    "ترند فیلم هفته" to RowSpec("ترند فیلم هفته", "trending/movie/week"),
+    "ترند سریال هفته" to RowSpec("ترند سریال هفته", "trending/tv/week", isTv = true),
+    "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular"),
+    "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true),
+    "بهترین امتیاز فیلم‌ها" to RowSpec("بهترین امتیاز فیلم‌ها", "movie/top_rated"),
+    "بهترین امتیاز سریال‌ها" to RowSpec("بهترین امتیاز سریال‌ها", "tv/top_rated", isTv = true),
+    "پردانلودترین‌ها" to RowSpec("پردانلودترین‌ها", ytsSort = "download_count"),
+    "بهترین امتیازها" to RowSpec("بهترین امتیازها", ytsSort = "rating"),
+    "محبوب‌ترین‌ها" to RowSpec("محبوب‌ترین‌ها", ytsSort = "like_count"),
+    "تازه‌ترین‌ها" to RowSpec("تازه‌ترین‌ها", ytsSort = "date_added"),
+)
+
 sealed class Screen {
     object Home : Screen()
+    data class SeeAll(val spec: RowSpec, val initial: List<Movie>,
+                      val continueEntries: List<ContinueEntry> = emptyList()) : Screen()
     object Search : Screen()
     object Downloads : Screen()
     object Settings : Screen()
@@ -208,6 +231,8 @@ fun App() {
             when (val s = screen) {
                 is Screen.Home -> HomeScreen(homeRefresh,
                     open = { screen = Screen.Detail(it) },
+                    seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
+                    requireLogin = { screen = Screen.Settings },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
                             Source(entry.sourceName, "", "", 0, 0,
@@ -216,15 +241,39 @@ fun App() {
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
                     })
+                is Screen.SeeAll -> SeeAllScreen(s.spec, s.initial,
+                    onBack = { screen = Screen.Home },
+                    open = { m ->
+                        val entry = s.continueEntries.firstOrNull { it.movie.id == m.id }
+                        if (entry != null) screen = Screen.Player(PlayReq(entry.movie,
+                            Source(entry.sourceName, "", "", 0, 0,
+                                if (entry.magnet.startsWith("http")) "" else entry.magnet, "",
+                                url = if (entry.magnet.startsWith("http")) entry.magnet else ""),
+                            null, null, entry.epLabel, entry.season, entry.episode,
+                            entry.positionMs))
+                        else screen = Screen.Detail(m)
+                    })
                 is Screen.Search -> SearchScreen { screen = Screen.Detail(it) }
-                is Screen.Downloads -> DownloadsScreen { entry ->
-                    screen = Screen.Player(PlayReq(
-                        Movie(entry.magnet.hashCode().toString(), entry.title, 0, 0.0, "", "", "",
-                            emptyList(), "", 0),
-                        null, File(entry.filePath), null))
-                }
+                is Screen.Downloads -> DownloadsScreen(
+                    playLocal = { entry ->
+                        screen = Screen.Player(PlayReq(
+                            Movie(entry.magnet.hashCode().toString(), entry.title, 0, 0.0, "", "", "",
+                                emptyList(), "", 0),
+                            null, File(entry.filePath), null))
+                    },
+                    open = { screen = Screen.Detail(it) },
+                    resume = { entry ->
+                        screen = Screen.Player(PlayReq(entry.movie,
+                            Source(entry.sourceName, "", "", 0, 0,
+                                if (entry.magnet.startsWith("http")) "" else entry.magnet, "",
+                                url = if (entry.magnet.startsWith("http")) entry.magnet else ""),
+                            null, null, entry.epLabel, entry.season, entry.episode,
+                            entry.positionMs))
+                    },
+                    requireLogin = { screen = Screen.Settings })
                 is Screen.Settings -> MyFrameScreen(updateMsg) { checkUpdate(true) }
-                is Screen.Detail -> DetailScreen(s.movie, onBack = { screen = Screen.Home }) { req ->
+                is Screen.Detail -> DetailScreen(s.movie, onBack = { screen = Screen.Home },
+                    requireLogin = { screen = Screen.Settings }) { req ->
                     screen = Screen.Player(req)
                 }
                 is Screen.Player -> PlayerScreen(s.req,
@@ -344,9 +393,9 @@ fun SplashScreen() {
 }
 
 @Composable
-fun MovieCard(m: Movie, onClick: () -> Unit) {
-    Column(Modifier.width(132.dp).clickable { onClick() }) {
-        NetImage(m.poster, Modifier.width(132.dp).height(198.dp).clip(RoundedCornerShape(6.dp)))
+fun MovieCard(m: Movie, modifier: Modifier = Modifier.width(132.dp), onClick: () -> Unit) {
+    Column(modifier.clickable { onClick() }) {
+        NetImage(m.poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
         Spacer(Modifier.height(5.dp))
         Text(m.title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
             fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -356,13 +405,105 @@ fun MovieCard(m: Movie, onClick: () -> Unit) {
 }
 
 @Composable
-fun RowTitle(title: String) {
-    Text(title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 18.sp,
-        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp))
+fun RowTitle(title: String, onSeeAll: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Spacer(Modifier.weight(1f))
+        if (onSeeAll != null) {
+            // روبه‌روی عنوان (سمت چپ در چیدمان راست‌چین)
+            Row(Modifier.clickable { onSeeAll() }.padding(vertical = 4.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("مشاهده همه", color = Red, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Icon(Icons.Filled.ChevronLeft, "مشاهده همه", tint = Red, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی TMDB/YTS */
+@Composable
+fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: (Movie) -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler { onBack() }
+    var movies by remember(spec.title) { mutableStateOf(initial) }
+    var page by remember(spec.title) { mutableStateOf(1) }
+    var totalPages by remember(spec.title) { mutableStateOf(Int.MAX_VALUE) }
+    var loadingMore by remember(spec.title) { mutableStateOf(false) }
+    var loadFailed by remember(spec.title) { mutableStateOf(false) }
+    val paged = spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    fun loadNext() {
+        if (!paged || loadingMore || page >= totalPages) return
+        loadingMore = true; loadFailed = false
+        scope.launch {
+            val next = page + 1
+            val (more, total) = withContext(Dispatchers.IO) {
+                if (spec.tmdbPath.isNotBlank())
+                    Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, next)
+                else Api.ytsRowPage(spec.ytsSort, next)
+            }
+            if (more.isEmpty()) { loadFailed = true; if (total > 0) totalPages = total }
+            else {
+                val seen = movies.map { it.id }.toHashSet()
+                movies = movies + more.filter { it.id !in seen }
+                page = next; totalPages = if (total > 0) total else next
+            }
+            loadingMore = false
+        }
+    }
+    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            movies.isNotEmpty() && last >= movies.size - 6
+        }
+    }
+    LaunchedEffect(nearEnd, movies.size) { if (nearEnd) loadNext() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, "برگشت", tint = Color.White)
+            }
+            Text(spec.title, color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (movies.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("چیزی پیدا نشد؛ اینترنت را چک کن و برگرد.", color = Silver, fontFamily = Vazir)
+            }
+            return@Column
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3), state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            gridItems(movies, key = { it.id }) { m ->
+                MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
+            }
+            if (paged && page < totalPages) item {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    if (loadingMore) CircularProgressIndicator(color = Red, modifier = Modifier.size(28.dp))
+                    else if (loadFailed) Text("صفحه بعد نیامد؛ برای تلاش دوباره بزن",
+                        color = Red, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { loadNext() }.padding(8.dp))
+                }
+            }
+        }
+    }
 }
 
 @Composable
-fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> Unit) {
+fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
+               seeAll: (RowSpec, List<Movie>, List<ContinueEntry>) -> Unit, requireLogin: () -> Unit,
+               resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
     // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
     // اسپینر فقط وقتی می‌آید که هیچ کشی نباشد (اولین اجرا).
@@ -372,7 +513,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
     var sourceNote by remember { mutableStateOf(cached?.note ?: "") }
     var chipIdx by remember { mutableStateOf(FrameCache.homeChip) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
-    val favorites = remember(refresh) { Library.favorites(ctx) }
+    val favorites = remember(refresh) { if (Account.isLoggedIn(ctx)) Library.favorites(ctx) else emptyList() }
     LaunchedEffect(Unit) {
         // کش تازه است؟ اصلاً شبکه صدا زده نمی‌شود. وگرنه تازه‌سازی بی‌صدا در پس‌زمینه.
         if (cached != null && System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
@@ -460,7 +601,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         if (continueList.isNotEmpty()) item {
-            RowTitle("ادامه تماشا")
+            RowTitle("ادامه تماشا") { seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(continueList) { e ->
@@ -482,7 +623,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
             }
         }
         if (favorites.isNotEmpty()) item {
-            RowTitle("علاقه‌مندی‌های من")
+            RowTitle("علاقه‌مندی‌های من") { seeAll(RowSpec("علاقه‌مندی‌های من"), favorites, emptyList()) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(favorites) { m -> MovieCard(m) { open(m) } }
@@ -516,8 +657,13 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                             Text("پخش", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
                         Button(onClick = {
-                            Library.toggleFavorite(ctx, hero)
-                            Toast.makeText(ctx, "به لیست من اضافه شد", Toast.LENGTH_SHORT).show()
+                            if (!Account.isLoggedIn(ctx)) {
+                                Toast.makeText(ctx, "برای لیست من اول ثبت‌نام یا وارد شو", Toast.LENGTH_LONG).show()
+                                requireLogin()
+                            } else {
+                                Library.toggleFavorite(ctx, hero)
+                                Toast.makeText(ctx, "به لیست من اضافه شد", Toast.LENGTH_SHORT).show()
+                            }
                         }, shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xCC333333))) {
                             Icon(Icons.Filled.Add, null, tint = Color.White)
@@ -530,7 +676,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
         items(rows.filter { (t, _) -> when (chipIdx) {
             1 -> t.contains("سریال"); 2 -> t.contains("فیلم")
             3 -> t.contains("ترند") || t.contains("تازه"); else -> true } }) { (title, movies) ->
-            RowTitle(title)
+            RowTitle(title) {
+                seeAll(HOME_ROW_SPECS[title] ?: RowSpec(title), movies, emptyList())
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(movies) { m -> MovieCard(m) { open(m) } }
@@ -834,33 +982,33 @@ fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
 
 /** دانلود آفلاین: تورنت در پس‌زمینه دانلود می‌شود و در صفحه دانلودها دیده می‌شود */
 fun startOfflineDownload(ctx: android.content.Context, title: String, src: Source,
-                         scope: kotlinx.coroutines.CoroutineScope) {
+                         scope: kotlinx.coroutines.CoroutineScope, poster: String = "") {
     if (src.isDirect) {
         // دانلود مستقیم فایل (HLS دانلود نمی‌شود؛ فقط لینک فایل مستقیم)
         if (src.url.contains(".m3u8", true)) {
             Toast.makeText(ctx, "این منبع فقط پخش مستقیم است و دانلود ندارد", Toast.LENGTH_LONG).show()
             return
         }
-        Library.saveDownload(ctx, DownloadEntry(title, src.url, "", false))
+        Library.saveDownload(ctx, DownloadEntry(title, src.url, "", false, poster))
         Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
         scope.launch(Dispatchers.IO) {
             val ext = src.url.substringBefore("?").substringAfterLast(".", "mp4").take(4)
             val dest = File(ctx.filesDir, "downloads/${title.hashCode()}.$ext")
             val ok = Api.downloadFile(src.url, dest) { }
-            Library.saveDownload(ctx, DownloadEntry(title, src.url, if (ok) dest.absolutePath else "", ok))
+            Library.saveDownload(ctx, DownloadEntry(title, src.url, if (ok) dest.absolutePath else "", ok, poster))
         }
         return
     }
-    Library.saveDownload(ctx, DownloadEntry(title, src.magnet, "", false))
+    Library.saveDownload(ctx, DownloadEntry(title, src.magnet, "", false, poster))
     Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
     scope.launch(Dispatchers.IO) {
         val f = TorrentStream.start(ctx, src.magnet)
         if (f != null) {
-            Library.saveDownload(ctx, DownloadEntry(title, src.magnet, f.absolutePath, false))
+            Library.saveDownload(ctx, DownloadEntry(title, src.magnet, f.absolutePath, false, poster))
             while (TorrentStream.activeMagnet == src.magnet) {
                 val (p, _, _) = TorrentStream.progress()
                 if (p >= 0.999f) {
-                    Library.saveDownload(ctx, DownloadEntry(title, src.magnet, f.absolutePath, true))
+                    Library.saveDownload(ctx, DownloadEntry(title, src.magnet, f.absolutePath, true, poster))
                     break
                 }
                 delay(3000)
@@ -986,7 +1134,7 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
 }
 
 @Composable
-fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
+fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
     // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
     // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
@@ -997,6 +1145,11 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
     var loading by remember { mutableStateOf(cachedDetail == null && cachedSources == null) }
     var msg by remember { mutableStateOf<String?>(null) }
     var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
+    var showLoginPrompt by remember { mutableStateOf(false) }
+    fun toggleFav() {
+        if (!Account.isLoggedIn(ctx)) showLoginPrompt = true
+        else isFav = Library.toggleFavorite(ctx, movie)
+    }
     // سریال
     var seasons by remember { mutableStateOf(cachedDetail?.second ?: emptyList()) }
     var season by remember { mutableStateOf(seasons.firstOrNull() ?: 1) }
@@ -1083,6 +1236,23 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
         }
     }
 
+    if (showLoginPrompt) AlertDialog(
+        onDismissRequest = { showLoginPrompt = false },
+        containerColor = Card,
+        title = { Text("ثبت‌نام لازم است", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+        text = { Text("علاقه‌مندی‌ها و لیست من برای هر کاربر جدا ذخیره می‌شود؛ اول ثبت‌نام کن یا وارد شو.",
+            color = Silver, fontFamily = Vazir) },
+        confirmButton = {
+            Button(onClick = { showLoginPrompt = false; requireLogin() },
+                colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Text("ثبت‌نام / ورود", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { showLoginPrompt = false }) {
+                Text("بعداً", color = Silver, fontFamily = Vazir)
+            }
+        })
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Box(Modifier.fillMaxWidth().height(420.dp)) {
@@ -1092,7 +1262,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowBack, null, tint = Color.White)
                 }
-                IconButton(onClick = { isFav = Library.toggleFavorite(ctx, movie) },
+                IconButton(onClick = { toggleFav() },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
                     Icon(if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null,
                         tint = if (isFav) Color(0xFFFF5A76) else Color.White)
@@ -1153,7 +1323,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceAround) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { isFav = Library.toggleFavorite(ctx, movie) }
+                    modifier = Modifier.clickable { toggleFav() }
                         .padding(8.dp)) {
                     Icon(if (isFav) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White)
                     Text("لیست من", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
@@ -1239,7 +1409,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
                             "فصل ${ep.season} قسمت ${ep.number}", ep.season, ep.number,
                             sources = epSources)) },
                         onDownload = { src -> startOfflineDownload(ctx,
-                            "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope) })
+                            "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope, movie.poster) })
                 }
             }
         } else {
@@ -1247,7 +1417,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 SourceBoxes(sources, loading, movie.trailer,
                     onPlay = { src -> play(PlayReq(movie, src, null, null, sources = sources)) },
-                    onDownload = { src -> startOfflineDownload(ctx, movie.title, src, scope) })
+                    onDownload = { src -> startOfflineDownload(ctx, movie.title, src, scope, movie.poster) })
             }
         }
 
@@ -1256,56 +1426,181 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
 }
 
 @Composable
-fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit) {
+fun DownloadsEmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 32.dp)) {
+            Icon(icon, null, tint = Color(0xFF3A3A3A), modifier = Modifier.size(96.dp))
+            Spacer(Modifier.height(16.dp))
+            Text(title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 22.sp)
+        }
+    }
+}
+
+/** تب دانلودها به سبک دیجی‌مووی با رنگ قرمز/مشکی فریم:
+ *  لیست دانلود / مشاهده‌ها (ادامه تماشا) / علاقه‌مندی‌ها (مخصوص کاربر واردشده) */
+@Composable
+fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
+                    resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit) {
     val ctx = LocalContext.current
+    var tab by remember { mutableStateOf(0) }
     var list by remember { mutableStateOf(Library.downloads(ctx)) }
+    var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
+    var favorites by remember { mutableStateOf(Library.favorites(ctx)) }
+    val loggedIn = Account.isLoggedIn(ctx)
     var activeProgress by remember { mutableStateOf(0f) }
     var activeRate by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
             list = Library.downloads(ctx)
-            val (p, r, _) = TorrentStream.progress()
-            activeProgress = p; activeRate = r
+            continueList = Library.continueList(ctx)
+            if (loggedIn) favorites = Library.favorites(ctx)
+            val (pr, r, _) = TorrentStream.progress()
+            activeProgress = pr; activeRate = r
             delay(2000)
         }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("دانلودها", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("دانلود آفلاین با تورنت انجام می‌شود؛ سرعتش به سیدر بستگی دارد و هم‌زمان فقط یک دانلود فعال است.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
+    Column(Modifier.fillMaxSize()) {
+        Text("دانلودها", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+            fontSize = 22.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         Spacer(Modifier.height(12.dp))
-        if (list.isEmpty())
-            Text("هنوز دانلودی نداری. روی آیکن دانلود کنار هر منبع بزن.", color = Silver, fontFamily = Vazir)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(list) { e ->
-                val isActive = TorrentStream.activeMagnet == e.magnet && !e.done
-                val file = File(e.filePath)
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(e.title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(when {
-                            e.done -> "تمام شد • ${if (file.exists()) Api.humanSize(file.length()) else ""}"
-                            isActive -> "در حال دانلود: ${(activeProgress * 100).toInt()}٪ • ${Api.humanSize(activeRate)}/s"
-                            e.filePath.isNotBlank() && file.exists() -> "ناتمام • ${Api.humanSize(file.length())} گرفته شده"
-                            else -> "در صف / متوقف"
-                        }, color = Silver, fontFamily = Vazir, fontSize = 13.sp)
-                        if (isActive) LinearProgressIndicator(progress = { activeProgress },
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp), color = Red)
-                    }
-                    if (e.filePath.isNotBlank() && file.exists() && file.length() > 1024 * 1024)
-                        IconButton(onClick = { playLocal(e) }) {
-                            Icon(Icons.Filled.PlayArrow, null, tint = Silver)
-                        }
-                    IconButton(onClick = {
-                        if (TorrentStream.activeMagnet == e.magnet) TorrentStream.stop()
-                        runCatching { file.delete() }
-                        Library.removeDownload(ctx, e)
-                        list = Library.downloads(ctx)
-                    }) { Icon(Icons.Filled.Delete, null, tint = Color(0xFFFF8A8A)) }
+        // تب‌های بالا
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(14.dp)).background(Card).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("لیست دانلود", "مشاهده‌ها", "علاقه‌مندی‌ها").forEachIndexed { i, label ->
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                    .background(if (tab == i) Red else Color.Transparent)
+                    .clickable { tab = i }.padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(label, color = if (tab == i) Color.White else Silver, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                 }
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        when (tab) {
+            0 -> if (list.isEmpty()) DownloadsEmptyState(
+                    Icons.Filled.CloudDownload, "هیچ دانلودی یافت نشد",
+                    "از صفحه هر فیلم یا سریال، باکس «دانلود» را بزن تا اینجا بیاید.")
+                else LazyColumn(Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(list, key = { it.magnet }) { e ->
+                        val isActive = TorrentStream.activeMagnet == e.magnet && !e.done
+                        val file = File(e.filePath)
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                            .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            NetImage(e.poster, Modifier.width(54.dp).height(80.dp)
+                                .clip(RoundedCornerShape(8.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(e.title, color = Color.White, fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(4.dp))
+                                Text(when {
+                                    e.done -> "تمام شد • ${if (file.exists()) Api.humanSize(file.length()) else ""}"
+                                    isActive -> "در حال دانلود: ${(activeProgress * 100).toInt()}٪ • ${Api.humanSize(activeRate)}/s"
+                                    e.filePath.isNotBlank() && file.exists() ->
+                                        "ناتمام • ${Api.humanSize(file.length())} گرفته شده"
+                                    else -> "در صف / متوقف"
+                                }, color = if (e.done) Color(0xFF7BD88A) else Silver,
+                                    fontFamily = Vazir, fontSize = 12.sp)
+                                if (isActive) LinearProgressIndicator(progress = { activeProgress },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Red,
+                                    trackColor = Color(0xFF2A2A2A))
+                            }
+                            if (e.filePath.isNotBlank() && file.exists() && file.length() > 1024 * 1024)
+                                IconButton(onClick = { playLocal(e) }) {
+                                    Icon(Icons.Filled.PlayCircle, "پخش", tint = Red,
+                                        modifier = Modifier.size(34.dp))
+                                }
+                            IconButton(onClick = {
+                                if (TorrentStream.activeMagnet == e.magnet) TorrentStream.stop()
+                                runCatching { file.delete() }
+                                Library.removeDownload(ctx, e)
+                                list = Library.downloads(ctx)
+                            }) { Icon(Icons.Filled.Delete, "حذف", tint = Color(0xFFFF8A8A)) }
+                        }
+                    }
+                }
+            1 -> if (continueList.isEmpty()) DownloadsEmptyState(
+                    Icons.Filled.History, "هنوز چیزی تماشا نکردی",
+                    "فیلم و سریال‌هایی که ببینی اینجا می‌آیند تا از همان‌جا ادامه بدهی.")
+                else LazyColumn(Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(continueList, key = { it.movie.id + it.epLabel }) { e ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                            .clickable { resume(e) }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            NetImage(e.movie.poster, Modifier.width(54.dp).height(80.dp)
+                                .clip(RoundedCornerShape(8.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(e.movie.title + if (e.epLabel.isNotBlank()) " • ${e.epLabel}" else "",
+                                    color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (e.durationMs > 0) {
+                                    Spacer(Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(), color = Red,
+                                        trackColor = Color(0xFF2A2A2A))
+                                    Text("${(e.positionMs * 100 / e.durationMs)}٪ دیده شده",
+                                        color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                                }
+                            }
+                            Icon(Icons.Filled.PlayCircle, "ادامه", tint = Red,
+                                modifier = Modifier.size(34.dp))
+                        }
+                    }
+                }
+            else -> if (!loggedIn) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 32.dp)) {
+                        Icon(Icons.Filled.FavoriteBorder, null, tint = Color(0xFF3A3A3A),
+                            modifier = Modifier.size(96.dp))
+                        Spacer(Modifier.height(16.dp))
+                        Text("علاقه‌مندی‌ها مخصوص کاربرهاست", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text("برای هر کاربر جدا ذخیره می‌شود؛ اول ثبت‌نام کن یا وارد شو.",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 22.sp)
+                        Spacer(Modifier.height(18.dp))
+                        Button(onClick = requireLogin, shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                            Text("ثبت‌نام / ورود", color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                else if (favorites.isEmpty()) DownloadsEmptyState(
+                    Icons.Filled.FavoriteBorder, "هنوز علاقه‌مندی نداری",
+                    "روی قلب یا «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+                else LazyVerticalGrid(columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(favorites, key = { it.id + it.isTv }) { m ->
+                        Box {
+                            MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
+                            IconButton(onClick = {
+                                Library.toggleFavorite(ctx, m)
+                                favorites = Library.favorites(ctx)
+                            }, modifier = Modifier.align(Alignment.TopStart)) {
+                                Icon(Icons.Filled.Favorite, "حذف از علاقه‌مندی‌ها",
+                                    tint = Color(0xFFFF5A76))
+                            }
+                        }
+                    }
+                }
         }
     }
 }
