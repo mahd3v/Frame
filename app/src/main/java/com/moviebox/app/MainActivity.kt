@@ -117,7 +117,7 @@ fun App() {
             val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
             if (rel == null) { if (manual) updateMsg = "به‌روزرسانی پیدا نشد (ریپو یا ریلیز هنوز ساخته نشده)"; return@launch }
             val (tag, url) = rel
-            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۸)"; return@launch }
+            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۹)"; return@launch }
             updateMsg = "نسخه $tag در حال دانلود…"
             val dest = File(ctx.cacheDir, "frame-update.apk")
             val ok = withContext(Dispatchers.IO) { Api.downloadFile(url, dest) { } }
@@ -289,7 +289,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 Spacer(Modifier.width(8.dp))
                 Text("فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("نسخه ۱٫۸", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                Text("نسخه ۱٫۹", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
             }
             Text(sourceNote, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp))
@@ -1034,7 +1034,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                 val directUrl = req.source?.url ?: ""
                 val player = remember(file?.absolutePath, directUrl, attempt) {
                     val httpFactory = DefaultHttpDataSource.Factory()
-                        .setUserAgent("Frame/1.8 Android")
+                        .setUserAgent("Frame/1.9 Android")
                         .setDefaultRequestProperties(req.source?.headers ?: emptyMap())
                     ExoPlayer.Builder(ctx)
                         .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
@@ -1138,7 +1138,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۱٫۸", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۱٫۹", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Silver) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
