@@ -979,7 +979,6 @@ fun SearchScreen(open: (Movie) -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(FrameCache.searchShowResults) }
     var resultTitle by remember { mutableStateOf(FrameCache.searchTitle) }
-    var torrentResults by remember { mutableStateOf<List<Source>>(emptyList()) }
     var advanced by remember { mutableStateOf(false) }
     var typeIdx by remember { mutableStateOf(FrameCache.advType) }
     var genreIdx by remember { mutableStateOf(FrameCache.advGenre) }
@@ -1008,10 +1007,10 @@ fun SearchScreen(open: (Movie) -> Unit) {
         FrameCache.searchQuery = q; FrameCache.searchResults = results
         FrameCache.searchTitle = resultTitle; FrameCache.searchShowResults = showResults
     }
-    /** پاک کردن متن جستجو: نتیجه‌های قبلی (و تورنت) می‌روند و کارت‌های ژانر برمی‌گردند. */
+    /** پاک کردن متن جستجو: نتیجه‌های قبلی می‌روند و کارت‌های ژانر برمی‌گردند. */
     fun clearSearch() {
         runGen++   // پاسخ جستجوی در حال انجام دیگر نتیجه را برنمی‌گرداند
-        q = ""; results = emptyList(); torrentResults = emptyList()
+        q = ""; results = emptyList()
         showResults = false; resultTitle = ""; loading = false; loadingMore = false
         advPage = 0; advTotalPages = 0; advSnapshot = ""
         rememberSearch()
@@ -1039,12 +1038,6 @@ fun SearchScreen(open: (Movie) -> Unit) {
     fun searchText() {
         if (q.isBlank()) return
         val query = q.trim()
-        // جستجوی مستقیم تورنت هم‌زمان؛ اگر آرشیو TMDB ضعیف بود پایین صفحه نشان داده می‌شود
-        torrentResults = emptyList()
-        scope.launch {
-            val t = withContext(Dispatchers.IO) { Api.torrentTitleSearch(query) }
-            if (q.trim() == query) torrentResults = t
-        }
         // جستجوی جامع: فیلم و سریال با هم (قبلاً پیش‌فرض فقط فیلم بود و سریال‌ها نمی‌آمدند)
         run("search2:${query.lowercase()}", "نتیجه جستجو: $query") {
             val key = Prefs.tmdbKey(ctx)
@@ -1070,7 +1063,6 @@ fun SearchScreen(open: (Movie) -> Unit) {
         // کلید کش از خودِ مقادیر فیلتر ساخته می‌شود (نه شماره چیپ) تا با تغییر فهرست‌ها قاطی نشود
         val cacheKey = "adv2:${if (isTv) "tv" else "movie"}:g$genreId:$yFrom-$yTo:r$rating:$sort:$lang"
         val gen = ++runGen
-        torrentResults = emptyList()
         advanced = false
         resultTitle = "جستجوی پیشرفته"; showResults = true
         advSnapshot = cacheKey; advPage = 1; advTotalPages = 0
@@ -1125,7 +1117,6 @@ fun SearchScreen(open: (Movie) -> Unit) {
         FrameCache.advRating = 0; FrameCache.advSort = 0; FrameCache.advLang = 0
     }
     fun openGenre(g: GenreCard) {
-        torrentResults = emptyList()
         run("genre2:${g.label}:${g.params}", g.label) {
             val key = Prefs.tmdbKey(ctx)
             val list = Api.tmdbDiscoverParams(key, false, g.params)
@@ -1252,35 +1243,6 @@ fun SearchScreen(open: (Movie) -> Unit) {
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))) {
                         Text(if (loadingMore) "در حال گرفتن..." else "نمایش بیشتر",
                             color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            if (torrentResults.isNotEmpty() && results.size < 10) {
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Text("نتیجه‌های تورنت", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                    Text("مستقیم از آرشیو تورنت؛ برای پخش یا دانلود روی هر مورد بزن",
-                        color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-                }
-                items(torrentResults) { src ->
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
-                        .clickable {
-                            open(Movie(
-                                id = "torrent" + src.magnet.hashCode(), title = src.name,
-                                year = Regex("(19|20)\\d{2}").find(src.name)?.value?.toIntOrNull() ?: 0,
-                                rating = 0.0, poster = "", backdrop = "", overview = "",
-                                genres = emptyList(), imdb = "", runtime = 0,
-                                torrents = listOf(src), isTv = src.name.contains(Regex("S\\d{2}E\\d{2}", RegexOption.IGNORE_CASE)),
-                            ))
-                        }.padding(12.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text(src.name, color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${src.quality}  •  ${src.size}  •  سیدر: ${src.seeds}",
-                                color = Silver, fontFamily = Vazir, fontSize = 13.sp)
-                        }
                     }
                 }
             }
