@@ -16,6 +16,7 @@ data class Movie(
     val poster: String, val backdrop: String, val overview: String,
     val genres: List<String>, val imdb: String, val runtime: Int,
     val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
+    val trailer: String = "",
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
@@ -66,7 +67,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/2.0 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/2.4 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -145,10 +146,24 @@ object Api {
     }
 
     /** جزئیات TMDB: imdb، مدت، ژانر، بازیگرها */
+
+    private fun trailerKey(j: JSONObject): String {
+        val va = j.optJSONObject("videos")?.optJSONArray("results") ?: return ""
+        var fallback = ""
+        for (i in 0 until va.length()) {
+            val v = va.optJSONObject(i) ?: continue
+            if (v.optString("site") != "YouTube") continue
+            val k = v.optString("key"); if (k.isBlank()) continue
+            if (v.optString("type") == "Trailer") return k
+            if (fallback.isBlank()) fallback = k
+        }
+        return fallback
+    }
+
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
             ?: return movie
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return movie
         val genres = mutableListOf<String>()
@@ -159,7 +174,7 @@ object Api {
         for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
         return movie.copy(
             imdb = j.optString("imdb_id").ifBlank { j.optJSONObject("external_ids")?.optString("imdb_id") ?: "" }, runtime = j.optInt("runtime"), genres = genres, cast = cast,
-            overview = j.optString("overview").ifBlank { movie.overview },
+            overview = j.optString("overview").ifBlank { movie.overview }, trailer = trailerKey(j),
         )
     }
 
@@ -228,7 +243,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/2.0 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/2.4 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -263,7 +278,7 @@ object Api {
     fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return show to listOf(1)
         val tid = show.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
             ?: return show to listOf(1)
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return show to listOf(1)
         val genres = mutableListOf<String>()
@@ -280,7 +295,7 @@ object Api {
         }
         val imdb = j.optJSONObject("external_ids")?.optString("imdb_id") ?: ""
         return show.copy(imdb = imdb, genres = genres, cast = cast,
-            overview = j.optString("overview").ifBlank { show.overview }) to seasons.ifEmpty { listOf(1) }
+            overview = j.optString("overview").ifBlank { show.overview }, trailer = trailerKey(j)) to seasons.ifEmpty { listOf(1) }
     }
     fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
@@ -451,36 +466,127 @@ object Api {
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
-    fun latestRelease(repo: String): Pair<String, String>? {
-        val s = get("https://api.github.com/repos/$repo/releases/latest") ?: return null
-        val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
-        val tag = j.optString("tag_name").trim().removePrefix("v").removePrefix("V").removePrefix(".")
-        val assets = j.optJSONArray("assets") ?: return null
-        for (i in 0 until assets.length()) {
-            val a = assets.optJSONObject(i) ?: continue
-            if (a.optString("name").endsWith(".apk", true))
-                return tag to a.optString("browser_download_url")
+    data class Release(val version: String, val url: String, val size: Long, val assetName: String)
+
+    /** نرمال‌سازی تگ: v2.2 / V2.2 / v.2.2 / 2.2.0 -> 2.2 */
+    fun normalizeVersion(tag: String): String =
+        tag.trim().removePrefix("v").removePrefix("V").removePrefix(".")
+            .split(".").map { it.filter { c -> c.isDigit() }.ifBlank { "0" }.toInt() }
+            .dropLastWhile { it == 0 }.ifEmpty { listOf(0) }.joinToString(".")
+
+    /** مثبت اگر a جدیدتر از b باشد. */
+    fun compareVersions(a: String, b: String): Int {
+        val pa = normalizeVersion(a).split(".").map { it.toInt() }
+        val pb = normalizeVersion(b).split(".").map { it.toInt() }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val d = pa.getOrElse(i) { 0 } - pb.getOrElse(i) { 0 }
+            if (d != 0) return d
         }
-        return null
+        return 0
     }
 
-    fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit): Boolean = try {
-        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
-            if (!r.isSuccessful) return false
-            val body = r.body ?: return false
-            val total = body.contentLength()
-            dest.parentFile?.mkdirs()
-            body.byteStream().use { input ->
-                dest.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024); var done = 0L
-                    while (true) {
-                        val n = input.read(buf); if (n < 0) break
-                        out.write(buf, 0, n); done += n
-                        if (total > 0) onProgress((done * 100 / total).toInt())
+    fun latestRelease(repo: String): Release? {
+        val s = get("https://api.github.com/repos/$repo/releases/latest") ?: return null
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
+        val tag = normalizeVersion(j.optString("tag_name"))
+        val assets = j.optJSONArray("assets") ?: return null
+        var best: Release? = null
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val name = a.optString("name")
+            if (!name.endsWith(".apk", true)) continue
+            if (a.optString("state") != "uploaded") continue
+            val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name)
+            // Frame-vX.Y.apk بر بقیه مقدم است؛ بین هم‌نوع‌ها بزرگ‌ترین فایل
+            if (best == null || (name.startsWith("Frame-", true) && !best!!.assetName.startsWith("Frame-", true)) ||
+                (name.startsWith("Frame-", true) == best!!.assetName.startsWith("Frame-", true) && rel.size > best!!.size)) best = rel
+        }
+        return best
+    }
+
+    // کلاینت جدا برای دانلود فایل بزرگ: تایم‌اوت خواندن بلند (اینترنت کند/قطع‌ووصل)،
+    // بدون سقف زمانی کل، ریدایرکت گیت‌هاب به S3 خودکار دنبال می‌شود.
+    private val downloadHttp = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true).followSslRedirects(true)
+        .build()
+
+    /**
+     * دانلود با ادامه (Range) و تلاش مجدد؛ روی فایل .part می‌نویسد و فقط وقتی کامل شد
+     * به dest منتقل می‌کند تا فایل ناقص نصب نشود. خروجی: null یعنی موفق، وگرنه متن خطای فارسی.
+     */
+    fun downloadWithResume(url: String, dest: File, expectedSize: Long = 0,
+                           onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }): String? {
+        val part = File(dest.parentFile, dest.name + ".part")
+        dest.parentFile?.mkdirs()
+        if (expectedSize > 0 && part.length() > expectedSize) part.delete()
+        var lastError = "خطای نامشخص"
+        for (attempt in 1..4) {
+            try {
+                val have = if (part.exists()) part.length() else 0L
+                if (expectedSize > 0 && have == expectedSize) break
+                val b = Request.Builder().url(url)
+                    .header("User-Agent", "Frame/2.4 Android")
+                    .header("Accept", "application/octet-stream")
+                if (have > 0) b.header("Range", "bytes=$have-")
+                downloadHttp.newCall(b.build()).execute().use { r ->
+                    if (r.code == 416 && expectedSize > 0 && have >= expectedSize) return@use
+                    if (!r.isSuccessful) { lastError = "سرور گیت‌هاب پاسخ ${r.code} داد"; return@use }
+                    val body = r.body ?: run { lastError = "پاسخ خالی از سرور"; return@use }
+                    val append = have > 0 && r.code == 206
+                    if (!append && have > 0) part.delete()
+                    var done = if (append) have else 0L
+                    val total = when {
+                        expectedSize > 0 -> expectedSize
+                        body.contentLength() > 0 -> done + body.contentLength()
+                        else -> 0L
+                    }
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(part, append).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buf); if (n < 0) break
+                                out.write(buf, 0, n); done += n
+                                onProgress(done, total)
+                            }
+                            out.flush()
+                        }
                     }
                 }
+                val got = if (part.exists()) part.length() else 0L
+                if (expectedSize <= 0 || got == expectedSize) {
+                    if (got == 0L) { lastError = "فایل دانلودشده خالی است" }
+                    else {
+                        dest.delete()
+                        if (part.renameTo(dest)) return null
+                        part.copyTo(dest, overwrite = true); part.delete(); return null
+                    }
+                } else if (got > expectedSize) {
+                    part.delete(); lastError = "حجم فایل با نسخه گیت‌هاب نمی‌خواند؛ از نو دانلود می‌شود"
+                } else {
+                    lastError = "اتصال وسط دانلود قطع شد (${got / 1048576} از ${expectedSize / 1048576} مگابایت آمده)"
+                }
+            } catch (e: Exception) {
+                lastError = when (e) {
+                    is java.net.SocketTimeoutException -> "اینترنت کند است و دانلود تایم‌اوت شد"
+                    is java.net.UnknownHostException -> "به سرور گیت‌هاب وصل نشد (DNS/فیلترینگ؟)"
+                    is javax.net.ssl.SSLException -> "خطای اتصال امن به گیت‌هاب"
+                    else -> "خطای شبکه: ${e.javaClass.simpleName} ${e.message ?: ""}".trim()
+                }
             }
-            true
+            if (attempt < 4) try { Thread.sleep(attempt * 3000L) } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt(); return "دانلود لغو شد"
+            }
         }
-    } catch (e: Exception) { false }
+        return "$lastError — دکمه بررسی به‌روزرسانی را دوباره بزن تا از همان‌جا ادامه دهد"
+    }
+
+    fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit): Boolean =
+        downloadWithResume(url, dest) { done, total ->
+            if (total > 0) onProgress((done * 100 / total).toInt())
+        } == null
 }
