@@ -49,6 +49,7 @@ object Library {
         val exists = cur.any { it.id == m.id && it.isTv == m.isTv }
         if (exists) cur.removeAll { it.id == m.id && it.isTv == m.isTv } else cur.add(0, m)
         writeArr(c, "favorites", JSONArray().apply { cur.forEach { put(movieJson(it)) } })
+        Account.syncSoon(c)
         return !exists
     }
 
@@ -85,11 +86,51 @@ object Library {
                 })
             }
         })
+        Account.syncSoon(c)
     }
     fun removeContinue(c: Context, e: ContinueEntry) {
         val cur = continueList(c).filterNot { it.movie.id == e.movie.id && it.epLabel == e.epLabel }
         writeArr(c, "continue", JSONArray().apply {
             cur.forEach { x ->
+                put(JSONObject().apply {
+                    put("movie", movieJson(x.movie)); put("epLabel", x.epLabel)
+                    put("magnet", x.magnet); put("sourceName", x.sourceName)
+                    put("positionMs", x.positionMs); put("durationMs", x.durationMs)
+                    put("season", x.season); put("episode", x.episode)
+                })
+            }
+        })
+        Account.syncSoon(c)
+    }
+
+    // ---------- همگام‌سازی با سرور حساب کاربری ----------
+    fun favoritesJson(c: Context): JSONArray = readArr(c, "favorites")
+    fun continueJson(c: Context): JSONArray = readArr(c, "continue")
+
+    /** داده سرور با محلی ادغام می‌شود: علاقه‌مندی‌ها اجتماع، ادامه تماشا با موقعیت جلوتر. */
+    fun mergeFromServer(c: Context, favs: JSONArray, cont: JSONArray) {
+        val curFavs = favorites(c).toMutableList()
+        for (i in 0 until favs.length()) {
+            val m = favs.optJSONObject(i)?.let(::movieFrom) ?: continue
+            if (curFavs.none { it.id == m.id && it.isTv == m.isTv }) curFavs.add(m)
+        }
+        writeArr(c, "favorites", JSONArray().apply { curFavs.forEach { put(movieJson(it)) } })
+
+        val curCont = continueList(c).toMutableList()
+        for (i in 0 until cont.length()) {
+            val j = cont.optJSONObject(i) ?: continue
+            val e = ContinueEntry(
+                movie = movieFrom(j.optJSONObject("movie") ?: JSONObject()),
+                epLabel = j.optString("epLabel"), magnet = j.optString("magnet"),
+                sourceName = j.optString("sourceName"), positionMs = j.optLong("positionMs"),
+                durationMs = j.optLong("durationMs"), season = j.optInt("season"),
+                episode = j.optInt("episode"))
+            val idx = curCont.indexOfFirst { it.movie.id == e.movie.id && it.epLabel == e.epLabel }
+            if (idx < 0) curCont.add(e)
+            else if (e.positionMs > curCont[idx].positionMs) curCont[idx] = e
+        }
+        writeArr(c, "continue", JSONArray().apply {
+            curCont.take(20).forEach { x ->
                 put(JSONObject().apply {
                     put("movie", movieJson(x.movie)); put("epLabel", x.epLabel)
                     put("magnet", x.magnet); put("sourceName", x.sourceName)
