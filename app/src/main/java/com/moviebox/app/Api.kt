@@ -15,7 +15,7 @@ data class Movie(
     val id: String, val title: String, val year: Int, val rating: Double,
     val poster: String, val backdrop: String, val overview: String,
     val genres: List<String>, val imdb: String, val runtime: Int,
-    val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(),
+    val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
@@ -24,15 +24,19 @@ data class Source(
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
 object Prefs {
-    // کلید پیش‌فرض TMDB داخل اپ است تا کاربر مجبور نباشد خودش کلید بگیرد؛
-    // اگر در تنظیمات کلیدی وارد شود، همان کلید کاربر جای این را می‌گیرد.
+    // کلیدهای پیش‌فرض TMDB و OpenSubtitles داخل اپ‌اند تا کاربر مجبور نباشد خودش کلید بگیرد؛
+    // اگر در تنظیمات کلیدی وارد شود، همان کلید کاربر جای پیش‌فرض را می‌گیرد.
     private const val DEFAULT_TMDB_KEY = "154af46672b74f4741d136d32601dd91"
+    private const val DEFAULT_OPENSUBTITLES_KEY = "6xaODxIaR0LL8DlSsrjYhwvsTHvIqJEJ"
 
     fun get(c: Context, k: String) = c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
     fun set(c: Context, k: String, v: String) = c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
 
     /** کلید مؤثر TMDB: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun tmdbKey(c: Context): String = get(c, "tmdb_key").trim().ifBlank { DEFAULT_TMDB_KEY }
+
+    /** کلید مؤثر OpenSubtitles: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
+    fun openSubtitlesKey(c: Context): String = get(c, "os_key").trim().ifBlank { DEFAULT_OPENSUBTITLES_KEY }
 }
 
 object Api {
@@ -53,7 +57,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.2 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.4 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -107,13 +111,13 @@ object Api {
     }
 
     // ---------- TMDB (کلید پیش‌فرض داخل اپ؛ تنظیمات می‌تواند جایگزینش کند) ----------
-    private fun parseTmdb(m: JSONObject): Movie = Movie(
+    private fun parseTmdb(m: JSONObject, isTv: Boolean = false): Movie = Movie(
         id = "tmdb" + m.optInt("id"), title = m.optString("title", m.optString("name")),
-        year = m.optString("release_date").take(4).toIntOrNull() ?: 0,
+        year = (m.optString("release_date").ifBlank { m.optString("first_air_date") }).take(4).toIntOrNull() ?: 0,
         rating = m.optDouble("vote_average"),
         poster = m.optString("poster_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
         backdrop = m.optString("backdrop_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
-        overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0,
+        overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0, isTv = isTv,
     )
 
     fun tmdbRow(key: String, path: String): List<Movie> {
@@ -183,14 +187,16 @@ object Api {
     }
 
     // ---------- زیرنویس OpenSubtitles ----------
-    // جستجو بدون کلید هم جواب می‌دهد (تست شد)، دانلود کلید رایگان می‌خواهد.
-    fun subtitles(imdb: String, title: String): List<Subtitle> {
+    // کلید پیش‌فرض داخل اپ است؛ کلید تنظیمات، اگر وارد شود، جای آن را می‌گیرد.
+    fun subtitles(imdb: String, title: String, apiKey: String = ""): List<Subtitle> {
         val numeric = imdb.removePrefix("tt").trimStart('0')
         val url = if (numeric.isNotBlank())
             "https://api.opensubtitles.com/api/v1/subtitles?imdb_id=$numeric&languages=fa,en&order_by=download_count"
         else "https://api.opensubtitles.com/api/v1/subtitles?query=" + URLEncoder.encode(title, "UTF-8") +
             "&languages=fa,en&order_by=download_count"
-        val s = get(url, mapOf("Accept" to "application/json")) ?: return emptyList()
+        val headers = if (apiKey.isBlank()) mapOf("Accept" to "application/json")
+            else mapOf("Accept" to "application/json", "Api-Key" to apiKey)
+        val s = get(url, headers) ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("data") }.getOrNull() ?: return emptyList()
         val out = mutableListOf<Subtitle>()
         for (i in 0 until arr.length()) {
@@ -206,14 +212,14 @@ object Api {
         return out.sortedWith(compareByDescending<Subtitle> { it.lang == "fa" }.thenByDescending { it.downloads }).take(30)
     }
 
-    /** دانلود SRT با کلید OpenSubtitles کاربر؛ فایل ذخیره‌شده یا null */
+    /** دانلود SRT با کلید مؤثر OpenSubtitles؛ فایل ذخیره‌شده یا null */
     fun downloadSubtitle(apiKey: String, sub: Subtitle, dir: File): File? {
         if (apiKey.isBlank()) return null
         return try {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.2 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.4 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -227,6 +233,110 @@ object Api {
             dir.mkdirs()
             File(dir, "sub-${sub.id}.srt").apply { writeBytes(bytes) }
         } catch (e: Exception) { null }
+    }
+
+
+    // ---------- سریال TMDB ----------
+    fun tmdbTvRow(key: String, path: String): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR") ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, true) } }
+    }
+    fun tmdbSearchTv(key: String, q: String): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val s = get("https://api.themoviedb.org/3/search/tv?api_key=$key&language=fa-IR&query=" +
+            URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, true) } }
+    }
+    /** جزئیات سریال + شماره فصل‌ها */
+    fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
+        if (key.isBlank() || !show.id.startsWith("tmdb")) return show to listOf(1)
+        val tid = show.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids")
+            ?: return show to listOf(1)
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return show to listOf(1)
+        val genres = mutableListOf<String>()
+        val ga = j.optJSONArray("genres") ?: JSONArray()
+        for (i in 0 until ga.length()) ga.optJSONObject(i)?.optString("name")?.let { genres += it }
+        val cast = mutableListOf<String>()
+        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
+        for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
+        val seasons = mutableListOf<Int>()
+        val sa = j.optJSONArray("seasons") ?: JSONArray()
+        for (i in 0 until sa.length()) {
+            val n = sa.optJSONObject(i)?.optInt("season_number") ?: 0
+            if (n > 0) seasons += n
+        }
+        val imdb = j.optJSONObject("external_ids")?.optString("imdb_id") ?: ""
+        return show.copy(imdb = imdb, genres = genres, cast = cast,
+            overview = j.optString("overview").ifBlank { show.overview }) to seasons.ifEmpty { listOf(1) }
+    }
+    fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
+        if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
+        val tid = show.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season?api_key=$key&language=fa-IR")
+            ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("episodes") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { e ->
+                Episode(season, e.optInt("episode_number"), e.optString("name"),
+                    e.optString("overview"),
+                    e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+                    e.optDouble("vote_average"))
+            }
+        }
+    }
+    /** فیلتر کشف TMDB: ژانر/سال/حداقل امتیاز */
+    fun tmdbDiscover(key: String, isTv: Boolean, genreId: Int, year: Int, minRating: Double): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val type = if (isTv) "tv" else "movie"
+        val yearParam = if (year > 0) (if (isTv) "&first_air_date_year=$year" else "&primary_release_year=$year") else ""
+        val genreParam = if (genreId > 0) "&with_genres=$genreId" else ""
+        val ratingParam = if (minRating > 0) "&vote_average.gte=$minRating&vote_count.gte=100" else ""
+        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR&sort_by=popularity.desc" +
+            genreParam + yearParam + ratingParam) ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
+    }
+    fun ytsFilter(genre: String, minRating: Int): List<Movie> {
+        val g = if (genre.isNotBlank()) "&genre=" + URLEncoder.encode(genre, "UTF-8") else ""
+        val r = if (minRating > 0) "&minimum_rating=$minRating" else ""
+        val j = yts("list_movies.json?limit=30&sort_by=download_count&order_by=desc$g$r") ?: return emptyList()
+        val arr = j.optJSONObject("data")?.optJSONArray("movies") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseYtsMovie) }
+    }
+    /** EZTV: منبع قسمت سریال با imdb عددی (زنده تست شد) */
+    fun eztv(imdb: String, season: Int, episode: Int): List<Source> {
+        val numeric = imdb.removePrefix("tt").trimStart('0')
+        if (numeric.isBlank()) return emptyList()
+        val out = mutableListOf<Source>()
+        for (page in 1..3) {
+            val s = get("https://eztvx.to/api/get-torrents?imdb_id=$numeric&limit=100&page=$page") ?: break
+            val arr = runCatching { JSONObject(s).optJSONArray("torrents") }.getOrNull() ?: break
+            if (arr.length() == 0) break
+            for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i) ?: continue
+                if (t.optString("season").toIntOrNull() != season) continue
+                if (t.optString("episode").toIntOrNull() != episode) continue
+                val name = t.optString("filename")
+                val quality = when {
+                    name.contains("2160p") -> "2160p"; name.contains("1080p") -> "1080p"
+                    name.contains("720p") -> "720p"; else -> "SD"
+                }
+                out += Source(name, quality, humanSize(t.optLong("size_bytes")),
+                    t.optInt("seeds"), t.optInt("peers"),
+                    t.optString("magnet_url").ifBlank { magnet(t.optString("hash"), name) }, "EZTV")
+            }
+            if (out.isNotEmpty()) break
+        }
+        return out.sortedByDescending { it.seeds }
+    }
+    fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> {
+        val tag = "S%02dE%02d".format(season, episode)
+        val all = eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
+        return all.distinctBy { it.magnet.substringBefore("&dn") }.sortedByDescending { it.seeds }.take(25)
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
