@@ -125,7 +125,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/3.2 Android")
+                .header("User-Agent", "Frame/3.3 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -512,7 +512,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         Spacer(Modifier.height(28.dp))
         Text("تنظیمات", color = Color.White, fontFamily = Vazir,
             fontWeight = FontWeight.Bold, fontSize = 19.sp)
-        Text("فریم نسخه ۳٫۲", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۳٫۳", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = checkUpdate) {
             Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red)
