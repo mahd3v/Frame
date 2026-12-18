@@ -1,0 +1,220 @@
+package com.moviebox.app
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+data class FrameNotification(
+    val id: Long, val title: String, val body: String, val ts: Long,
+    val movie: Movie?, val read: Boolean,
+)
+
+/**
+ * اعلان علاقه‌مندی‌ها: هر ۶ ساعت (WorkManager) علاقه‌مندی‌ها چک می‌شوند؛
+ * قسمت جدید سریال (TMDB last_episode_to_air) یا کیفیت بهتر منبع (بخش ایران/تورنت)
+ * هم نوتیفیکیشن گوشی می‌آورد هم در مرکز اعلان داخل اپ (زنگ خانه) می‌نشیند.
+ * اولین چک برای هر اثر فقط خط مبنا را ثبت می‌کند تا اعلان الکی نیاید.
+ */
+object FavNotify {
+    private const val CHANNEL = "frame_favorites"
+    private const val WORK = "frame_fav_check"
+
+    fun enabled(c: Context) = Prefs.get(c, "notif_fav") != "0"
+
+    fun setEnabled(c: Context, on: Boolean) {
+        Prefs.set(c, "notif_fav", if (on) "1" else "0")
+        if (on) schedule(c) else WorkManager.getInstance(c).cancelUniqueWork(WORK)
+    }
+
+    fun schedule(c: Context) {
+        if (!enabled(c)) return
+        val req = PeriodicWorkRequestBuilder<FavCheckWorker>(6, TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        WorkManager.getInstance(c).enqueueUniquePeriodicWork(
+            WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
+    fun hasPermission(c: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    // ---------- مرکز اعلان داخل اپ ----------
+    private fun prefs(c: Context) = c.getSharedPreferences("moviebox", 0)
+
+    fun items(c: Context): List<FrameNotification> {
+        val a = runCatching { JSONArray(prefs(c).getString("notif_items", "[]")) }
+            .getOrDefault(JSONArray())
+        return (0 until a.length()).mapNotNull { i ->
+            a.optJSONObject(i)?.let { j ->
+                FrameNotification(j.optLong("id"), j.optString("title"), j.optString("body"),
+                    j.optLong("ts"),
+                    j.optJSONObject("movie")?.let { m ->
+                        Movie(m.optString("id"), m.optString("title"), m.optInt("year"),
+                            m.optDouble("rating"), m.optString("poster"), m.optString("backdrop"),
+                            m.optString("overview"), emptyList(), m.optString("imdb"), 0,
+                            isTv = m.optBoolean("isTv"))
+                    }, j.optBoolean("read"))
+            }
+        }
+    }
+
+    fun unread(c: Context) = items(c).count { !it.read }
+
+    private fun saveItems(c: Context, list: List<FrameNotification>) {
+        val arr = JSONArray()
+        list.take(50).forEach { n ->
+            arr.put(JSONObject().apply {
+                put("id", n.id); put("title", n.title); put("body", n.body)
+                put("ts", n.ts); put("read", n.read)
+                n.movie?.let { m ->
+                    put("movie", JSONObject().apply {
+                        put("id", m.id); put("title", m.title); put("year", m.year)
+                        put("rating", m.rating); put("poster", m.poster)
+                        put("backdrop", m.backdrop); put("overview", m.overview)
+                        put("imdb", m.imdb); put("isTv", m.isTv)
+                    })
+                }
+            })
+        }
+        prefs(c).edit().putString("notif_items", arr.toString()).apply()
+    }
+
+    fun markAllRead(c: Context) = saveItems(c, items(c).map { it.copy(read = true) })
+    fun clear(c: Context) = saveItems(c, emptyList())
+
+    private fun push(c: Context, title: String, body: String, movie: Movie) {
+        val n = FrameNotification(System.currentTimeMillis(), title, body,
+            System.currentTimeMillis(), movie, false)
+        saveItems(c, listOf(n) + items(c))
+        if (!hasPermission(c)) return
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(
+                CHANNEL, "علاقه‌مندی‌های فریم", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val intent = Intent(c, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val pi = PendingIntent.getActivity(c, n.id.toInt(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notif = NotificationCompat.Builder(c, CHANNEL)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title).setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setAutoCancel(true).setContentIntent(pi).build()
+        runCatching { NotificationManagerCompat.from(c).notify(n.id.toInt(), notif) }
+    }
+
+    // ---------- چک دوره‌ای ----------
+    private fun qualityRank(sources: List<Source>): Int = sources.maxOfOrNull {
+        when {
+            it.quality.contains("2160") -> 4
+            it.quality.contains("1080") -> 3
+            it.quality.contains("720") -> 2
+            it.quality.contains("480") -> 1
+            else -> 0
+        }
+    } ?: 0
+
+    /** منطق تشخیص (قابل تست): قسمت جدید یعنی فصل/قسمت جلوتر از خط مبنا */
+    fun isNewEpisode(prevSeason: Int, prevEpisode: Int, season: Int, episode: Int) =
+        season > prevSeason || (season == prevSeason && episode > prevEpisode)
+
+    /** کیفیت بهتر یعنی رتبه بالاتر از خط مبنای ثبت‌شده (نه اولین چک) */
+    fun isBetterQuality(prevRank: Int, newRank: Int) = prevRank in 0 until newRank
+
+    private fun qualityLabel(rank: Int) =
+        listOf("", "480p", "720p", "1080p", "4K").getOrElse(rank) { "" }
+
+    /** روی ترد پس‌زمینه صدا زده می‌شود (Worker). */
+    fun check(c: Context) {
+        if (!enabled(c)) return
+        // نسخه جدید برای همه (حتی مهمان): ریلیز گیت‌هاب با نسخه فعلی مقایسه می‌شود؛
+        // برای هر نسخه فقط یک بار اعلان می‌آید.
+        runCatching {
+            val rel = Api.latestRelease("mohamadzavare/Frame")
+            if (rel != null && Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) > 0 &&
+                Prefs.get(c, "notif_release") != rel.version) {
+                Prefs.set(c, "notif_release", rel.version)
+                push(c, "نسخه جدید فریم ${rel.version}",
+                    "نسخه ${rel.version} منتشر شد؛ از «فریم من» به‌روزرسانی کن.",
+                    Movie("", "FRAME", 0, 0.0, "", "", "", emptyList(), "", 0))
+            }
+        }
+        // اعلان علاقه‌مندی فقط برای کاربر ثبت‌نام‌شده
+        if (!Account.isLoggedIn(c)) return
+        val key = Prefs.tmdbKey(c)
+        val state = runCatching { JSONObject(prefs(c).getString("notif_state", "{}")) }
+            .getOrDefault(JSONObject())
+        for (fav in Library.favorites(c).take(20)) {
+            runCatching {
+                val k = (if (fav.isTv) "tv" else "movie") + fav.id
+                val prev = state.optJSONObject(k)
+                var season = prev?.optInt("season", 0) ?: 0
+                var episode = prev?.optInt("episode", 0) ?: 0
+                var rank = prev?.optInt("rank", -1) ?: -1
+                val first = prev == null
+
+                // جزئیات برای imdb و آخرین قسمت پخش‌شده
+                val detail = if (fav.isTv) Api.tmdbTvDetail(key, fav).first
+                             else Api.tmdbDetail(key, fav)
+                if (fav.isTv) {
+                    val last = Api.tmdbLastEpisode(key, fav)
+                    if (last != null) {
+                        val (s, e) = last
+                        if (!first && isNewEpisode(season, episode, s, e)) {
+                            push(c, "قسمت جدید ${fav.title}",
+                                "فصل $s قسمت $e منتشر شد؛ از علاقه‌مندی‌هایت است.", detail)
+                        }
+                        season = s; episode = e
+                    }
+                }
+                // کیفیت بهتر: منبع‌های همان اثر (سریال: آخرین قسمت)
+                if (detail.imdb.isNotBlank()) {
+                    val sources = if (fav.isTv && season > 0)
+                        Api.builtInStreams(detail.imdb, true, season, episode.coerceAtLeast(1))
+                    else Api.builtInStreams(detail.imdb, false)
+                    val newRank = qualityRank(sources)
+                    if (!first && isBetterQuality(rank, newRank)) {
+                        push(c, "کیفیت بهتر ${fav.title}",
+                            "حالا با کیفیت ${qualityLabel(newRank)} هم هست" +
+                                if (rank > 0) " (قبلاً ${qualityLabel(rank)} بود)." else ".",
+                            detail)
+                    }
+                    if (newRank > 0) rank = newRank
+                }
+                state.put(k, JSONObject().apply {
+                    put("season", season); put("episode", episode); put("rank", rank)
+                })
+            }
+        }
+        prefs(c).edit().putString("notif_state", state.toString()).apply()
+    }
+}
+
+class FavCheckWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        runCatching { FavNotify.check(applicationContext) }
+        return Result.success()
+    }
+}
