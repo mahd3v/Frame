@@ -129,7 +129,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/3.7 Android")
+                .header("User-Agent", "Frame/3.8 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -661,7 +661,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۳٫۷",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۳٫۸",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
@@ -725,7 +725,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             title = { Text("درباره فریم", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold) },
             text = { Column {
-                Text("فریم نسخه ۳٫۷", color = Silver, fontFamily = Vazir)
+                Text("فریم نسخه ۳٫۸", color = Silver, fontFamily = Vazir)
                 Spacer(Modifier.height(6.dp))
                 Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ همه امکانات رایگان است.",
                     color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
