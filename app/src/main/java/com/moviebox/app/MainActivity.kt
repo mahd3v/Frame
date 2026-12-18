@@ -44,7 +44,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -115,7 +117,7 @@ fun App() {
             val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
             if (rel == null) { if (manual) updateMsg = "به‌روزرسانی پیدا نشد (ریپو یا ریلیز هنوز ساخته نشده)"; return@launch }
             val (tag, url) = rel
-            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۶)"; return@launch }
+            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۸)"; return@launch }
             updateMsg = "نسخه $tag در حال دانلود…"
             val dest = File(ctx.cacheDir, "frame-update.apk")
             val ok = withContext(Dispatchers.IO) { Api.downloadFile(url, dest) { } }
@@ -138,7 +140,7 @@ fun App() {
             val candidates = listOf(req.season to req.episode + 1, req.season + 1 to 1)
             for ((s, e) in candidates) {
                 val sources = withContext(Dispatchers.IO) { Api.episodeSources(show, s, e) }
-                val best = sources.firstOrNull { it.seeds > 0 } ?: sources.firstOrNull()
+                val best = sources.firstOrNull { it.isDirect } ?: sources.firstOrNull { it.seeds > 0 } ?: sources.firstOrNull()
                 if (best != null) {
                     screen = Screen.Player(PlayReq(show, best, null, null,
                         "فصل $s قسمت $e", s, e))
@@ -157,7 +159,9 @@ fun App() {
                     open = { screen = Screen.Detail(it) },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
-                            Source(entry.sourceName, "", "", 0, 0, entry.magnet, ""),
+                            Source(entry.sourceName, "", "", 0, 0,
+                                if (entry.magnet.startsWith("http")) "" else entry.magnet, "",
+                                url = if (entry.magnet.startsWith("http")) entry.magnet else ""),
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
                     })
@@ -285,7 +289,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 Spacer(Modifier.width(8.dp))
                 Text("فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("نسخه ۱٫۶", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                Text("نسخه ۱٫۸", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
             }
             Text(sourceNote, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp))
@@ -600,14 +604,15 @@ fun SourceRow(src: Source, onPlay: () -> Unit, onDownload: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("${src.quality}  •  ${src.size}  •  ${src.provider}", color = Color.White,
                 fontFamily = Vazir, fontWeight = FontWeight.Bold)
-            Text("سیدر: ${src.seeds}   پیر: ${src.peers}", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+            Text(if (src.isDirect) "پخش مستقیم • بدون تورنت" else "سیدر: ${src.seeds}   پیر: ${src.peers}",
+                color = if (src.isDirect) Color(0xFF8FE388) else Silver, fontFamily = Vazir, fontSize = 13.sp)
             Text(src.name, color = Color.Gray, fontFamily = Vazir, fontSize = 11.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = {
             val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("magnet", src.magnet))
-            Toast.makeText(ctx, "لینک مگنت کپی شد", Toast.LENGTH_SHORT).show()
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("link", src.url.ifBlank { src.magnet }))
+            Toast.makeText(ctx, "لینک کپی شد", Toast.LENGTH_SHORT).show()
         }) { Icon(Icons.Filled.ContentCopy, null, tint = Silver) }
         IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, null, tint = Silver) }
         Button(onClick = onPlay, colors = ButtonDefaults.buttonColors(containerColor = Silver)) {
@@ -620,6 +625,22 @@ fun SourceRow(src: Source, onPlay: () -> Unit, onDownload: () -> Unit) {
 /** دانلود آفلاین: تورنت در پس‌زمینه دانلود می‌شود و در صفحه دانلودها دیده می‌شود */
 fun startOfflineDownload(ctx: android.content.Context, title: String, src: Source,
                          scope: kotlinx.coroutines.CoroutineScope) {
+    if (src.isDirect) {
+        // دانلود مستقیم فایل (HLS دانلود نمی‌شود؛ فقط لینک فایل مستقیم)
+        if (src.url.contains(".m3u8", true)) {
+            Toast.makeText(ctx, "این منبع فقط پخش مستقیم است و دانلود ندارد", Toast.LENGTH_LONG).show()
+            return
+        }
+        Library.saveDownload(ctx, DownloadEntry(title, src.url, "", false))
+        Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
+        scope.launch(Dispatchers.IO) {
+            val ext = src.url.substringBefore("?").substringAfterLast(".", "mp4").take(4)
+            val dest = File(ctx.filesDir, "downloads/${title.hashCode()}.$ext")
+            val ok = Api.downloadFile(src.url, dest) { }
+            Library.saveDownload(ctx, DownloadEntry(title, src.url, if (ok) dest.absolutePath else "", ok))
+        }
+        return
+    }
     Library.saveDownload(ctx, DownloadEntry(title, src.magnet, "", false))
     Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
     scope.launch(Dispatchers.IO) {
@@ -670,9 +691,11 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
             } else {
                 val full = Api.tmdbDetail(key, movie0)
                 movie = full
+                val addon = Api.builtInStreams(full.imdb, false)
                 val apibay = Api.apibay("${full.title} ${full.year}")
-                sources = (full.torrents + apibay).distinctBy { it.magnet.substringBefore("&dn") }
-                    .sortedByDescending { it.seeds }
+                sources = (addon + full.torrents + apibay)
+                    .distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
+                    .sortedWith(Api.sourceOrder)
                 subs = Api.subtitles(full.imdb, full.title, Prefs.openSubtitlesKey(ctx))
             }
             loading = false
@@ -784,7 +807,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
             }
         } else {
             item {
-                Text("منبع‌های پخش (تورنت)", color = Color.White, fontFamily = Vazir,
+                Text("منبع‌های پخش", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(16.dp))
             }
             if (!loading && sources.isEmpty()) item {
@@ -895,7 +918,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val ctx = LocalContext.current
     var status by remember { mutableStateOf("در حال وصل شدن به تورنت…") }
     var file by remember { mutableStateOf<File?>(req.localFile) }
-    var ready by remember { mutableStateOf(req.localFile != null) }
+    var ready by remember { mutableStateOf(req.localFile != null || req.source?.isDirect == true) }
     var failed by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableStateOf(0) }
     var progress by remember { mutableStateOf(0f) }
@@ -913,7 +936,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         val src = req.source ?: return
         runCatching {
             Library.saveContinue(ctx, ContinueEntry(
-                req.movie, req.epLabel, src.magnet, src.name,
+                req.movie, req.epLabel, src.magnet.ifBlank { src.url }, src.name,
                 pl.currentPosition, pl.duration.coerceAtLeast(0), req.season, req.episode))
         }
     }
@@ -933,8 +956,9 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     }
     BackHandler { exit() }
 
-    LaunchedEffect(req.source?.magnet, req.localFile?.absolutePath, attempt) {
+    LaunchedEffect(req.source?.magnet, req.source?.url, req.localFile?.absolutePath, attempt) {
         val src = req.source ?: return@LaunchedEffect
+        if (src.isDirect) { ready = true; return@LaunchedEffect }
         failed = null; ready = false; file = null
         progress = 0f; rate = 0; peers = 0; seeds = 0
         status = "در حال وصل شدن به تورنت…"
@@ -1006,10 +1030,17 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val err = failed
-            if (ready && file != null) {
-                val player = remember(file!!.absolutePath) {
-                    ExoPlayer.Builder(ctx).build().apply {
-                        val builder = MediaItem.Builder().setUri(Uri.fromFile(file))
+            if (ready && (file != null || req.source?.isDirect == true)) {
+                val directUrl = req.source?.url ?: ""
+                val player = remember(file?.absolutePath, directUrl, attempt) {
+                    val httpFactory = DefaultHttpDataSource.Factory()
+                        .setUserAgent("Frame/1.8 Android")
+                        .setDefaultRequestProperties(req.source?.headers ?: emptyMap())
+                    ExoPlayer.Builder(ctx)
+                        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+                        .build().apply {
+                        val builder = MediaItem.Builder()
+                            .setUri(if (directUrl.isNotBlank()) Uri.parse(directUrl) else Uri.fromFile(file))
                         val sub = req.subtitle
                         if (sub != null && sub.exists()) {
                             builder.setSubtitleConfigurations(listOf(
@@ -1023,6 +1054,10 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         addListener(object : Player.Listener {
                             override fun onPlaybackStateChanged(state: Int) {
                                 if (state == Player.STATE_ENDED && !exited) onEnded()
+                            }
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                failed = "پخش این منبع مستقیم ناموفق بود؛ منبع دیگری را امتحان کن."
+                                ready = false
                             }
                         })
                     }
@@ -1089,7 +1124,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                 Icon(Icons.Filled.LockOpen, null, tint = Color.White)
             }
         }
-        if (req.source != null && !locked) {
+        if (req.source != null && !req.source.isDirect && !locked) {
             LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth(), color = Silver)
             Text("دانلود فیلم: ${(progress * 100).toInt()}٪  •  ${Api.humanSize(rate)}/s" +
                 "  •  سیدر: $seeds  •  پیر: $peers" +
@@ -1103,16 +1138,16 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۱٫۶", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۱٫۸", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Silver) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.height(24.dp))
         Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش استریمی و زیرنویس فارسی؛ بدون نیاز به هیچ کلید یا حسابی.",
+        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ بدون نیاز به هیچ کلید یا حسابی.",
             color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
-        Text("منبع‌ها: کاتالوگ TMDB/YTS، تورنت YTS و Apibay و EZTV، زیرنویس OpenSubtitles. فیلم‌ها روی سرور ما نیستند و مستقیم از تورنت استریم می‌شوند.",
+        Text("منبع‌ها: کاتالوگ TMDB/YTS، منبع‌های داخلی پخش مستقیم و تورنت، زیرنویس OpenSubtitles.",
             color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
     }
 }
