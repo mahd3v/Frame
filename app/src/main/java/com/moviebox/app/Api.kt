@@ -80,7 +80,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.6 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.7 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -281,7 +281,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.6 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.7 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -653,7 +653,10 @@ object Api {
     }
 
     fun latestRelease(repo: String): Release? {
-        val s = get("https://api.github.com/repos/$repo/releases/latest") ?: return null
+        // بدون کش: پاسخ قدیمی گیت‌هاب/پروکسی نباید نسخه قبلی را برگرداند
+        val s = get("https://api.github.com/repos/$repo/releases/latest?ts=${System.currentTimeMillis()}",
+            mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache",
+                  "Accept" to "application/vnd.github+json")) ?: return null
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
         val tag = normalizeVersion(j.optString("tag_name"))
         val assets = j.optJSONArray("assets") ?: return null
@@ -697,7 +700,9 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/3.6 Android")
+                    .header("User-Agent", "Frame/3.7 Android")
+                    .header("Cache-Control", "no-cache")
+                    .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
                 if (have > 0) b.header("Range", "bytes=$have-")
                 downloadHttp.newCall(b.build()).execute().use { r ->
