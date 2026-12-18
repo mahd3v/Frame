@@ -173,7 +173,12 @@ fun App() {
             } finally { updateRunning = false }
         }
     }
-    LaunchedEffect(Unit) { checkUpdate(false) }
+    LaunchedEffect(Unit) {
+        checkUpdate(false)
+        if (Account.isLoggedIn(ctx)) withContext(Dispatchers.IO) {
+            Account.refreshProfile(ctx); Account.pullAndMerge(ctx)
+        }
+    }
 
     // قسمت بعدی خودکار: منبع قسمت بعد را پیدا و پخش کن
     fun playNextEpisode(req: PlayReq) {
@@ -218,7 +223,7 @@ fun App() {
                             emptyList(), "", 0),
                         null, File(entry.filePath), null))
                 }
-                is Screen.Settings -> SettingsScreen(updateMsg) { checkUpdate(true) }
+                is Screen.Settings -> MyFrameScreen(updateMsg) { checkUpdate(true) }
                 is Screen.Detail -> DetailScreen(s.movie, onBack = { screen = Screen.Home }) { req ->
                     screen = Screen.Player(req)
                 }
@@ -1302,23 +1307,5 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۲٫۹", color = Silver, fontFamily = Vazir)
-        Spacer(Modifier.height(24.dp))
-        OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red) }
-        updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
-        Spacer(Modifier.height(24.dp))
-        Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ بدون نیاز به هیچ کلید یا حسابی.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-        Spacer(Modifier.height(16.dp))
-        Text("منبع‌ها: کاتالوگ TMDB/YTS، منبع‌های داخلی پخش مستقیم و تورنت، زیرنویس OpenSubtitles.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
     }
 }
