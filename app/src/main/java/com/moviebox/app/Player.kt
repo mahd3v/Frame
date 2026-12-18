@@ -97,7 +97,7 @@ private fun sourceKey(s: Source?) = s?.url?.ifBlank { s.magnet } ?: ""
 enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
 
 /**
- * پلیر داخلی فریم نسخه ۲٫۵ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
+ * پلیر داخلی فریم نسخه ۲٫۸ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
  * اسکریم گرادیانی، نوار پخش LTR با بافر، ژست روشنایی/صدا، دابل‌تپ جلو/عقب،
  * انتخاب کیفیت/زیرنویس/صدا/سرعت، نسبت تصویر، قفل، PiP و قسمت بعدی.
  * بافرینگ: بافر بزرگ (۳۰ تا ۱۲۰ ثانیه)، تلاش مجدد با عقب‌نشینی نمایی و
@@ -356,7 +356,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/2.5 Android")
+                .setUserAgent("Frame/2.8 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
@@ -747,13 +747,13 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                             Toast.LENGTH_LONG).show()
                                     }, showCast = true)
                                 Spacer(Modifier.weight(1f))
-                                // کنترل‌های وسط
+                                // کنترل‌های وسط (RTL: اولین دکمه سمت راست است؛ جلو راست، عقب چپ)
                                 Row(Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { seekBy(-10_000) },
+                                    IconButton(onClick = { seekBy(10_000) },
                                         modifier = Modifier.size(64.dp)) {
-                                        Icon(Icons.Filled.Replay10, "۱۰ ثانیه عقب",
+                                        Icon(Icons.Filled.Forward10, "۱۰ ثانیه جلو",
                                             tint = Color.White, modifier = Modifier.size(42.dp))
                                     }
                                     Spacer(Modifier.width(26.dp))
@@ -766,9 +766,9 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                             modifier = Modifier.size(48.dp))
                                     }
                                     Spacer(Modifier.width(26.dp))
-                                    IconButton(onClick = { seekBy(10_000) },
+                                    IconButton(onClick = { seekBy(-10_000) },
                                         modifier = Modifier.size(64.dp)) {
-                                        Icon(Icons.Filled.Forward10, "۱۰ ثانیه جلو",
+                                        Icon(Icons.Filled.Replay10, "۱۰ ثانیه عقب",
                                             tint = Color.White, modifier = Modifier.size(42.dp))
                                     }
                                 }
