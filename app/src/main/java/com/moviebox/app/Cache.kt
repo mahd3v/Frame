@@ -31,6 +31,9 @@ object FrameCache {
     @Volatile var searchResults: List<Movie> = emptyList()
     @Volatile var searchTitle: String = ""
     @Volatile var searchShowResults: Boolean = false
+    // انتخاب‌های جستجوی پیشرفته بین تب‌ها حفظ می‌شود
+    @Volatile var advType = 0; @Volatile var advGenre = 0; @Volatile var advYear = 0
+    @Volatile var advRating = 0; @Volatile var advSort = 0; @Volatile var advLang = 0
 
     private val lists = ConcurrentHashMap<String, CachedList>()
     private val details = ConcurrentHashMap<String, Pair<Long, Pair<Movie, List<Int>>>>()
@@ -244,6 +247,22 @@ object FrameCache {
     fun saveSources(key: String, list: List<Source>) {
         if (list.isNotEmpty()) sourcesCache[key] = System.currentTimeMillis() to list
     }
+
+    /** پاک کردن کش داده و پوسترها (دانلودهای کاربر دست نمی‌خورند). */
+    fun clearAll(c: Context): Long {
+        var freed = 0L
+        lists.clear(); details.clear(); episodesCache.clear(); sourcesCache.clear(); home = null
+        for (name in listOf("frame-cache", "img-cache")) {
+            File(c.filesDir, name).listFiles()?.forEach { freed += it.length(); it.delete() }
+        }
+        runCatching { c.cacheDir.listFiles()?.filter { it.name.startsWith("frame-update") }
+            ?.forEach { freed += it.length(); it.delete() } }
+        return freed
+    }
+    fun cacheSize(c: Context): Long =
+        listOf("frame-cache", "img-cache").sumOf { name ->
+            File(c.filesDir, name).listFiles()?.sumOf { it.length() } ?: 0L
+        }
 
     fun sourcesAge(key: String): Long =
         sourcesCache[key]?.let { System.currentTimeMillis() - it.first } ?: Long.MAX_VALUE
