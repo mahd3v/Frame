@@ -13,6 +13,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -53,7 +55,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -249,37 +253,72 @@ fun App() {
     LaunchedEffect(Unit) { delay(2100); showSplash = false }
     if (showSplash) { SplashScreen(); return }
     updateDialog?.let { rel ->
-        AlertDialog(
-            onDismissRequest = { if (!updateRunning) updateDialog = null },
-            containerColor = Card,
-            title = { Text("نسخه جدید فریم آمد", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    Text("نسخه ${rel.version} آماده است (نسخه فعلی ${BuildConfig.VERSION_NAME})." +
-                        if (rel.size > 0) " حجم: ${rel.size / 1048576} مگابایت." else "",
-                        color = Silver, fontFamily = Vazir)
-                    if (updatePct >= 0) {
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(progress = { updatePct / 100f },
-                            Modifier.fillMaxWidth(), color = Red)
-                        Text("در حال دانلود… ٪$updatePct", color = Silver, fontFamily = Vazir,
-                            fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        Dialog(onDismissRequest = { if (!updateRunning) updateDialog = null }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF141418))
+                .border(1.dp, Color(0xFF26262E), RoundedCornerShape(24.dp))
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(76.dp).clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFFFF2B35), Color(0xFF8F0E16)))),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Download, null, tint = Color.White,
+                        modifier = Modifier.size(38.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("نسخه جدید ${rel.version} آماده است", color = Color.White,
+                    fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 21.sp,
+                    textAlign = TextAlign.Center)
+                Spacer(Modifier.height(9.dp))
+                Box(Modifier.clip(RoundedCornerShape(9.dp)).background(Color(0xFF2A0D10))
+                    .border(1.dp, Color(0xFF6E1A22), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 12.dp, vertical = 3.dp)) {
+                    Text("v${rel.version}", color = Color(0xFFFF3B47), fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("بهبود کیفیت پخش، رفع اشکال‌ها و تجربه‌ای روان‌تر از فریم را تجربه کنید." +
+                    if (rel.size > 0) " حجم دانلود: ${rel.size / 1048576} مگابایت." else "",
+                    color = Color(0xFFB9B9C0), fontFamily = Vazir, fontSize = 14.sp,
+                    textAlign = TextAlign.Center)
+                Spacer(Modifier.height(16.dp))
+                listOf(Icons.Filled.AutoAwesome to "پخش پایدارتر و روان‌تر",
+                    Icons.Filled.BugReport to "رفع اشکال‌های جزئی",
+                    Icons.Filled.Bolt to "عملکرد بهتر و سرعت بیشتر").forEach { (icon, label) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = Color(0xFFFF3B47), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(label, color = Color(0xFFE6E6EA), fontFamily = Vazir, fontSize = 14.sp)
                     }
+                    HorizontalDivider(color = Color(0xFF232329))
                 }
-            },
-            confirmButton = {
+                if (updatePct >= 0) {
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(progress = { updatePct / 100f },
+                        Modifier.fillMaxWidth(), color = Red)
+                    Text("در حال دانلود… ٪$updatePct", color = Silver, fontFamily = Vazir,
+                        fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                }
+                Spacer(Modifier.height(18.dp))
                 Button(onClick = { downloadUpdate(rel) }, enabled = !updateRunning,
+                    modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(13.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                    Text(if (updateRunning) "در حال دانلود…" else "دانلود و نصب",
-                        color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    Text(if (updateRunning) "در حال دانلود…" else "به‌روزرسانی",
+                        color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { updateDialog = null }, enabled = !updateRunning) {
-                    Text("بعداً", color = Silver, fontFamily = Vazir)
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { updateDialog = null }, enabled = !updateRunning,
+                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A30))) {
+                    Text("بعداً", color = Color(0xFFC9C9CF), fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
-            })
+            }
+        }
     }
     updateInfoDialog?.let { info ->
         AlertDialog(onDismissRequest = { updateInfoDialog = null }, containerColor = Card,
