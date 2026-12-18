@@ -59,6 +59,9 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,7 +98,7 @@ private fun sourceKey(s: Source?) = s?.url?.ifBlank { s.magnet } ?: ""
 enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
 
 /**
- * پلیر داخلی فریم نسخه ۲٫۰ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
+ * پلیر داخلی فریم نسخه ۲٫۴ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
  * اسکریم گرادیانی، نوار پخش LTR با بافر، ژست روشنایی/صدا، دابل‌تپ جلو/عقب،
  * انتخاب کیفیت/زیرنویس/صدا/سرعت، نسبت تصویر، قفل، PiP و قسمت بعدی.
  * بافرینگ: بافر بزرگ (۳۰ تا ۱۲۰ ثانیه)، تلاش مجدد با عقب‌نشینی نمایی و
@@ -141,6 +144,8 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     var subSize by remember { mutableFloatStateOf(20f) }
     var subYellow by remember { mutableStateOf(false) }
     var tracksVersion by remember { mutableIntStateOf(0) }
+    var subtitlesOffByUser by remember { mutableStateOf(false) }
+    var subtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
     var seekFlash by remember { mutableStateOf<Pair<Boolean, Int>?>(null) } // راست؟، ثانیه
     var gestureHint by remember { mutableStateOf<Pair<Boolean, Float>?>(null) } // روشنایی؟، مقدار
     var pipMode by remember { mutableStateOf(false) }
@@ -337,7 +342,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/2.0 Android")
+                .setUserAgent("Frame/2.4 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
@@ -347,7 +352,16 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                 .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
+            val trackSelector = DefaultTrackSelector(ctx).apply {
+                setParameters(buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setPreferredTextLanguage("fa")
+                    .setSelectUndeterminedTextLanguage(true)
+                    .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE or C.ROLE_FLAG_CAPTION)
+                    .build())
+            }
             ExoPlayer.Builder(ctx)
+                .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
                 .build().apply {
@@ -359,7 +373,8 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         builder.setSubtitleConfigurations(listOf(
                             MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub))
                                 .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                                .setLanguage("fa").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()))
+                                .setLanguage("fa").setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .setRoleFlags(C.ROLE_FLAG_SUBTITLE).build()))
                     }
                     setMediaItem(builder.build())
                     if (resumePos > 0) seekTo(resumePos)
@@ -376,6 +391,28 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         }
                         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                             tracksVersion++
+                            // انتخاب خودکار اولین ترک فارسی اگر هیچ ترک متنی انتخاب نشده
+                            if (!subtitlesOffByUser) {
+                                val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                                if (textGroups.isNotEmpty() && textGroups.none { it.isSelected }) {
+                                    val faGroup = textGroups.firstOrNull { g ->
+                                        (0 until g.length).any { idx ->
+                                            val f = g.getTrackFormat(idx)
+                                            f.language?.startsWith("fa") == true ||
+                                                f.label?.contains("fa", true) == true
+                                        }
+                                    } ?: textGroups.first()
+                                    val faIdx = (0 until faGroup.length).firstOrNull { idx ->
+                                        faGroup.getTrackFormat(idx).language?.startsWith("fa") == true
+                                    } ?: 0
+                                    trackSelectionParameters = trackSelectionParameters.buildUpon()
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                        .setPreferredTextLanguage("fa")
+                                        .setOverrideForType(
+                                            TrackSelectionOverride(faGroup.mediaTrackGroup, faIdx))
+                                        .build()
+                                }
+                            }
                         }
                     })
                 }
@@ -482,6 +519,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                     2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
+                view.subtitleView?.visibility = android.view.View.GONE
                 view.subtitleView?.apply {
                     setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subSize)
                     setStyle(CaptionStyleCompat(
@@ -493,6 +531,39 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                     setBottomPaddingFraction(0.06f)
                 }
             }, modifier = Modifier.fillMaxSize())
+
+            // زیرنویس: نمای جدا و مستقل از PlayerView، مستقیم از رویداد cue تغذیه می‌شود
+            // (نمای داخلی PlayerView با کنترل سفارشی گاهی cue را رندر نمی‌کرد)
+            AndroidView(factory = { c ->
+                SubtitleView(c).apply {
+                    setUserDefaultStyle()
+                    setUserDefaultTextSize()
+                    subtitleViewRef = this
+                }
+            }, update = { view ->
+                view.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subSize)
+                view.setStyle(CaptionStyleCompat(
+                    if (subYellow) android.graphics.Color.YELLOW else android.graphics.Color.WHITE,
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                    android.graphics.Color.BLACK, null))
+                view.setBottomPaddingFraction(0.08f)
+                view.visibility = android.view.View.VISIBLE
+            }, modifier = Modifier.fillMaxSize())
+            DisposableEffect(player, subtitleViewRef) {
+                val sv = subtitleViewRef
+                val listener = object : Player.Listener {
+                    override fun onCues(cueGroup: CueGroup) {
+                        sv?.setCues(cueGroup.cues)
+                    }
+                }
+                if (sv != null) {
+                    player.addListener(listener)
+                    sv.setCues(player.currentCues.cues)
+                }
+                onDispose { player.removeListener(listener) }
+            }
 
             // لایه ژست: تک‌لمس کنترل‌ها، دابل‌تپ جلو/عقب
             if (!locked && !pipMode) {
@@ -847,6 +918,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         val textGroups = player.currentTracks.groups
                             .filter { it.type == C.TRACK_TYPE_TEXT }
                         SheetRow("خاموش", "", selected = textGroups.none { it.isSelected }) {
+                            subtitlesOffByUser = true
                             player.trackSelectionParameters =
                                 player.trackSelectionParameters.buildUpon()
                                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -855,10 +927,21 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         textGroups.forEach { group ->
                             for (i in 0 until group.length) {
                                 val f = group.getTrackFormat(i)
-                                val label = listOfNotNull(f.label, f.language)
+                                val langName = when {
+                                    f.language?.startsWith("fa") == true -> "فارسی"
+                                    f.language?.startsWith("en") == true -> "انگلیسی"
+                                    f.language?.startsWith("ar") == true -> "عربی"
+                                    else -> f.language ?: ""
+                                }
+                                val cleanLabel = (f.label ?: "")
+                                    .replace(Regex("\\s*[•·-]\\s*(fa|en|ar)\\s*$", RegexOption.IGNORE_CASE), "")
+                                    .trim()
+                                val label = listOf(langName, cleanLabel)
+                                    .filter { it.isNotBlank() }.distinct()
                                     .joinToString(" • ").ifBlank { "زیرنویس ${i + 1}" }
-                                SheetRow(label, f.codecs ?: "",
+                                SheetRow(label, "",
                                     selected = group.isTrackSelected(i)) {
+                                    subtitlesOffByUser = false
                                     player.trackSelectionParameters =
                                         player.trackSelectionParameters.buildUpon()
                                             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
