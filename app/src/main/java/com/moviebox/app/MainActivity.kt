@@ -8,8 +8,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,7 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -181,7 +191,7 @@ fun App() {
     }
 
     var showSplash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { delay(1900); showSplash = false }
+    LaunchedEffect(Unit) { delay(2100); showSplash = false }
     if (showSplash) { SplashScreen(); return }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
@@ -216,35 +226,44 @@ fun App() {
             }
         }
         if (screen !is Screen.Player) {
+            // نوار پایین واریانت ۳: آیکن‌های خطی مینیمال روی نوار تیره؛
+            // فقط آیکن و برچسب فعال قرمز می‌شوند، بدون دایره یا هایلایت قرصی.
             Surface(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(50),
-                color = Color(0xE61A1B20),
-                shadowElevation = 10.dp,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2E3038)),
+                Modifier.fillMaxWidth(),
+                color = Color(0xFF0A0A0C),
+                shadowElevation = 0.dp,
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
-                    listOf(
-                        Triple(Icons.Filled.Home, "خانه", screen is Screen.Home),
-                        Triple(Icons.Filled.Search, "جستجو", screen is Screen.Search),
-                        Triple(Icons.Filled.Download, "دانلودها", screen is Screen.Downloads),
-                        Triple(Icons.Filled.Person, "فریم من", screen is Screen.Settings),
-                    ).forEachIndexed { i, (icon, label, sel) ->
-                        Column(
-                            Modifier.clip(RoundedCornerShape(50))
-                                .background(if (sel) Red else Color.Transparent)
-                                .clickable {
-                                    when (i) {
-                                        0 -> { homeRefresh++; screen = Screen.Home }
-                                        1 -> screen = Screen.Search
-                                        2 -> screen = Screen.Downloads
-                                        else -> screen = Screen.Settings
-                                    }
-                                }.padding(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(icon, label, tint = if (sel) Color.White else Silver)
-                            Text(label, color = if (sel) Color.White else Silver, fontFamily = Vazir, fontSize = 11.sp)
+                Column(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF232323)))
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        listOf(
+                            Triple(Icons.Outlined.Home, "خانه", screen is Screen.Home),
+                            Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
+                            Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
+                            Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
+                        ).forEachIndexed { i, (icon, label, sel) ->
+                            val tint = if (sel) Red else Silver
+                            Column(
+                                Modifier.weight(1f)
+                                    .clickable {
+                                        when (i) {
+                                            0 -> { homeRefresh++; screen = Screen.Home }
+                                            1 -> screen = Screen.Search
+                                            2 -> screen = Screen.Downloads
+                                            else -> screen = Screen.Settings
+                                        }
+                                    }.padding(vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                                Spacer(Modifier.height(3.dp))
+                                Text(label, color = tint, fontFamily = Vazir, fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+                            }
                         }
                     }
                 }
@@ -255,21 +274,61 @@ fun App() {
 
 @Composable
 fun SplashScreen() {
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { started = true }
-    val scale by animateFloatAsState(if (started) 1.18f else 0.72f, tween(1600), label = "splashScale")
-    val alpha by animateFloatAsState(if (started) 1f else 0f, tween(700), label = "splashAlpha")
+    // مثل ویدیوی نتفلیکس محمد: صفحه مشکی، حروف قرمز FRAME وسط صفحه با قوس ملایم،
+    // اسپینر دایره‌ای قرمز زیر لوگو هنگام لود و محو شدن در پایان به سمت خانه.
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(2000, easing = LinearEasing))
+    }
+    val p = progress.value
+    val wordAlpha = when {
+        p < 0.10f -> p / 0.10f
+        p > 0.86f -> (1f - (p - 0.86f) / 0.14f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+    val wordScale = 0.94f + 0.08f * FastOutSlowInEasing.transform((p / 0.55f).coerceIn(0f, 1f))
+    val spinnerAlpha = when {
+        p < 0.22f -> 0f
+        p < 0.34f -> (p - 0.22f) / 0.12f
+        p > 0.86f -> wordAlpha
+        else -> 1f
+    }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.scale(scale).alpha(alpha)) {
-            Text("FRAME", color = Red, fontWeight = FontWeight.Black, fontSize = 62.sp,
-                letterSpacing = 6.sp,
-                style = androidx.compose.ui.text.TextStyle(
-                    shadow = androidx.compose.ui.graphics.Shadow(Red.copy(alpha = 0.65f),
-                        androidx.compose.ui.geometry.Offset(0f, 0f), 36f)))
-            Spacer(Modifier.height(10.dp))
-            Text("فریم", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = wordScale; scaleY = wordScale; alpha = wordAlpha
+                    },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    // قوس ملایم لوگو: حروف کناری پایین‌تر و کمی بلندتر، حرف وسط بالاتر
+                    val arcY = listOf(16f, 6f, 0f, 6f, 16f)
+                    val arcScaleY = listOf(1.08f, 1.02f, 0.97f, 1.02f, 1.08f)
+                    val arcRotation = listOf(-2.5f, -1.2f, 0f, 1.2f, 2.5f)
+                    "FRAME".forEachIndexed { i, ch ->
+                        val lp = ((p - i * 0.045f) / 0.34f).coerceIn(0f, 1f)
+                        val eased = FastOutSlowInEasing.transform(lp)
+                        Text(
+                            ch.toString(), color = Red, fontWeight = FontWeight.Black,
+                            fontSize = 66.sp, letterSpacing = 1.sp,
+                            modifier = Modifier.graphicsLayer {
+                                val sc = 0.72f + 0.28f * eased
+                                scaleX = sc
+                                scaleY = sc * arcScaleY[i]
+                                alpha = eased
+                                translationY = arcY[i] + (1f - eased) * 18f
+                                rotationZ = arcRotation[i] * eased
+                            })
+                    }
+                }
+            }
+            Spacer(Modifier.height(54.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(42.dp).alpha(spinnerAlpha),
+                color = Red,
+                trackColor = Red.copy(alpha = 0.18f),
+                strokeWidth = 4.dp)
         }
     }
 }
@@ -1139,7 +1198,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit) {
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۲٫۵", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۲٫۸", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
