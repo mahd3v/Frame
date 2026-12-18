@@ -356,7 +356,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/3.5 Android")
+                .setUserAgent("Frame/3.6 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
