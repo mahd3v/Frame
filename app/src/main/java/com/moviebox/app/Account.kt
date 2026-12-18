@@ -129,7 +129,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/3.8 Android")
+                .header("User-Agent", "Frame/3.9 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -315,6 +315,19 @@ object Account {
         return push(c)
     }
 
+
+    /** تأیید اتصال تلویزیون با کدی که روی صفحه تلویزیون نشان داده می‌شود. */
+    fun approveTvPairing(c: Context, codeRaw: String): String? {
+        if (!isLoggedIn(c)) return "اول وارد حسابت شو"
+        val code = codeRaw.trim().uppercase().replace("-", "").replace(" ", "")
+        if (code.length != 8) return "کد تلویزیون ۸ حرف است؛ دوباره چک کن"
+        val r = request(c, "POST", "/rest/v1/rpc/tv_pair_approve",
+            JSONObject().put("p_code", code), auth = true)
+        if (!r.ok) return errorOf(r)
+        return if (r.text.trim() == "true") null
+               else "این کد پیدا نشد یا منقضی شده؛ روی تلویزیون کد تازه بگیر"
+    }
+
     /** عکس انتخابی را کوچک و به data URL تبدیل می‌کند تا در پروفایل ذخیره شود. */
     fun avatarDataUrl(c: Context, uri: Uri): String? = try {
         val bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -493,6 +506,8 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var showSubDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
+    var showTvPair by remember { mutableStateOf(false) }
+    var tvCode by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -617,6 +632,10 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                             busy = false
                         } }
                 })
+            Spacer(Modifier.height(10.dp))
+            SettingsRow(Icons.Filled.Tv, "اتصال تلویزیون",
+                "کد روی صفحه فریم تلویزیون را وارد کن تا با حسابت وارد شود",
+                onClick = { showTvPair = true })
         }
 
         msg?.let {
@@ -661,7 +680,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۳٫۸",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۳٫۹",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
@@ -696,6 +715,39 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         defSub, onDismiss = { showSubDialog = false }) {
         defSub = it; Prefs.set(ctx, "def_subtitle", it)
     }
+
+    if (showTvPair) {
+        AlertDialog(onDismissRequest = { showTvPair = false },
+            containerColor = Color(0xFF141418),
+            title = { Text("اتصال تلویزیون", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("کد ۸حرفی روی صفحه تلویزیون را اینجا وارد کن:",
+                        color = Silver, fontFamily = Vazir, fontSize = 14.sp)
+                    Spacer(Modifier.height(12.dp))
+                    AccountField(tvCode, { tvCode = it.uppercase().take(9) }, "کد تلویزیون", ltr = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (!busy) { busy = true; msg = null
+                        scope.launch {
+                            val err = withContext(Dispatchers.IO) { Account.approveTvPairing(ctx, tvCode) }
+                            msg = err ?: "تلویزیون به حسابت وصل شد"
+                            if (err == null) { showTvPair = false; tvCode = "" }
+                            busy = false
+                        } }
+                }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("تأیید اتصال", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTvPair = false }) {
+                    Text("لغو", color = Silver, fontFamily = Vazir)
+                }
+            })
+    }
+
     if (showEditName) {
         AlertDialog(onDismissRequest = { showEditName = false },
             containerColor = Color(0xFF141418), shape = RoundedCornerShape(20.dp),
@@ -725,7 +777,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             title = { Text("درباره فریم", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold) },
             text = { Column {
-                Text("فریم نسخه ۳٫۸", color = Silver, fontFamily = Vazir)
+                Text("فریم نسخه ۳٫۹", color = Silver, fontFamily = Vazir)
                 Spacer(Modifier.height(6.dp))
                 Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ همه امکانات رایگان است.",
                     color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
