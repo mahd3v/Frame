@@ -13,6 +13,12 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+      - name: Verify tag matches versionName
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "tag=$TAG versionName=$VER"
+          if [ "$TAG" != "$VER" ]; then echo "::error::Tag v$TAG does not match versionName $VER - upload the new source before tagging"; exit 1; fi
       - run: chmod +x ./gradlew && ./gradlew :app:assembleRelease --no-daemon
       - run: cp app/build/outputs/apk/release/app-release.apk "Frame-${GITHUB_REF_NAME}.apk"
       - uses: softprops/action-gh-release@v2
