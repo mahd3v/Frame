@@ -18,10 +18,15 @@ object TorrentStream {
         private set
     @Volatile var error: String? = null
         private set
+    @Volatile var activeMagnet: String? = null
+        private set
+    @Volatile var activeFile: File? = null
+        private set
 
     @Synchronized
     fun start(context: Context, magnet: String): File? {
         error = null
+        activeMagnet = magnet
         return try {
             val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "movies").apply { mkdirs() }
             val sm = session ?: SessionManager().also { it.start(); session = it }
@@ -61,7 +66,7 @@ object TorrentStream {
                 for (i in 0 until minOf(pieces, maxOf(10, pieces / 20))) pp[i] = com.frostwire.jlibtorrent.Priority.SEVEN
                 th.prioritizePieces(pp)
             }
-            File(dir, storage.filePath(best))
+            File(dir, storage.filePath(best)).also { activeFile = it }
         } catch (t: Throwable) {
             error = t.message ?: t.javaClass.simpleName
             null
@@ -82,5 +87,13 @@ object TorrentStream {
             handle?.let { session?.remove(it) }
         } catch (t: Throwable) { }
         handle = null
+        activeMagnet = null
+        activeFile = null
+    }
+
+    /** اگر همین تورنت در حال دانلود آفلاین است، متوقفش نکن */
+    @Synchronized
+    fun stopUnlessDownloading(magnet: String, downloadingMagnets: Set<String>) {
+        if (magnet !in downloadingMagnets) stop()
     }
 }
