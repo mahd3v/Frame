@@ -140,7 +140,8 @@ sealed class Screen {
     object Downloads : Screen()
     object Settings : Screen()
     object Notifications : Screen()
-    data class Detail(val movie: Movie) : Screen()
+    data class Detail(val movie: Movie, val initialSeason: Int = 0,
+                      val initialEpisode: Int = 0) : Screen()
     data class Player(val req: PlayReq) : Screen()
 }
 
@@ -277,7 +278,7 @@ fun App() {
                 val sources = withContext(Dispatchers.IO) { Api.episodeSources(show, s, e) }
                 val prefQ = Prefs.defaultQuality(ctx)
                 val best = sources.filter { it.isDirect }.minByOrNull { src ->
-                    val q = Regex("(2160|1080|720|480|360)").find(src.quality + src.name)?.value?.toIntOrNull() ?: 0
+                    val q = Regex("(2160|1440|1080|720|576|480|360)").find(src.quality)?.value?.toIntOrNull() ?: 0
                     if (prefQ == "auto") -q else kotlin.math.abs(q - (prefQ.toIntOrNull() ?: 1080))
                 } ?: sources.firstOrNull { it.seeds > 0 } ?: sources.firstOrNull()
                 if (best != null) {
@@ -432,12 +433,18 @@ fun App() {
                     onBack = { homeRefresh++; screen = Screen.Home },
                     requireLogin = { screen = Screen.Settings },
                     open = { screen = Screen.Detail(it) })
-                is Screen.Detail -> DetailScreen(s.movie, onBack = { screen = Screen.Home },
+                is Screen.Detail -> DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
+                    onBack = { screen = Screen.Home },
                     requireLogin = { screen = Screen.Settings }) { req ->
                     screen = Screen.Player(req)
                 }
                 is Screen.Player -> PlayerScreen(s.req,
-                    onBack = { homeRefresh++; screen = Screen.Home },
+                    // برگشت از پلیر به صفحه همان فیلم/سریال می‌رود، نه خانه؛
+                    // برای فایل دانلودشده محلی که صفحه جزئیات ندارد، به دانلودها برمی‌گردد.
+                    onBack = {
+                        screen = if (s.req.localFile != null) Screen.Downloads
+                            else Screen.Detail(s.req.movie, s.req.season, s.req.episode)
+                    },
                     onEnded = {
                         if (s.req.movie.isTv && s.req.season > 0) playNextEpisode(s.req)
                         else { homeRefresh++; screen = Screen.Home }
@@ -1274,12 +1281,12 @@ fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
         .clickable { onAction() }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("${src.quality}  •  ${src.size}  •  ${src.provider}", color = Color.White,
-                fontFamily = Vazir, fontWeight = FontWeight.Bold)
+            // فقط کیفیت واقعی، حجم و نوع منبع؛ نام خام فایل نشان داده نمی‌شود
+            Text(listOf(src.quality, src.size, src.provider)
+                    .filter { it.isNotBlank() }.joinToString("  •  "),
+                color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
             Text(if (src.isDirect) "لینک مستقیم • بدون تورنت" else "سیدر: ${src.seeds}   پیر: ${src.peers}",
                 color = if (src.isDirect) Color(0xFF8FE388) else Silver, fontFamily = Vazir, fontSize = 13.sp)
-            Text(src.name, color = Color.Gray, fontFamily = Vazir, fontSize = 11.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (playOnly) {
             Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
@@ -1359,7 +1366,7 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
     var openDlTorrent by remember(sources) { mutableStateOf(false) }
     val prefQ = Prefs.defaultQuality(ctx)
     fun qRank(src: Source): Int {
-        val q = Regex("(2160|1080|720|480|360)").find(src.quality + src.name)?.value?.toIntOrNull() ?: 0
+        val q = Regex("(2160|1440|1080|720|576|480|360)").find(src.quality)?.value?.toIntOrNull() ?: 0
         return if (prefQ == "auto") -q else kotlin.math.abs(q - (prefQ.toIntOrNull() ?: 1080))
     }
     val direct = sources.filter { it.isDirect }.sortedBy { qRank(it) }
@@ -1548,7 +1555,8 @@ fun episodeLabel(ep: Episode, withSeason: Boolean): String {
 }
 
 @Composable
-fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, play: (PlayReq) -> Unit) {
+fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
+                 onBack: () -> Unit, requireLogin: () -> Unit, play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
     // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
     // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
@@ -1566,7 +1574,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
     }
     // سریال
     var seasons by remember { mutableStateOf(cachedDetail?.second ?: emptyList()) }
-    var season by remember { mutableStateOf(seasons.firstOrNull() ?: 1) }
+    var season by remember { mutableStateOf(if (initialSeason > 0) initialSeason else seasons.firstOrNull() ?: 1) }
     var episodes by remember {
         mutableStateOf(FrameCache.loadEpisodes(ctx, movie0, season) ?: emptyList())
     }
@@ -1613,9 +1621,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
                         val b = async { Api.apibay("${full.title} ${full.year}") }
                         a.await() to b.await()
                     }
-                    val fresh = (addon + full.torrents + apibay)
-                        .distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
-                        .sortedWith(Api.sourceOrder)
+                    val fresh = Api.cleanSources(addon + full.torrents + apibay)
                     if (fresh.isNotEmpty()) {
                         sources = fresh
                         FrameCache.saveSources("movie:${movie0.id}", fresh)
@@ -1654,10 +1660,15 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, requireLogin: () -> Unit, pl
     }
     // قسمت انتخاب‌شده بالای لیست (زیر چیپ‌های فصل) با باکس‌ها می‌نشیند؛
     // با آمدن قسمت‌های فصل، قسمت اول خودکار انتخاب می‌شود تا باکس‌ها آماده باشند.
+    var restoredInitialEpisode by remember { mutableStateOf(false) }
     LaunchedEffect(episodes, season) {
         if (movie.isTv && episodes.isNotEmpty() &&
             (selectedEp == null || selectedEp!!.season != season)) {
-            loadEpisode(episodes.first())
+            // برگشت از پلیر: همان فصل و قسمت پخش‌شده انتخاب شود، نه قسمت اول
+            val initial = if (!restoredInitialEpisode && season == initialSeason)
+                episodes.firstOrNull { it.number == initialEpisode } else null
+            restoredInitialEpisode = true
+            loadEpisode(initial ?: episodes.first())
         }
     }
     fun selectEpisode(ep: Episode, mode: String? = null) {
