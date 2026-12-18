@@ -171,6 +171,17 @@ fun App() {
         scope.launch {
             try {
                 val dest = File(ctx.cacheDir, "frame-update-${rel.version}.apk")
+                // فایل‌های آپدیت نسخه‌های قبلی پاک شوند تا APK قدیمی اشتباهی نصب نشود
+                withContext(Dispatchers.IO) {
+                    ctx.cacheDir.listFiles()?.filter {
+                        it.name.startsWith("frame-update-") && it.name != dest.name && it.name != dest.name + ".part"
+                    }?.forEach { it.delete() }
+                    // اگر APK کاملِ همین نسخه از قبل هست ولی نسخه‌اش نمی‌خواند، حذفش کن
+                    if (dest.exists()) {
+                        val info = ctx.packageManager.getPackageArchiveInfo(dest.absolutePath, 0)
+                        if (info?.versionName == null || Api.compareVersions(info.versionName!!, rel.version) != 0) dest.delete()
+                    }
+                }
                 updateMsg = "نسخه ${rel.version} در حال دانلود… ۰٪"
                 val err = withContext(Dispatchers.IO) {
                     Api.downloadWithResume(rel.url, dest, rel.size) { done, total ->
@@ -183,6 +194,17 @@ fun App() {
                 }
                 if (err != null) {
                     updateMsg = "دانلود به‌روزرسانی ناموفق بود: $err"
+                    updateInfoDialog = updateMsg; return@launch
+                }
+                // قبل از نصب، نسخه واقعی داخل APK چک شود؛ اگر با ریلیز نمی‌خواند نصب نکن
+                val apkInfo = ctx.packageManager.getPackageArchiveInfo(dest.absolutePath, 0)
+                val apkVersion = apkInfo?.versionName
+                val apkCode = if (android.os.Build.VERSION.SDK_INT >= 28) apkInfo?.longVersionCode ?: 0L
+                              else (apkInfo?.versionCode ?: 0).toLong()
+                if (apkVersion == null || Api.compareVersions(apkVersion, rel.version) != 0 ||
+                    Api.compareVersions(apkVersion, BuildConfig.VERSION_NAME) <= 0 || apkCode <= BuildConfig.VERSION_CODE) {
+                    withContext(Dispatchers.IO) { dest.delete(); File(dest.absolutePath + ".part").delete() }
+                    updateMsg = "فایل دانلودشده نسخه ${apkVersion ?: "نامشخص"} بود، نه ${rel.version}؛ پاک شد. دوباره «بررسی به‌روزرسانی» را بزن"
                     updateInfoDialog = updateMsg; return@launch
                 }
                 updateMsg = "دانلود کامل شد؛ نصب را تأیید کن"
