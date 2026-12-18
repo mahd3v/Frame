@@ -115,7 +115,7 @@ fun App() {
             val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
             if (rel == null) { if (manual) updateMsg = "به‌روزرسانی پیدا نشد (ریپو یا ریلیز هنوز ساخته نشده)"; return@launch }
             val (tag, url) = rel
-            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۵)"; return@launch }
+            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۶)"; return@launch }
             updateMsg = "نسخه $tag در حال دانلود…"
             val dest = File(ctx.cacheDir, "frame-update.apk")
             val ok = withContext(Dispatchers.IO) { Api.downloadFile(url, dest) { } }
@@ -181,15 +181,38 @@ fun App() {
             }
         }
         if (screen !is Screen.Player) {
-            NavigationBar(containerColor = Card) {
-                NavigationBarItem(screen is Screen.Home, { homeRefresh++; screen = Screen.Home },
-                    { Icon(Icons.Filled.Home, null) }, label = { Text("خانه", fontFamily = Vazir) })
-                NavigationBarItem(screen is Screen.Search, { screen = Screen.Search },
-                    { Icon(Icons.Filled.Search, null) }, label = { Text("جستجو", fontFamily = Vazir) })
-                NavigationBarItem(screen is Screen.Downloads, { screen = Screen.Downloads },
-                    { Icon(Icons.Filled.Download, null) }, label = { Text("دانلودها", fontFamily = Vazir) })
-                NavigationBarItem(screen is Screen.Settings, { screen = Screen.Settings },
-                    { Icon(Icons.Filled.Settings, null) }, label = { Text("تنظیمات", fontFamily = Vazir) })
+            Surface(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(50),
+                color = Color(0xE61A1B20),
+                shadowElevation = 10.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2E3038)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
+                    listOf(
+                        Triple(Icons.Filled.Home, "خانه", screen is Screen.Home),
+                        Triple(Icons.Filled.Search, "جستجو", screen is Screen.Search),
+                        Triple(Icons.Filled.Download, "دانلودها", screen is Screen.Downloads),
+                        Triple(Icons.Filled.Settings, "تنظیمات", screen is Screen.Settings),
+                    ).forEachIndexed { i, (icon, label, sel) ->
+                        Column(
+                            Modifier.clip(RoundedCornerShape(50))
+                                .background(if (sel) Silver else Color.Transparent)
+                                .clickable {
+                                    when (i) {
+                                        0 -> { homeRefresh++; screen = Screen.Home }
+                                        1 -> screen = Screen.Search
+                                        2 -> screen = Screen.Downloads
+                                        else -> screen = Screen.Settings
+                                    }
+                                }.padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(icon, label, tint = if (sel) Color.Black else Silver)
+                            Text(label, color = if (sel) Color.Black else Silver, fontFamily = Vazir, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
         }
     }
@@ -262,7 +285,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 Spacer(Modifier.width(8.dp))
                 Text("فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("نسخه ۱٫۵", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                Text("نسخه ۱٫۶", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
             }
             Text(sourceNote, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp))
@@ -352,13 +375,75 @@ fun FilterChips(options: List<String>, selected: Int, onPick: (Int) -> Unit) {
     }
 }
 
+
+data class GenreCard(val label: String, val params: String, val c1: Long, val c2: Long, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+val GENRE_CARDS = listOf(
+    GenreCard("درام", "&with_genres=18", 0xFF3A2A1A, 0xFF120D08, Icons.Filled.TheaterComedy),
+    GenreCard("عاشقانه", "&with_genres=10749", 0xFF5A1020, 0xFF16060B, Icons.Filled.Favorite),
+    GenreCard("کمدی", "&with_genres=35", 0xFF6B4A00, 0xFF1A1200, Icons.Filled.EmojiEmotions),
+    GenreCard("فیلم کوتاه", "&with_runtime.lte=40", 0xFF4A2A10, 0xFF140B05, Icons.Filled.Movie),
+    GenreCard("جنایی", "&with_genres=80", 0xFF40101A, 0xFF0E0508, Icons.Filled.LocalPolice),
+    GenreCard("هیجان‌انگیز", "&with_genres=53", 0xFF0A2A44, 0xFF040E18, Icons.Filled.Bolt),
+    GenreCard("خانوادگی", "&with_genres=10751", 0xFF4A3410, 0xFF161006, Icons.Filled.FamilyRestroom),
+    GenreCard("فانتزی", "&with_genres=14", 0xFF34104A, 0xFF0E0518, Icons.Filled.AutoAwesome),
+    GenreCard("اکشن", "&with_genres=28", 0xFF5A1808, 0xFF180602, Icons.Filled.SportsMartialArts),
+    GenreCard("علمی‌تخیلی", "&with_genres=878", 0xFF082A4A, 0xFF020E1C, Icons.Filled.RocketLaunch),
+    GenreCard("ماجراجویی", "&with_genres=12", 0xFF0E3A2A, 0xFF04120C, Icons.Filled.Explore),
+    GenreCard("انیمیشن", "&with_genres=16", 0xFF144A5A, 0xFF06161C, Icons.Filled.Animation),
+    GenreCard("انیمه", "&with_genres=16&with_original_language=ja", 0xFF4A1044, 0xFF16051A, Icons.Filled.Star),
+    GenreCard("جنگی", "&with_genres=10752", 0xFF2E3418, 0xFF0C0E06, Icons.Filled.Shield),
+    GenreCard("ترسناک", "&with_genres=27", 0xFF1A1A22, 0xFF050508, Icons.Filled.Nightlight),
+    GenreCard("زندگی‌نامه", "&with_genres=36&with_keywords=5565", 0xFF3A3018, 0xFF120E06, Icons.Filled.Person),
+    GenreCard("موزیکال", "&with_genres=10402", 0xFF44104A, 0xFF14041C, Icons.Filled.MusicNote),
+    GenreCard("کلاسیک", "&primary_release_date.lte=1969-12-31&sort_by=vote_average.desc", 0xFF33302A, 0xFF100E0A, Icons.Filled.History),
+    GenreCard("ایرانی", "&with_original_language=fa", 0xFF0E4428, 0xFF04160C, Icons.Filled.Flag),
+    GenreCard("کودک و نوجوان", "&with_genres=10751,16&certification_country=US&certification.lte=PG", 0xFF14506B, 0xFF061A22, Icons.Filled.ChildCare),
+    GenreCard("تاریخی", "&with_genres=36", 0xFF44331A, 0xFF161006, Icons.Filled.AccountBalance),
+    GenreCard("ورزشی", "&with_keywords=6075", 0xFF0E4A1E, 0xFF041608, Icons.Filled.SportsSoccer),
+    GenreCard("مستند", "&with_genres=99", 0xFF24384A, 0xFF0A121A, Icons.Filled.Videocam),
+    GenreCard("معمایی", "&with_genres=9648", 0xFF1E1E3A, 0xFF08081A, Icons.Filled.Psychology),
+    GenreCard("وسترن", "&with_genres=37", 0xFF5A3410, 0xFF1C1004, Icons.Filled.Landscape),
+    GenreCard("موزیک", "&with_genres=10402", 0xFF2A104A, 0xFF0E041C, Icons.Filled.LibraryMusic),
+)
+
+@Composable
+fun GenreCardView(g: GenreCard, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.height(104.dp).clip(RoundedCornerShape(18.dp))
+        .background(Brush.horizontalGradient(listOf(Color(g.c1), Color(g.c2))))
+        .clickable { onClick() }) {
+        // نوار فیلم سینمایی
+        Column(Modifier.align(Alignment.CenterStart).padding(start = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            repeat(5) {
+                Box(Modifier.width(14.dp).height(9.dp).clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.28f)))
+            }
+        }
+        Icon(g.icon, null, tint = Color.White.copy(alpha = 0.20f),
+            modifier = Modifier.size(84.dp).align(Alignment.BottomStart).padding(start = 22.dp))
+        Box(Modifier.fillMaxSize().background(
+            Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
+        Column(Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
+            horizontalAlignment = Alignment.End) {
+            Text(g.label, color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 21.sp)
+            Box(Modifier.padding(top = 5.dp).width(44.dp).height(3.dp)
+                .clip(RoundedCornerShape(2.dp)).background(Silver))
+        }
+    }
+}
+
 @Composable
 fun SearchScreen(open: (Movie) -> Unit) {
     val ctx = LocalContext.current
     var q by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Movie>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var typeIdx by remember { mutableStateOf(0) } // 0 فیلم 1 سریال
+    var showResults by remember { mutableStateOf(false) }
+    var resultTitle by remember { mutableStateOf("") }
+    var advanced by remember { mutableStateOf(false) }
+    var typeIdx by remember { mutableStateOf(0) }
     var genreIdx by remember { mutableStateOf(0) }
     var yearIdx by remember { mutableStateOf(0) }
     var ratingIdx by remember { mutableStateOf(0) }
@@ -366,65 +451,143 @@ fun SearchScreen(open: (Movie) -> Unit) {
     val ratings = listOf(0.0, 6.0, 7.0, 8.0)
     val scope = rememberCoroutineScope()
 
-    fun search() {
-        loading = true
+    fun run(title: String, block: () -> List<Movie>) {
+        resultTitle = title; showResults = true; loading = true
         scope.launch {
-            results = withContext(Dispatchers.IO) {
-                val key = Prefs.tmdbKey(ctx)
-                val isTv = typeIdx == 1
-                if (q.isNotBlank()) {
-                    if (isTv) Api.tmdbSearchTv(key, q)
-                    else {
-                        val tmdb = Api.tmdbSearch(key, q)
-                        val yts = Api.ytsSearch(q)
-                        (yts + tmdb.filter { t -> yts.none { it.title.equals(t.title, true) && it.year == t.year } })
-                    }
-                } else {
-                    val genreId = GENRES[genreIdx].second
-                    val tmdb = Api.tmdbDiscover(key, isTv, genreId, years[yearIdx], ratings[ratingIdx])
-                    if (tmdb.isNotEmpty() || isTv) tmdb
-                    else Api.ytsFilter(YTS_GENRES[genreId] ?: "", ratings[ratingIdx].toInt())
-                }
-            }
+            results = withContext(Dispatchers.IO) { block() }
             loading = false
         }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(q, { q = it }, Modifier.weight(1f), singleLine = true,
-                label = { Text("نام فیلم یا سریال (انگلیسی بهتر)", fontFamily = Vazir) },
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { search() }, colors = ButtonDefaults.buttonColors(containerColor = Silver)) {
-                Icon(Icons.Filled.Search, null, tint = Color.Black)
+    fun searchText() {
+        if (q.isBlank()) return
+        run("نتیجه جستجو: $q") {
+            val key = Prefs.tmdbKey(ctx)
+            if (typeIdx == 1) Api.tmdbSearchTv(key, q)
+            else {
+                val tmdb = Api.tmdbSearch(key, q)
+                val yts = Api.ytsSearch(q)
+                yts + tmdb.filter { t -> yts.none { it.title.equals(t.title, true) && it.year == t.year } }
             }
         }
-        FilterChips(listOf("فیلم", "سریال"), typeIdx) { typeIdx = it }
-        Text("ژانر", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-        FilterChips(GENRES.map { it.first }, genreIdx) { genreIdx = it }
-        Text("سال", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-        FilterChips(years.map { if (it == 0) "همه" else it.toString() }, yearIdx) { yearIdx = it }
-        Text("حداقل امتیاز", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-        FilterChips(ratings.map { if (it == 0.0) "همه" else "★ $it+" }, ratingIdx) { ratingIdx = it }
-        OutlinedButton(onClick = { q = ""; search() }) {
-            Text("اعمال فیلترها", fontFamily = Vazir, color = Silver)
+    }
+    fun applyAdvanced() {
+        run("جستجوی پیشرفته") {
+            val key = Prefs.tmdbKey(ctx)
+            val isTv = typeIdx == 1
+            val genreId = GENRES[genreIdx].second
+            val tmdb = Api.tmdbDiscover(key, isTv, genreId, years[yearIdx], ratings[ratingIdx])
+            if (tmdb.isNotEmpty() || isTv) tmdb
+            else Api.ytsFilter(YTS_GENRES[genreId] ?: "", ratings[ratingIdx].toInt())
         }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp), color = Silver)
-        LazyColumn(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    }
+    fun openGenre(g: GenreCard) {
+        run(g.label) {
+            val key = Prefs.tmdbKey(ctx)
+            val list = Api.tmdbDiscoverParams(key, false, g.params)
+            if (list.isNotEmpty()) list
+            else Api.tmdbDiscoverParams(key, true, g.params.replace("primary_release_date", "first_air_date"))
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Spacer(Modifier.height(10.dp))
+            Text("جستجو فیلم و سریال", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 26.sp,
+                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("نام فیلم یا سریال...", color = Color.Gray, fontFamily = Vazir) },
+                leadingIcon = {
+                    IconButton(onClick = { searchText() }) {
+                        Icon(Icons.Filled.Search, "جستجو", tint = Color.White)
+                    }
+                },
+                trailingIcon = {
+                    IconButton(onClick = {
+                        val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                        }
+                        runCatching { ctx.startActivity(intent) }
+                            .onFailure { Toast.makeText(ctx, "جستجوی صوتی در دسترس نیست", Toast.LENGTH_SHORT).show() }
+                    }) { Icon(Icons.Filled.Mic, "جستجوی صوتی", tint = Silver) }
+                },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { searchText() }),
+                shape = RoundedCornerShape(50),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    focusedBorderColor = Silver, unfocusedBorderColor = Color(0xFF3A3C44),
+                    focusedContainerColor = Color(0xFF141519), unfocusedContainerColor = Color(0xFF141519)))
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { advanced = !advanced },
+                Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White)) {
+                Icon(Icons.Filled.Tune, null, tint = Color.Black)
+                Spacer(Modifier.width(8.dp))
+                Text("جستجوی پیشرفته", color = Color.Black, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            if (advanced) {
+                Spacer(Modifier.height(8.dp))
+                FilterChips(listOf("فیلم", "سریال"), typeIdx) { typeIdx = it }
+                Text("ژانر", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(GENRES.map { it.first }, genreIdx) { genreIdx = it }
+                Text("سال", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(years.map { if (it == 0) "همه" else it.toString() }, yearIdx) { yearIdx = it }
+                Text("حداقل امتیاز", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(ratings.map { if (it == 0.0) "همه" else "★ $it+" }, ratingIdx) { ratingIdx = it }
+                Button(onClick = { applyAdvanced() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Silver)) {
+                    Text("اعمال فیلترها", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (showResults) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(resultTitle, color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showResults = false; results = emptyList() }) {
+                        Text("ژانرها", color = Silver, fontFamily = Vazir)
+                    }
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Silver)
+                if (!loading && results.isEmpty())
+                    Text("نتیجه‌ای پیدا نشد", color = Color.Gray, fontFamily = Vazir)
+            }
             items(results) { m ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
                     .clickable { open(m) }.padding(10.dp)) {
                     NetImage(m.poster, Modifier.width(64.dp).height(92.dp).clip(RoundedCornerShape(8.dp)))
                     Spacer(Modifier.width(12.dp))
                     Column {
-                        Text(m.title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(m.title, color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("${if (m.isTv) "سریال • " else ""}${m.year}  ★ ${String.format("%.1f", m.rating)}",
                             color = Silver, fontFamily = Vazir)
                         Text(m.genres.joinToString("، "), color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
                     }
                 }
             }
+        } else {
+            item {
+                Text("ژانرها", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            }
+            items(GENRE_CARDS.chunked(2)) { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    GenreCardView(pair[0], Modifier.weight(1f)) { openGenre(pair[0]) }
+                    if (pair.size > 1) GenreCardView(pair[1], Modifier.weight(1f)) { openGenre(pair[1]) }
+                    else Spacer(Modifier.weight(1f))
+                }
+            }
         }
+        item { Spacer(Modifier.height(14.dp)) }
     }
 }
 
@@ -938,36 +1101,16 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
 
 @Composable
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
-    val ctx = LocalContext.current
-    var tmdb by remember { mutableStateOf(Prefs.get(ctx, "tmdb_key")) }
-    var os by remember { mutableStateOf(Prefs.get(ctx, "os_key")) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۱٫۵", color = Silver, fontFamily = Vazir)
-        Spacer(Modifier.height(20.dp))
-        Text("کلید TMDB (اختیاری؛ پیش‌فرض داخل اپ هست)", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        Text("کلید TMDB به‌صورت پیش‌فرض داخل اپ گذاشته شده و لازم نیست خودت کلید بگیری. اگر خواستی کلید خودت استفاده شود، این‌جا واردش کن؛ خالی بگذاری همان کلید پیش‌فرض کار می‌کند.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-        OutlinedTextField(tmdb, { tmdb = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("TMDB API Key", fontFamily = Vazir) },
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-        Spacer(Modifier.height(16.dp))
-        Text("کلید OpenSubtitles (اختیاری؛ پیش‌فرض داخل اپ هست)", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        Text("کلید OpenSubtitles به‌صورت پیش‌فرض داخل اپ گذاشته شده و لازم نیست خودت کلید بگیری. اگر خواستی کلید خودت استفاده شود، این‌جا واردش کن؛ خالی بگذاری همان کلید پیش‌فرض کار می‌کند.",
-            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-        OutlinedTextField(os, { os = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("OpenSubtitles API Key", fontFamily = Vazir) },
-            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White))
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = {
-            Prefs.set(ctx, "tmdb_key", tmdb.trim()); Prefs.set(ctx, "os_key", os.trim())
-            Toast.makeText(ctx, "ذخیره شد", Toast.LENGTH_SHORT).show()
-        }, colors = ButtonDefaults.buttonColors(containerColor = Silver)) {
-            Text("ذخیره کلیدها", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-        }
+        Text("فریم نسخه ۱٫۶", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Silver) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(24.dp))
+        Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش استریمی و زیرنویس فارسی؛ بدون نیاز به هیچ کلید یا حسابی.",
+            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
         Spacer(Modifier.height(16.dp))
         Text("منبع‌ها: کاتالوگ TMDB/YTS، تورنت YTS و Apibay و EZTV، زیرنویس OpenSubtitles. فیلم‌ها روی سرور ما نیستند و مستقیم از تورنت استریم می‌شوند.",
             color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
