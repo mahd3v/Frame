@@ -80,7 +80,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.7 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.8 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -164,9 +164,11 @@ object Api {
     }
 
     /** صفحه‌ای از ردیف TMDB برای «مشاهده همه»؛ خروجی: فیلم‌ها/سریال‌ها + تعداد کل صفحه‌ها */
-    fun tmdbRowPage(key: String, path: String, isTv: Boolean, page: Int): Pair<List<Movie>, Int> {
+    fun tmdbRowPage(key: String, path: String, isTv: Boolean, page: Int,
+                    query: String = ""): Pair<List<Movie>, Int> {
         if (key.isBlank()) return emptyList<Movie>() to 0
-        val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR&page=$page")
+        val extra = if (query.isBlank()) "" else "&$query"
+        val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR&page=$page$extra")
             ?: return emptyList<Movie>() to 0
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return emptyList<Movie>() to 0
         val arr = j.optJSONArray("results") ?: return emptyList<Movie>() to 0
@@ -281,7 +283,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.7 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.8 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -700,7 +702,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/3.7 Android")
+                    .header("User-Agent", "Frame/3.8 Android")
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
