@@ -16,6 +16,7 @@ data class ContinueEntry(
 
 data class DownloadEntry(
     val title: String, val magnet: String, val filePath: String, val done: Boolean,
+    val poster: String = "",
 )
 
 /** علاقه‌مندی‌ها، ادامه تماشا و دانلودها — ذخیره در SharedPreferences */
@@ -43,8 +44,11 @@ object Library {
         val a = readArr(c, "favorites")
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::movieFrom) }
     }
-    fun isFavorite(c: Context, m: Movie) = favorites(c).any { it.id == m.id && it.isTv == m.isTv }
+    fun isFavorite(c: Context, m: Movie) =
+        Account.isLoggedIn(c) && favorites(c).any { it.id == m.id && it.isTv == m.isTv }
+    /** علاقه‌مندی مخصوص کاربر ثبت‌نام‌شده است؛ بدون ورود چیزی ذخیره نمی‌شود. */
     fun toggleFavorite(c: Context, m: Movie): Boolean {
+        if (!Account.isLoggedIn(c)) return false
         val cur = favorites(c).toMutableList()
         val exists = cur.any { it.id == m.id && it.isTv == m.isTv }
         if (exists) cur.removeAll { it.id == m.id && it.isTv == m.isTv } else cur.add(0, m)
@@ -147,7 +151,7 @@ object Library {
         return (0 until a.length()).mapNotNull { i ->
             a.optJSONObject(i)?.let { j ->
                 DownloadEntry(j.optString("title"), j.optString("magnet"),
-                    j.optString("filePath"), j.optBoolean("done"))
+                    j.optString("filePath"), j.optBoolean("done"), j.optString("poster"))
             }
         }
     }
@@ -163,7 +167,7 @@ object Library {
             list.forEach { x ->
                 put(JSONObject().apply {
                     put("title", x.title); put("magnet", x.magnet)
-                    put("filePath", x.filePath); put("done", x.done)
+                    put("filePath", x.filePath); put("done", x.done); put("poster", x.poster)
                 })
             }
         })
