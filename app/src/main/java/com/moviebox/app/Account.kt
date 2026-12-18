@@ -129,7 +129,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/3.9 Android")
+                .header("User-Agent", "Frame/4.2 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -499,6 +499,9 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var defQuality by remember { mutableStateOf(Prefs.defaultQuality(ctx)) }
     var defSub by remember { mutableStateOf(Prefs.defaultSubtitle(ctx)) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
+    var notifFav by remember { mutableStateOf(FavNotify.enabled(ctx)) }
+    val notifPerm = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { }
     var cacheMb by remember { mutableStateOf(FrameCache.cacheSize(ctx) / 1048576) }
     var confirmClearCache by remember { mutableStateOf(false) }
     var confirmDeleteDownloads by remember { mutableStateOf(false) }
@@ -668,6 +671,20 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                     uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
             })
 
+        Spacer(Modifier.height(10.dp))
+        SettingsRow(Icons.Filled.Notifications, "اعلان علاقه‌مندی‌ها",
+            "قسمت جدید یا کیفیت بهتر علاقه‌مندی‌هایت را خبر می‌دهد",
+            trailing = {
+                Switch(checked = notifFav, onCheckedChange = {
+                    notifFav = it; FavNotify.setEnabled(ctx, it)
+                    if (it && !FavNotify.hasPermission(ctx) &&
+                        android.os.Build.VERSION.SDK_INT >= 33)
+                        notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                    checkedTrackColor = Red, uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
+            })
+
         SettingsSection("حافظه")
         SettingsRow(Icons.Filled.Download, "پاک کردن کش",
             "پوسترها و داده‌های موقت دوباره گرفته می‌شوند",
@@ -680,7 +697,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۳٫۹",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۴٫۲",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
@@ -777,7 +794,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             title = { Text("درباره فریم", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold) },
             text = { Column {
-                Text("فریم نسخه ۳٫۹", color = Silver, fontFamily = Vazir)
+                Text("فریم نسخه ۴٫۲", color = Silver, fontFamily = Vazir)
                 Spacer(Modifier.height(6.dp))
                 Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی؛ همه امکانات رایگان است.",
                     color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
