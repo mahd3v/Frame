@@ -356,7 +356,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/3.3 Android")
+                .setUserAgent("Frame/3.5 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
@@ -366,10 +366,11 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                 .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
+            val defSub = Prefs.defaultSubtitle(ctx)
             val trackSelector = DefaultTrackSelector(ctx).apply {
                 setParameters(buildUponParameters()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setPreferredTextLanguage("fa")
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defSub == "off")
+                    .setPreferredTextLanguage(if (defSub == "off") "fa" else defSub)
                     .setSelectUndeterminedTextLanguage(true)
                     .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE or C.ROLE_FLAG_CAPTION)
                     .build())
@@ -411,22 +412,23 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                             tracksVersion++
                             // انتخاب خودکار اولین ترک فارسی اگر هیچ ترک متنی انتخاب نشده
-                            if (!subtitlesOffByUser) {
+                            if (!subtitlesOffByUser && Prefs.defaultSubtitle(ctx) != "off") {
                                 val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                                 if (textGroups.isNotEmpty() && textGroups.none { it.isSelected }) {
                                     val faGroup = textGroups.firstOrNull { g ->
                                         (0 until g.length).any { idx ->
                                             val f = g.getTrackFormat(idx)
-                                            f.language?.startsWith("fa") == true ||
-                                                f.label?.contains("fa", true) == true
+                                            f.language?.startsWith(Prefs.defaultSubtitle(ctx)) == true ||
+                                                f.label?.contains(Prefs.defaultSubtitle(ctx), true) == true
                                         }
                                     } ?: textGroups.first()
                                     val faIdx = (0 until faGroup.length).firstOrNull { idx ->
-                                        faGroup.getTrackFormat(idx).language?.startsWith("fa") == true
+                                        faGroup.getTrackFormat(idx).language
+                                            ?.startsWith(Prefs.defaultSubtitle(ctx)) == true
                                     } ?: 0
                                     trackSelectionParameters = trackSelectionParameters.buildUpon()
                                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                        .setPreferredTextLanguage("fa")
+                                        .setPreferredTextLanguage(Prefs.defaultSubtitle(ctx))
                                         .setOverrideForType(
                                             TrackSelectionOverride(faGroup.mediaTrackGroup, faIdx))
                                         .build()
