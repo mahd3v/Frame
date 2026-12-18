@@ -169,7 +169,7 @@ fun App() {
         ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         FavNotify.schedule(ctx)
-        if (FavNotify.enabled(ctx) && !FavNotify.hasPermission(ctx) &&
+        if (!FavNotify.hasPermission(ctx) &&
             android.os.Build.VERSION.SDK_INT >= 33)
             notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
@@ -253,6 +253,9 @@ fun App() {
                 if (manual) updateInfoDialog = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
                 return@launch
             }
+            // پاپ‌آپ تنها کافی نیست: همان لحظه ورودی مرکز اعلان + نوتیف سیستم هم ساخته شود
+            // (فقط یک بار برای هر نسخه؛ Worker بعداً تکراری نمی‌سازد).
+            FavNotify.notifyUpdate(ctx, rel.version)
             updateMsg = "نسخه ${rel.version} آمده است"
             updateDialog = rel
         }
@@ -2015,7 +2018,7 @@ fun NotificationsScreen(onBack: () -> Unit, requireLogin: () -> Unit, open: (Mov
                     Spacer(Modifier.height(10.dp))
                     Text("اعلانی نیست", color = Silver, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("قسمت جدید یا کیفیت بهتر علاقه‌مندی‌هایت اینجا می‌آید",
+                    Text("نسخه جدید اپ، قسمت جدید یا کیفیت بهتر علاقه‌مندی‌هایت اینجا می‌آید",
                         color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
                 }
             }
@@ -2026,6 +2029,12 @@ fun NotificationsScreen(onBack: () -> Unit, requireLogin: () -> Unit, open: (Mov
                     .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (n.movie != null) NetImage(n.movie.poster,
                         Modifier.width(52.dp).height(76.dp).clip(RoundedCornerShape(8.dp)))
+                    else Box(Modifier.width(52.dp).height(76.dp)
+                        .clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A0D10)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Download, null, tint = Red,
+                            modifier = Modifier.size(30.dp))
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(n.title, color = Color.White, fontFamily = Vazir,
