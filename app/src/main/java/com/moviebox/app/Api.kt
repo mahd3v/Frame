@@ -83,7 +83,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/4.2 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/4.3 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -286,7 +286,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/4.2 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/4.3 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -421,9 +421,6 @@ object Api {
         } finally { pool.shutdown() }
         return metas.distinctBy { (if (it.isTv) "tv" else "movie") + it.id }
     }
-
-    /** جستجوی مستقیم تورنت با عنوان (Apibay) برای وقتی آرشیو TMDB ضعیف است */
-    fun torrentTitleSearch(q: String): List<Source> = apibay(q).take(20)
 
     /** جزئیات سریال + شماره فصل‌ها */
     fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
@@ -719,7 +716,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/4.2 Android")
+                    .header("User-Agent", "Frame/4.3 Android")
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
