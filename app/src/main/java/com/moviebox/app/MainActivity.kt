@@ -157,33 +157,35 @@ fun App() {
     val scope = rememberCoroutineScope()
 
     var updateRunning by remember { mutableStateOf(false) }
-    fun checkUpdate(manual: Boolean) {
-        if (updateRunning) { if (manual) updateMsg = "دانلود به‌روزرسانی در حال انجام است…"; return }
-        updateRunning = true
+    // پاپ‌آپ به‌روزرسانی مثل بقیه اپ‌های محمد: نسخه جدید با دکمه دانلود/بعداً
+    var updateDialog by remember { mutableStateOf<Api.Release?>(null) }
+    var updateInfoDialog by remember { mutableStateOf<String?>(null) }
+    var updatePct by remember { mutableStateOf(-1) }
+    fun downloadUpdate(rel: Api.Release) {
+        if (updateRunning) return
+        updateRunning = true; updatePct = 0
         scope.launch {
             try {
-                val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
-                if (rel == null) {
-                    if (manual) updateMsg = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
-                    return@launch
-                }
-                if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
-                    if (manual) updateMsg = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
-                    return@launch
-                }
-                if (!manual) { updateMsg = "نسخه ${rel.version} آمده؛ از تنظیمات «بررسی به‌روزرسانی» را بزن تا دانلود شود"; return@launch }
                 val dest = File(ctx.cacheDir, "frame-update-${rel.version}.apk")
                 updateMsg = "نسخه ${rel.version} در حال دانلود… ۰٪"
                 val err = withContext(Dispatchers.IO) {
                     Api.downloadWithResume(rel.url, dest, rel.size) { done, total ->
                         val pct = if (total > 0) (done * 100 / total).toInt() else 0
-                        scope.launch { updateMsg = "نسخه ${rel.version} در حال دانلود… ٪$pct (${done / 1048576} از ${total / 1048576} مگابایت)" }
+                        scope.launch {
+                            updatePct = pct
+                            updateMsg = "نسخه ${rel.version} در حال دانلود… ٪$pct (${done / 1048576} از ${total / 1048576} مگابایت)"
+                        }
                     }
                 }
-                if (err != null) { updateMsg = "دانلود به‌روزرسانی ناموفق بود: $err"; return@launch }
+                if (err != null) {
+                    updateMsg = "دانلود به‌روزرسانی ناموفق بود: $err"
+                    updateInfoDialog = updateMsg; return@launch
+                }
                 updateMsg = "دانلود کامل شد؛ نصب را تأیید کن"
+                updateDialog = null
                 if (android.os.Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls()) {
                     updateMsg = "دانلود کامل شد؛ اول اجازه نصب از فریم را بده، بعد دوباره «بررسی به‌روزرسانی» را بزن"
+                    updateInfoDialog = updateMsg
                     ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     return@launch
@@ -193,7 +195,23 @@ fun App() {
                     setDataAndType(uri, "application/vnd.android.package-archive")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
-            } finally { updateRunning = false }
+            } finally { updateRunning = false; updatePct = -1 }
+        }
+    }
+    fun checkUpdate(manual: Boolean) {
+        if (updateRunning) { if (manual) updateInfoDialog = "دانلود به‌روزرسانی در حال انجام است…"; return }
+        scope.launch {
+            val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
+            if (rel == null) {
+                if (manual) updateInfoDialog = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
+                return@launch
+            }
+            if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
+                if (manual) updateInfoDialog = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
+                return@launch
+            }
+            updateMsg = "نسخه ${rel.version} آمده است"
+            updateDialog = rel
         }
     }
     LaunchedEffect(Unit) {
@@ -211,7 +229,11 @@ fun App() {
             val candidates = listOf(req.season to req.episode + 1, req.season + 1 to 1)
             for ((s, e) in candidates) {
                 val sources = withContext(Dispatchers.IO) { Api.episodeSources(show, s, e) }
-                val best = sources.firstOrNull { it.isDirect } ?: sources.firstOrNull { it.seeds > 0 } ?: sources.firstOrNull()
+                val prefQ = Prefs.defaultQuality(ctx)
+                val best = sources.filter { it.isDirect }.minByOrNull { src ->
+                    val q = Regex("(2160|1080|720|480|360)").find(src.quality + src.name)?.value?.toIntOrNull() ?: 0
+                    if (prefQ == "auto") -q else kotlin.math.abs(q - (prefQ.toIntOrNull() ?: 1080))
+                } ?: sources.firstOrNull { it.seeds > 0 } ?: sources.firstOrNull()
                 if (best != null) {
                     screen = Screen.Player(PlayReq(show, best, null, null,
                         "فصل $s قسمت $e", s, e))
@@ -226,6 +248,51 @@ fun App() {
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { delay(2100); showSplash = false }
     if (showSplash) { SplashScreen(); return }
+    updateDialog?.let { rel ->
+        AlertDialog(
+            onDismissRequest = { if (!updateRunning) updateDialog = null },
+            containerColor = Card,
+            title = { Text("نسخه جدید فریم آمد", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("نسخه ${rel.version} آماده است (نسخه فعلی ${BuildConfig.VERSION_NAME})." +
+                        if (rel.size > 0) " حجم: ${rel.size / 1048576} مگابایت." else "",
+                        color = Silver, fontFamily = Vazir)
+                    if (updatePct >= 0) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(progress = { updatePct / 100f },
+                            Modifier.fillMaxWidth(), color = Red)
+                        Text("در حال دانلود… ٪$updatePct", color = Silver, fontFamily = Vazir,
+                            fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { downloadUpdate(rel) }, enabled = !updateRunning,
+                    colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text(if (updateRunning) "در حال دانلود…" else "دانلود و نصب",
+                        color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { updateDialog = null }, enabled = !updateRunning) {
+                    Text("بعداً", color = Silver, fontFamily = Vazir)
+                }
+            })
+    }
+    updateInfoDialog?.let { info ->
+        AlertDialog(onDismissRequest = { updateInfoDialog = null }, containerColor = Card,
+            title = { Text("به‌روزرسانی", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold) },
+            text = { Text(info, color = Silver, fontFamily = Vazir) },
+            confirmButton = {
+                Button(onClick = { updateInfoDialog = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("باشه", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            })
+    }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (val s = screen) {
@@ -692,10 +759,19 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     }
 }
 
-val GENRES = listOf(
+// آی‌دی ژانر فیلم و سریال در TMDB فرق دارد؛ قبلاً یک فهرست مشترک بود و اکشن/ترسناک/
+// علمی‌تخیلی/ماجراجویی/هیجانیِ سریال همیشه صفر نتیجه می‌داد (زنده تأیید شد).
+val GENRES_MOVIE = listOf(
     "همه" to 0, "اکشن" to 28, "کمدی" to 35, "درام" to 18, "ترسناک" to 27,
     "علمی‌تخیلی" to 878, "جنایی" to 80, "انیمیشن" to 16, "ماجراجویی" to 12,
-    "عاشقانه" to 10749, "هیجانی" to 53,
+    "عاشقانه" to 10749, "هیجانی" to 53, "فانتزی" to 14, "خانوادگی" to 10751,
+    "تاریخی" to 36, "جنگی" to 10752, "معمایی" to 9648, "مستند" to 99, "وسترن" to 37,
+)
+val GENRES_TV = listOf(
+    "همه" to 0, "اکشن و ماجراجویی" to 10759, "کمدی" to 35, "درام" to 18,
+    "معمایی" to 9648, "علمی‌تخیلی و فانتزی" to 10765, "جنایی" to 80,
+    "انیمیشن" to 16, "خانوادگی" to 10751, "جنگی و سیاسی" to 10768,
+    "مستند" to 99, "وسترن" to 37, "کودک" to 10762, "اخبار" to 10763, "رئالیتی" to 10764,
 )
 val YTS_GENRES = mapOf(28 to "action", 35 to "comedy", 18 to "drama", 27 to "horror",
     878 to "sci-fi", 80 to "crime", 16 to "animation", 12 to "adventure",
@@ -783,13 +859,29 @@ fun SearchScreen(open: (Movie) -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(FrameCache.searchShowResults) }
     var resultTitle by remember { mutableStateOf(FrameCache.searchTitle) }
+    var torrentResults by remember { mutableStateOf<List<Source>>(emptyList()) }
     var advanced by remember { mutableStateOf(false) }
-    var typeIdx by remember { mutableStateOf(0) }
-    var genreIdx by remember { mutableStateOf(0) }
-    var yearIdx by remember { mutableStateOf(0) }
-    var ratingIdx by remember { mutableStateOf(0) }
-    val years = listOf(0, 2026, 2025, 2024, 2023, 2020, 2015, 2010)
+    var typeIdx by remember { mutableStateOf(FrameCache.advType) }
+    var genreIdx by remember { mutableStateOf(FrameCache.advGenre) }
+    var yearIdx by remember { mutableStateOf(FrameCache.advYear) }
+    var ratingIdx by remember { mutableStateOf(FrameCache.advRating) }
+    var sortIdx by remember { mutableStateOf(FrameCache.advSort) }
+    var langIdx by remember { mutableStateOf(FrameCache.advLang) }
+    // بازه سال (از، تا)؛ صفر یعنی بدون محدودیت آن سمت
+    val years = listOf(
+        Triple("همه", 0, 0), Triple("۲۰۲۶", 2026, 2026), Triple("۲۰۲۵", 2025, 2025),
+        Triple("۲۰۲۴", 2024, 2024), Triple("۲۰۲۳ تا ۲۰۲۰", 2020, 2023),
+        Triple("۲۰۱۹ تا ۲۰۱۰", 2010, 2019), Triple("۲۰۰۹ تا ۲۰۰۰", 2000, 2009),
+        Triple("قبل از ۲۰۰۰", 0, 1999))
     val ratings = listOf(0.0, 6.0, 7.0, 8.0)
+    val sorts = listOf("محبوب‌ترین" to "popularity", "بهترین امتیاز" to "rating", "جدیدترین" to "newest")
+    val langs = listOf("همه" to "", "ایرانی" to "fa", "انگلیسی" to "en", "ژاپنی" to "ja",
+        "کره‌ای" to "ko", "ترکی" to "tr", "هندی" to "hi", "فرانسوی" to "fr")
+    var runGen by remember { mutableStateOf(0) }
+    var advPage by remember { mutableStateOf(0) }          // صفر یعنی نتیجه فعلی پیشرفته نیست
+    var advTotalPages by remember { mutableStateOf(0) }
+    var advSnapshot by remember { mutableStateOf("") }    // فیلترهای اعمال‌شده برای صفحه بعد
+    var loadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun rememberSearch() {
@@ -798,6 +890,8 @@ fun SearchScreen(open: (Movie) -> Unit) {
     }
     /** اول کش (حافظه/دیسک) فوری نشان داده می‌شود؛ تازه‌سازی بی‌صدا در پس‌زمینه. */
     fun run(cacheKey: String, title: String, block: () -> List<Movie>) {
+        val gen = ++runGen
+        advPage = 0; advTotalPages = 0; advSnapshot = ""
         resultTitle = title; showResults = true
         val cached = FrameCache.loadList(ctx, cacheKey)
         if (cached != null) {
@@ -806,6 +900,7 @@ fun SearchScreen(open: (Movie) -> Unit) {
         } else loading = true
         scope.launch {
             val fresh = withContext(Dispatchers.IO) { block() }
+            if (gen != runGen) return@launch  // درخواست قدیمی نباید نتیجه جدید را بپوشاند
             if (fresh.isNotEmpty()) {
                 results = fresh
                 withContext(Dispatchers.IO) { FrameCache.saveList(ctx, cacheKey, fresh) }
@@ -815,32 +910,109 @@ fun SearchScreen(open: (Movie) -> Unit) {
     }
     fun searchText() {
         if (q.isBlank()) return
-        run("search:$typeIdx:${q.trim().lowercase()}", "نتیجه جستجو: $q") {
+        val query = q.trim()
+        // جستجوی مستقیم تورنت هم‌زمان؛ اگر آرشیو TMDB ضعیف بود پایین صفحه نشان داده می‌شود
+        torrentResults = emptyList()
+        scope.launch {
+            val t = withContext(Dispatchers.IO) { Api.torrentTitleSearch(query) }
+            if (q.trim() == query) torrentResults = t
+        }
+        // جستجوی جامع: فیلم و سریال با هم (قبلاً پیش‌فرض فقط فیلم بود و سریال‌ها نمی‌آمدند)
+        run("search2:${query.lowercase()}", "نتیجه جستجو: $query") {
             val key = Prefs.tmdbKey(ctx)
-            if (typeIdx == 1) Api.tmdbSearchTv(key, q)
-            else {
-                val tmdb = Api.tmdbSearch(key, q)
-                val yts = Api.ytsSearch(q)
-                yts + tmdb.filter { t -> yts.none { it.title.equals(t.title, true) && it.year == t.year } }
-            }
+            val tmdb = Api.tmdbSearchAll(key, query)
+            val catalog = Api.persianCatalogSearch(key, query)
+            val yts = Api.ytsSearch(query)
+            val seen = mutableSetOf<String>()
+            fun keyOf(m: Movie) = "${m.isTv}:${m.title.lowercase()}:${m.year}"
+            val out = mutableListOf<Movie>()
+            // اول TMDB (مرتب‌شده با ربط و محبوبیت)، بعد کاتالوگ فارسی و YTS که در TMDB نیستند
+            for (m in tmdb + catalog + yts) if (seen.add(keyOf(m))) out += m
+            out
         }
     }
     fun applyAdvanced() {
-        run("advanced:$typeIdx:$genreIdx:$yearIdx:$ratingIdx", "جستجوی پیشرفته") {
+        val isTv = typeIdx == 1
+        val genres = if (isTv) GENRES_TV else GENRES_MOVIE
+        val genreId = genres[genreIdx.coerceIn(genres.indices)].second
+        val (yLabel, yFrom, yTo) = years[yearIdx]
+        val rating = ratings[ratingIdx]; val sort = sorts[sortIdx].second; val lang = langs[langIdx].second
+        FrameCache.advType = typeIdx; FrameCache.advGenre = genreIdx; FrameCache.advYear = yearIdx
+        FrameCache.advRating = ratingIdx; FrameCache.advSort = sortIdx; FrameCache.advLang = langIdx
+        // کلید کش از خودِ مقادیر فیلتر ساخته می‌شود (نه شماره چیپ) تا با تغییر فهرست‌ها قاطی نشود
+        val cacheKey = "adv2:${if (isTv) "tv" else "movie"}:g$genreId:$yFrom-$yTo:r$rating:$sort:$lang"
+        val gen = ++runGen
+        torrentResults = emptyList()
+        advanced = false
+        resultTitle = "جستجوی پیشرفته"; showResults = true
+        advSnapshot = cacheKey; advPage = 1; advTotalPages = 0
+        val cached = FrameCache.loadList(ctx, cacheKey)
+        if (cached != null) {
+            results = cached.movies; loading = false; rememberSearch()
+            if (System.currentTimeMillis() - cached.at < FrameCache.LIST_FRESH_MS) { advTotalPages = 999; return }
+        } else { results = emptyList(); loading = true }
+        scope.launch {
             val key = Prefs.tmdbKey(ctx)
-            val isTv = typeIdx == 1
-            val genreId = GENRES[genreIdx].second
-            val tmdb = Api.tmdbDiscover(key, isTv, genreId, years[yearIdx], ratings[ratingIdx])
-            if (tmdb.isNotEmpty() || isTv) tmdb
-            else Api.ytsFilter(YTS_GENRES[genreId] ?: "", ratings[ratingIdx].toInt())
+            val page = withContext(Dispatchers.IO) {
+                Api.tmdbDiscoverPage(key, isTv, genreId, yFrom, yTo, rating, sort, lang, 1)
+            }
+            var fresh = page.movies
+            if (fresh.isEmpty() && !isTv && lang.isBlank()) {
+                // جایگزین YTS فقط برای فیلم؛ بازه سال روی نتیجه‌اش اعمال می‌شود
+                fresh = withContext(Dispatchers.IO) { Api.ytsFilter(YTS_GENRES[genreId] ?: "", rating.toInt()) }
+                    .filter { (yFrom == 0 || it.year >= yFrom) && (yTo == 0 || it.year <= yTo) }
+            }
+            if (gen != runGen) return@launch
+            advTotalPages = page.totalPages
+            if (fresh.isNotEmpty()) {
+                results = fresh
+                withContext(Dispatchers.IO) { FrameCache.saveList(ctx, cacheKey, fresh) }
+            } else if (cached == null) results = emptyList()
+            loading = false; rememberSearch()
         }
     }
+    fun loadMoreAdvanced() {
+        if (loadingMore || advPage == 0 || advPage >= advTotalPages) return
+        val parts = advSnapshot.split(":")
+        if (parts.size < 7) return
+        val isTv = parts[1] == "tv"
+        val genreId = parts[2].removePrefix("g").toIntOrNull() ?: 0
+        val (yFrom, yTo) = parts[3].split("-").let { (it.getOrNull(0)?.toIntOrNull() ?: 0) to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
+        val rating = parts[4].removePrefix("r").toDoubleOrNull() ?: 0.0
+        val next = advPage + 1
+        loadingMore = true
+        scope.launch {
+            val page = withContext(Dispatchers.IO) {
+                Api.tmdbDiscoverPage(Prefs.tmdbKey(ctx), isTv, genreId, yFrom, yTo, rating, parts[5], parts[6], next)
+            }
+            val seen = results.map { "${it.isTv}:${it.id}" }.toMutableSet()
+            results = results + page.movies.filter { seen.add("${it.isTv}:${it.id}") }
+            advPage = next; advTotalPages = page.totalPages
+            loadingMore = false; rememberSearch()
+        }
+    }
+    fun resetAdvanced() {
+        typeIdx = 0; genreIdx = 0; yearIdx = 0; ratingIdx = 0; sortIdx = 0; langIdx = 0
+        FrameCache.advType = 0; FrameCache.advGenre = 0; FrameCache.advYear = 0
+        FrameCache.advRating = 0; FrameCache.advSort = 0; FrameCache.advLang = 0
+    }
     fun openGenre(g: GenreCard) {
-        run("genre:${g.label}:${g.params}", g.label) {
+        torrentResults = emptyList()
+        run("genre2:${g.label}:${g.params}", g.label) {
             val key = Prefs.tmdbKey(ctx)
             val list = Api.tmdbDiscoverParams(key, false, g.params)
             if (list.isNotEmpty()) list
-            else Api.tmdbDiscoverParams(key, true, g.params.replace("primary_release_date", "first_air_date"))
+            else {
+                // آی‌دی ژانر فیلم برای سریال معتبر نیست؛ به معادل سریالی تبدیل می‌شود
+                var tvParams = g.params.replace("primary_release_date", "first_air_date")
+                for ((m, t) in listOf("with_genres=28" to "with_genres=10759", "with_genres=878" to "with_genres=10765",
+                    "with_genres=27" to "with_genres=9648", "with_genres=53" to "with_genres=9648",
+                    "with_genres=12" to "with_genres=10759", "with_genres=10749" to "with_genres=18",
+                    "with_genres=14" to "with_genres=10765", "with_genres=10752" to "with_genres=10768",
+                    "with_genres=10402" to "with_genres=10764", "with_runtime.lte=40" to "with_runtime.lte=40"))
+                    tvParams = tvParams.replace(m, t)
+                Api.tmdbDiscoverParams(key, true, tvParams)
+            }
         }
     }
 
@@ -891,16 +1063,25 @@ fun SearchScreen(open: (Movie) -> Unit) {
             }
             if (advanced) {
                 Spacer(Modifier.height(8.dp))
-                FilterChips(listOf("فیلم", "سریال"), typeIdx) { typeIdx = it }
+                FilterChips(listOf("فیلم", "سریال"), typeIdx) { typeIdx = it; genreIdx = 0 }
                 Text("ژانر", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-                FilterChips(GENRES.map { it.first }, genreIdx) { genreIdx = it }
-                Text("سال", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
-                FilterChips(years.map { if (it == 0) "همه" else it.toString() }, yearIdx) { yearIdx = it }
+                FilterChips((if (typeIdx == 1) GENRES_TV else GENRES_MOVIE).map { it.first }, genreIdx) { genreIdx = it }
+                Text("سال ساخت", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(years.map { it.first }, yearIdx) { yearIdx = it }
                 Text("حداقل امتیاز", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
                 FilterChips(ratings.map { if (it == 0.0) "همه" else "★ $it+" }, ratingIdx) { ratingIdx = it }
-                Button(onClick = { applyAdvanced() },
-                    colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                    Text("اعمال فیلترها", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                Text("مرتب‌سازی", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(sorts.map { it.first }, sortIdx) { sortIdx = it }
+                Text("زبان اصلی", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                FilterChips(langs.map { it.first }, langIdx) { langIdx = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(onClick = { applyAdvanced() }, Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                        Text("اعمال فیلترها", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { resetAdvanced() }) {
+                        Text("بازنشانی", color = Silver, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -930,6 +1111,45 @@ fun SearchScreen(open: (Movie) -> Unit) {
                         Text("${if (m.isTv) "سریال • " else ""}${m.year}  ★ ${String.format("%.1f", m.rating)}",
                             color = Silver, fontFamily = Vazir)
                         Text(m.genres.joinToString("، "), color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (advPage in 1 until advTotalPages && results.isNotEmpty()) {
+                item {
+                    Button(onClick = { loadMoreAdvanced() }, Modifier.fillMaxWidth(),
+                        enabled = !loadingMore,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))) {
+                        Text(if (loadingMore) "در حال گرفتن..." else "نمایش بیشتر",
+                            color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (torrentResults.isNotEmpty() && results.size < 10) {
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text("نتیجه‌های تورنت", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                    Text("مستقیم از آرشیو تورنت؛ برای پخش یا دانلود روی هر مورد بزن",
+                        color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                }
+                items(torrentResults) { src ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                        .clickable {
+                            open(Movie(
+                                id = "torrent" + src.magnet.hashCode(), title = src.name,
+                                year = Regex("(19|20)\\d{2}").find(src.name)?.value?.toIntOrNull() ?: 0,
+                                rating = 0.0, poster = "", backdrop = "", overview = "",
+                                genres = emptyList(), imdb = "", runtime = 0,
+                                torrents = listOf(src), isTv = src.name.contains(Regex("S\\d{2}E\\d{2}", RegexOption.IGNORE_CASE)),
+                            ))
+                        }.padding(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(src.name, color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("${src.quality}  •  ${src.size}  •  سیدر: ${src.seeds}",
+                                color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                        }
                     }
                 }
             }
@@ -983,6 +1203,11 @@ fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
 /** دانلود آفلاین: تورنت در پس‌زمینه دانلود می‌شود و در صفحه دانلودها دیده می‌شود */
 fun startOfflineDownload(ctx: android.content.Context, title: String, src: Source,
                          scope: kotlinx.coroutines.CoroutineScope, poster: String = "") {
+    if (Prefs.wifiOnlyDownload(ctx) && !Prefs.onWifi(ctx)) {
+        Toast.makeText(ctx, "دانلود فقط با وای‌فای فعال است؛ به وای‌فای وصل شو یا از تنظیمات خاموشش کن",
+            Toast.LENGTH_LONG).show()
+        return
+    }
     if (src.isDirect) {
         // دانلود مستقیم فایل (HLS دانلود نمی‌شود؛ فقط لینک فایل مستقیم)
         if (src.url.contains(".m3u8", true)) {
@@ -1032,8 +1257,13 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
     var openDownload by remember(sources) { mutableStateOf(false) }
     var openDlDirect by remember(sources) { mutableStateOf(false) }
     var openDlTorrent by remember(sources) { mutableStateOf(false) }
-    val direct = sources.filter { it.isDirect }
-    val torrent = sources.filter { !it.isDirect }
+    val prefQ = Prefs.defaultQuality(ctx)
+    fun qRank(src: Source): Int {
+        val q = Regex("(2160|1080|720|480|360)").find(src.quality + src.name)?.value?.toIntOrNull() ?: 0
+        return if (prefQ == "auto") -q else kotlin.math.abs(q - (prefQ.toIntOrNull() ?: 1080))
+    }
+    val direct = sources.filter { it.isDirect }.sortedBy { qRank(it) }
+    val torrent = sources.filter { !it.isDirect }.sortedBy { qRank(it) }
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // باکس ۱: پخش آنلاین (فقط پخش)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
