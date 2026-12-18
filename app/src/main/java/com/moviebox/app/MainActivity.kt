@@ -77,6 +77,7 @@ data class PlayReq(
     val movie: Movie, val source: Source?, val localFile: File?, val subtitle: File?,
     val epLabel: String = "", val season: Int = 0, val episode: Int = 0,
     val startPositionMs: Long = 0,
+    val sources: List<Source> = emptyList(),
 )
 
 sealed class Screen {
@@ -117,7 +118,7 @@ fun App() {
             val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
             if (rel == null) { if (manual) updateMsg = "به‌روزرسانی پیدا نشد (ریپو یا ریلیز هنوز ساخته نشده)"; return@launch }
             val (tag, url) = rel
-            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۱٫۹)"; return@launch }
+            if (tag == BuildConfig.VERSION_NAME) { if (manual) updateMsg = "آخرین نسخه را داری (۲٫۰)"; return@launch }
             updateMsg = "نسخه $tag در حال دانلود…"
             val dest = File(ctx.cacheDir, "frame-update.apk")
             val ok = withContext(Dispatchers.IO) { Api.downloadFile(url, dest) { } }
@@ -289,7 +290,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 Spacer(Modifier.width(8.dp))
                 Text("فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 24.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("نسخه ۱٫۹", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                Text("نسخه ۲٫۰", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
             }
             Text(sourceNote, color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp))
@@ -800,7 +801,8 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
                     val ep = selectedEp!!
                     SourceRow(src,
                         onPlay = { play(PlayReq(movie, src, null, chosenSub,
-                            "فصل ${ep.season} قسمت ${ep.number}", ep.season, ep.number)) },
+                            "فصل ${ep.season} قسمت ${ep.number}", ep.season, ep.number,
+                            sources = epSources)) },
                         onDownload = { startOfflineDownload(ctx,
                             "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope) })
                 }
@@ -815,7 +817,7 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
             }
             items(sources) { src ->
                 SourceRow(src,
-                    onPlay = { play(PlayReq(movie, src, null, chosenSub)) },
+                    onPlay = { play(PlayReq(movie, src, null, chosenSub, sources = sources)) },
                     onDownload = { startOfflineDownload(ctx, movie.title, src, scope) })
             }
         }
@@ -914,231 +916,10 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit) {
 }
 
 @Composable
-fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
-    val ctx = LocalContext.current
-    var status by remember { mutableStateOf("در حال وصل شدن به تورنت…") }
-    var file by remember { mutableStateOf<File?>(req.localFile) }
-    var ready by remember { mutableStateOf(req.localFile != null || req.source?.isDirect == true) }
-    var failed by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableStateOf(0) }
-    var progress by remember { mutableStateOf(0f) }
-    var rate by remember { mutableStateOf(0L) }
-    var peers by remember { mutableStateOf(0) }
-    var seeds by remember { mutableStateOf(0) }
-    var locked by remember { mutableStateOf(false) }
-    var speedIdx by remember { mutableStateOf(1) }
-    val speeds = listOf(0.5f, 1f, 1.25f, 1.5f, 2f)
-    var playerRef by remember { mutableStateOf<ExoPlayer?>(null) }
-    var exited by remember { mutableStateOf(false) }
-
-    fun savePosition() {
-        val pl = playerRef ?: return
-        val src = req.source ?: return
-        runCatching {
-            Library.saveContinue(ctx, ContinueEntry(
-                req.movie, req.epLabel, src.magnet.ifBlank { src.url }, src.name,
-                pl.currentPosition, pl.duration.coerceAtLeast(0), req.season, req.episode))
-        }
-    }
-
-    // خروج فوری: هیچ کاری روی نخ اصلی بلاک نمی‌شود؛ لغو تورنت پس‌زمینه است
-    fun exit() {
-        if (exited) return
-        exited = true
-        savePosition()
-        runCatching { playerRef?.stop(); playerRef?.release() }
-        playerRef = null
-        req.source?.let { src ->
-            val downloading = Library.downloads(ctx).filter { !it.done }.map { it.magnet }.toSet()
-            TorrentStream.stopUnlessDownloading(src.magnet, downloading)
-        }
-        onBack()
-    }
-    BackHandler { exit() }
-
-    LaunchedEffect(req.source?.magnet, req.source?.url, req.localFile?.absolutePath, attempt) {
-        val src = req.source ?: return@LaunchedEffect
-        if (src.isDirect) { ready = true; return@LaunchedEffect }
-        failed = null; ready = false; file = null
-        progress = 0f; rate = 0; peers = 0; seeds = 0
-        status = "در حال وصل شدن به تورنت…"
-        val startedAt = System.currentTimeMillis()
-        // وضعیت زنده حتی هنگام گرفتن متادیتا (پیر/سیدر/سرعت/زمان سپری‌شده)
-        val ticker = launch {
-            while (true) {
-                val st = TorrentStream.stats()
-                progress = st.progress; rate = st.rate; peers = st.peers; seeds = st.seeds
-                delay(1000)
-            }
-        }
-        val f = withContext(Dispatchers.IO) { TorrentStream.start(ctx, src.magnet) }
-        if (exited) { ticker.cancel(); return@LaunchedEffect }
-        if (f == null) {
-            ticker.cancel()
-            failed = TorrentStream.error
-                ?: "به تورنت وصل نشد؛ سیدر این منبع کم است یا اینترنت ضعیف است."
-            return@LaunchedEffect
-        }
-        file = f
-        status = "وصل شد؛ در حال گرفتن ابتدای فیلم…"
-        var waited = 0
-        while (true) {
-            val st = TorrentStream.stats()
-            progress = st.progress; rate = st.rate; peers = st.peers; seeds = st.seeds
-            val have = if (f.exists()) f.length() else 0L
-            status = "دانلود: ${(st.progress * 100).toInt()}٪  •  ${Api.humanSize(st.rate)}/s" +
-                "  •  سیدر: ${st.seeds}  •  پیر: ${st.peers}"
-            if (have > 8 * 1024 * 1024 || st.progress > 0.03f) { ready = true; break }
-            if (exited) break
-            // اگر ۶۰ ثانیه هیچ داده‌ای نیامد، به‌جای چرخیدن ابدی خطا بده
-            if (waited >= 60 && have == 0L) {
-                failed = "از این منبع داده‌ای نمی‌آید؛ سیدرش کم است. منبع دیگری را امتحان کن."
-                TorrentStream.stop()
-                break
-            }
-            delay(1000); waited++
-        }
-        ticker.cancel()
-        @Suppress("UNUSED_EXPRESSION") startedAt
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            // فقط ذخیره موقعیت و لغو غیربلاک‌کننده؛ release پخش‌کننده پایین انجام می‌شود
-            if (!exited) {
-                savePosition()
-                req.source?.let { src ->
-                    val downloading = Library.downloads(ctx).filter { !it.done }.map { it.magnet }.toSet()
-                    TorrentStream.stopUnlessDownloading(src.magnet, downloading)
-                }
-            }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        if (!locked) Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { exit() }) { Icon(Icons.Filled.ArrowBack, null, tint = Color.White) }
-            Text(req.movie.title + if (req.epLabel.isNotBlank()) " • ${req.epLabel}" else "",
-                color = Color.White, fontFamily = Vazir, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = {
-                speedIdx = (speedIdx + 1) % speeds.size
-                playerRef?.setPlaybackSpeed(speeds[speedIdx])
-            }) { Text("${speeds[speedIdx]}x", color = Silver, fontFamily = Vazir, fontWeight = FontWeight.Bold) }
-            IconButton(onClick = { locked = true }) {
-                Icon(Icons.Filled.Lock, null, tint = Color.White)
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val err = failed
-            if (ready && (file != null || req.source?.isDirect == true)) {
-                val directUrl = req.source?.url ?: ""
-                val player = remember(file?.absolutePath, directUrl, attempt) {
-                    val httpFactory = DefaultHttpDataSource.Factory()
-                        .setUserAgent("Frame/1.9 Android")
-                        .setDefaultRequestProperties(req.source?.headers ?: emptyMap())
-                    ExoPlayer.Builder(ctx)
-                        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
-                        .build().apply {
-                        val builder = MediaItem.Builder()
-                            .setUri(if (directUrl.isNotBlank()) Uri.parse(directUrl) else Uri.fromFile(file))
-                        val sub = req.subtitle
-                        if (sub != null && sub.exists()) {
-                            builder.setSubtitleConfigurations(listOf(
-                                MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub))
-                                    .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                                    .setLanguage("fa").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()))
-                        }
-                        setMediaItem(builder.build())
-                        if (req.startPositionMs > 0) seekTo(req.startPositionMs)
-                        prepare(); playWhenReady = true
-                        addListener(object : Player.Listener {
-                            override fun onPlaybackStateChanged(state: Int) {
-                                if (state == Player.STATE_ENDED && !exited) onEnded()
-                            }
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                failed = "پخش این منبع مستقیم ناموفق بود؛ منبع دیگری را امتحان کن."
-                                ready = false
-                            }
-                        })
-                    }
-                }
-                playerRef = player
-                DisposableEffect(player) {
-                    onDispose {
-                        runCatching { player.stop() }
-                        runCatching { player.release() }
-                        if (playerRef === player) playerRef = null
-                    }
-                }
-                AndroidView(factory = { c ->
-                    PlayerView(c).apply { this.player = player; useController = !locked }
-                }, update = { it.useController = !locked },
-                    modifier = Modifier.fillMaxSize())
-                LaunchedEffect(player) {
-                    while (true) {
-                        delay(5000)
-                        savePosition()
-                        val st = TorrentStream.stats()
-                        progress = st.progress; rate = st.rate; peers = st.peers; seeds = st.seeds
-                    }
-                }
-            } else if (err != null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(24.dp)) {
-                        Icon(Icons.Filled.CloudOff, null, tint = Silver, modifier = Modifier.size(48.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Text(err, color = Color.White, fontFamily = Vazir)
-                        Spacer(Modifier.height(20.dp))
-                        Button(onClick = { attempt++ },
-                            colors = ButtonDefaults.buttonColors(containerColor = Silver)) {
-                            Icon(Icons.Filled.Refresh, null, tint = Color.Black)
-                            Spacer(Modifier.width(6.dp))
-                            Text("تلاش دوباره", color = Color.Black, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(onClick = { exit() }) {
-                            Text("برگشت و انتخاب منبع دیگر", color = Silver, fontFamily = Vazir)
-                        }
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                        CircularProgressIndicator(color = Silver)
-                        Spacer(Modifier.height(16.dp))
-                        Text(status, color = Color.White, fontFamily = Vazir)
-                        Spacer(Modifier.height(8.dp))
-                        Text("سیدر: $seeds  •  پیر: $peers  •  سرعت: ${Api.humanSize(rate)}/s",
-                            color = Silver, fontFamily = Vazir, fontSize = 13.sp)
-                        Spacer(Modifier.height(8.dp))
-                        Text("شروع پخش به سیدر و سرعت اینترنت بستگی دارد؛ منبع با سیدر بیشتر سریع‌تر شروع می‌شود. حداکثر ۶۰ ثانیه صبر می‌کند و بعد خطا می‌دهد.",
-                            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-                    }
-                }
-            }
-            if (locked) IconButton(onClick = { locked = false },
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(50))) {
-                Icon(Icons.Filled.LockOpen, null, tint = Color.White)
-            }
-        }
-        if (req.source != null && !req.source.isDirect && !locked) {
-            LinearProgressIndicator(progress = { progress }, Modifier.fillMaxWidth(), color = Silver)
-            Text("دانلود فیلم: ${(progress * 100).toInt()}٪  •  ${Api.humanSize(rate)}/s" +
-                "  •  سیدر: $seeds  •  پیر: $peers" +
-                if (req.movie.isTv) "  •  قسمت بعدی خودکار پخش می‌شود" else "",
-                color = Silver, fontFamily = Vazir, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
-        }
-    }
-}
-
-@Composable
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۱٫۹", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۲٫۰", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Silver) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
