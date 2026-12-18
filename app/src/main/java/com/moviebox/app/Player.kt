@@ -97,7 +97,7 @@ private fun sourceKey(s: Source?) = s?.url?.ifBlank { s.magnet } ?: ""
 enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
 
 /**
- * پلیر داخلی فریم نسخه ۲٫۸ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
+ * پلیر داخلی فریم نسخه ۲٫۹ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
  * اسکریم گرادیانی، نوار پخش LTR با بافر، ژست روشنایی/صدا، دابل‌تپ جلو/عقب،
  * انتخاب کیفیت/زیرنویس/صدا/سرعت، نسبت تصویر، قفل، PiP و قسمت بعدی.
  * بافرینگ: بافر بزرگ (۳۰ تا ۱۲۰ ثانیه)، تلاش مجدد با عقب‌نشینی نمایی و
@@ -356,7 +356,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/2.8 Android")
+                .setUserAgent("Frame/2.9 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
