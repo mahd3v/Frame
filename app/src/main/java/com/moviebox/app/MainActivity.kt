@@ -109,11 +109,16 @@ data class PlayReq(
 
 /** مشخصات ردیف خانه برای صفحه «مشاهده همه»؛ خالی بودن هر دو مسیر یعنی ردیف محلی (ادامه تماشا/علاقه‌مندی) */
 data class RowSpec(val title: String, val tmdbPath: String = "", val isTv: Boolean = false,
-                   val ytsSort: String = "")
+                   val ytsSort: String = "", val tmdbQuery: String = "")
+
+// ردیف انیمه: سریال‌های انیمیشن ژاپنی، محبوب‌ترین اول (discover تلویزیونی TMDB)
+const val ANIME_ROW_TITLE = "انیمه‌های محبوب"
+const val ANIME_QUERY = "with_genres=16&with_original_language=ja&sort_by=popularity.desc&vote_count.gte=50"
 
 val HOME_ROW_SPECS = mapOf(
     "ترند فیلم هفته" to RowSpec("ترند فیلم هفته", "trending/movie/week"),
     "ترند سریال هفته" to RowSpec("ترند سریال هفته", "trending/tv/week", isTv = true),
+    ANIME_ROW_TITLE to RowSpec(ANIME_ROW_TITLE, "discover/tv", isTv = true, tmdbQuery = ANIME_QUERY),
     "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular"),
     "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true),
     "بهترین امتیاز فیلم‌ها" to RowSpec("بهترین امتیاز فیلم‌ها", "movie/top_rated"),
@@ -354,6 +359,12 @@ fun App() {
                 }
             })
     }
+    // برگشت از تب‌های جستجو/دانلودها/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
+    // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
+    BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
+        screen is Screen.Settings) {
+        homeRefresh++; screen = Screen.Home
+    }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (val s = screen) {
@@ -570,7 +581,7 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             val next = page + 1
             val (more, total) = withContext(Dispatchers.IO) {
                 if (spec.tmdbPath.isNotBlank())
-                    Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, next)
+                    Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, next, spec.tmdbQuery)
                 else Api.ytsRowPage(spec.ytsSort, next)
             }
             if (more.isEmpty()) { loadFailed = true; if (total > 0) totalPages = total }
@@ -638,23 +649,25 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     val cached = remember { FrameCache.loadHome(ctx) }
     var rows by remember { mutableStateOf(cached?.rows ?: emptyList()) }
     var loading by remember { mutableStateOf(rows.isEmpty()) }
-    var sourceNote by remember { mutableStateOf(cached?.note ?: "") }
     var chipIdx by remember { mutableStateOf(FrameCache.homeChip) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
     val favorites = remember(refresh) { if (Account.isLoggedIn(ctx)) Library.favorites(ctx) else emptyList() }
     LaunchedEffect(Unit) {
         // کش تازه است؟ اصلاً شبکه صدا زده نمی‌شود. وگرنه تازه‌سازی بی‌صدا در پس‌زمینه.
-        if (cached != null && System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
+        // کش نسخه‌های قبل ردیف انیمه ندارد؛ آن هم تازه‌سازی می‌شود تا ردیف انیمه بیاید.
+        if (cached != null && cached.rows.any { it.first == ANIME_ROW_TITLE } &&
+            System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
             loading = false; return@LaunchedEffect
         }
         withContext(Dispatchers.IO) {
             val key = Prefs.tmdbKey(ctx)
             if (key.isNotBlank()) {
-                // هر ۶ ردیف موازی گرفته می‌شوند، نه یکی‌یکی
+                // هر ۷ ردیف موازی گرفته می‌شوند، نه یکی‌یکی
                 val r = coroutineScope {
                     listOf(
                         async { "ترند فیلم هفته" to Api.tmdbRow(key, "trending/movie/week") },
                         async { "ترند سریال هفته" to Api.tmdbTvRow(key, "trending/tv/week") },
+                        async { ANIME_ROW_TITLE to Api.tmdbRowPage(key, "discover/tv", true, 1, ANIME_QUERY).first },
                         async { "محبوب‌ترین فیلم‌ها" to Api.tmdbRow(key, "movie/popular") },
                         async { "محبوب‌ترین سریال‌ها" to Api.tmdbTvRow(key, "tv/popular") },
                         async { "بهترین امتیاز فیلم‌ها" to Api.tmdbRow(key, "movie/top_rated") },
@@ -662,8 +675,8 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     ).awaitAll().filter { it.second.isNotEmpty() }
                 }
                 if (r.isNotEmpty()) {
-                    rows = r; sourceNote = "کاتالوگ: TMDB"
-                    FrameCache.saveHome(ctx, r, sourceNote)
+                    rows = r
+                    FrameCache.saveHome(ctx, r, "")
                     loading = false; return@withContext
                 }
             }
@@ -678,8 +691,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             // اگر شبکه قطع بود و کش داریم، همان کش روی صفحه می‌ماند
             if (ytsRows.isNotEmpty()) {
                 rows = ytsRows
-                sourceNote = "TMDB جواب نداد؛ کاتالوگ: YTS (سریال ندارد)"
-                FrameCache.saveHome(ctx, ytsRows, sourceNote)
+                FrameCache.saveHome(ctx, ytsRows, "")
             }
             loading = false
         }
@@ -725,8 +737,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         border = null)
                 }
             }
-            Text(sourceNote, color = Color.Gray, fontFamily = Vazir, fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         if (continueList.isNotEmpty()) item {
             RowTitle("ادامه تماشا") { seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList) }
@@ -802,7 +812,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             }
         }
         items(rows.filter { (t, _) -> when (chipIdx) {
-            1 -> t.contains("سریال"); 2 -> t.contains("فیلم")
+            1 -> t.contains("سریال") || t == ANIME_ROW_TITLE; 2 -> t.contains("فیلم")
             3 -> t.contains("ترند") || t.contains("تازه"); else -> true } }) { (title, movies) ->
             RowTitle(title) {
                 seeAll(HOME_ROW_SPECS[title] ?: RowSpec(title), movies, emptyList())
@@ -949,6 +959,14 @@ fun SearchScreen(open: (Movie) -> Unit) {
         FrameCache.searchQuery = q; FrameCache.searchResults = results
         FrameCache.searchTitle = resultTitle; FrameCache.searchShowResults = showResults
     }
+    /** پاک کردن متن جستجو: نتیجه‌های قبلی (و تورنت) می‌روند و کارت‌های ژانر برمی‌گردند. */
+    fun clearSearch() {
+        runGen++   // پاسخ جستجوی در حال انجام دیگر نتیجه را برنمی‌گرداند
+        q = ""; results = emptyList(); torrentResults = emptyList()
+        showResults = false; resultTitle = ""; loading = false; loadingMore = false
+        advPage = 0; advTotalPages = 0; advSnapshot = ""
+        rememberSearch()
+    }
     /** اول کش (حافظه/دیسک) فوری نشان داده می‌شود؛ تازه‌سازی بی‌صدا در پس‌زمینه. */
     fun run(cacheKey: String, title: String, block: () -> List<Movie>) {
         val gen = ++runGen
@@ -1086,7 +1104,7 @@ fun SearchScreen(open: (Movie) -> Unit) {
                 fontWeight = FontWeight.Bold, fontSize = 26.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(q, { q = it; FrameCache.searchQuery = it },
+            OutlinedTextField(q, { if (it.isEmpty()) clearSearch() else { q = it; FrameCache.searchQuery = it } },
                 Modifier.fillMaxWidth(), singleLine = true,
                 placeholder = { Text("نام فیلم یا سریال...", color = Color.Gray, fontFamily = Vazir) },
                 leadingIcon = {
@@ -1095,7 +1113,11 @@ fun SearchScreen(open: (Movie) -> Unit) {
                     }
                 },
                 trailingIcon = {
-                    IconButton(onClick = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (q.isNotEmpty()) IconButton(onClick = { clearSearch() }) {
+                            Icon(Icons.Filled.Close, "پاک کردن جستجو", tint = Silver)
+                        }
+                        IconButton(onClick = {
                         val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                 android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1103,7 +1125,8 @@ fun SearchScreen(open: (Movie) -> Unit) {
                         }
                         runCatching { ctx.startActivity(intent) }
                             .onFailure { Toast.makeText(ctx, "جستجوی صوتی در دسترس نیست", Toast.LENGTH_SHORT).show() }
-                    }) { Icon(Icons.Filled.Mic, "جستجوی صوتی", tint = Silver) }
+                        }) { Icon(Icons.Filled.Mic, "جستجوی صوتی", tint = Silver) }
+                    }
                 },
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                     imeAction = androidx.compose.ui.text.input.ImeAction.Search),
@@ -1151,9 +1174,7 @@ fun SearchScreen(open: (Movie) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(resultTitle, color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        showResults = false; results = emptyList(); rememberSearch()
-                    }) {
+                    TextButton(onClick = { clearSearch() }) {
                         Text("ژانرها", color = Silver, fontFamily = Vazir)
                     }
                 }
