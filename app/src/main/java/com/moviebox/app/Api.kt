@@ -1,0 +1,265 @@
+package com.moviebox.app
+
+import android.content.Context
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class Movie(
+    val id: String, val title: String, val year: Int, val rating: Double,
+    val poster: String, val backdrop: String, val overview: String,
+    val genres: List<String>, val imdb: String, val runtime: Int,
+    val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(),
+)
+data class Source(
+    val name: String, val quality: String, val size: String, val seeds: Int,
+    val peers: Int, val magnet: String, val provider: String,
+)
+data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
+
+object Prefs {
+    // کلید پیش‌فرض TMDB داخل اپ است تا کاربر مجبور نباشد خودش کلید بگیرد؛
+    // اگر در تنظیمات کلیدی وارد شود، همان کلید کاربر جای این را می‌گیرد.
+    private const val DEFAULT_TMDB_KEY = "154af46672b74f4741d136d32601dd91"
+
+    fun get(c: Context, k: String) = c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
+    fun set(c: Context, k: String, v: String) = c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+
+    /** کلید مؤثر TMDB: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
+    fun tmdbKey(c: Context): String = get(c, "tmdb_key").trim().ifBlank { DEFAULT_TMDB_KEY }
+}
+
+object Api {
+    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS).build()
+    // yts.mx از بعضی شبکه‌ها جواب نمی‌دهد؛ دامنه جدید رسمی API همین است
+    private val ytsBases = listOf("https://movies-api.accel.li/api/v2", "https://yts.am/api/v2", "https://yts.mx/api/v2")
+    private val trackers = listOf(
+        "udp://open.demonii.com:1337/announce", "udp://tracker.openbittorrent.com:80",
+        "udp://tracker.coppersurfer.tk:6969", "udp://glotorrents.pw:6969/announce",
+        "udp://tracker.opentrackr.org:1337/announce", "udp://torrent.gresille.org:80/announce",
+        "udp://p4p.arenabg.com:1337", "udp://tracker.leechers-paradise.org:6969",
+    )
+
+    fun magnet(hash: String, name: String): String {
+        val tr = trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") }
+        return "magnet:?xt=urn:btih:$hash&dn=" + URLEncoder.encode(name, "UTF-8") + tr
+    }
+
+    private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/1.2 Android")
+        headers.forEach { (k, v) -> b.header(k, v) }
+        http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+    } catch (e: Exception) { null }
+
+    // ---------- YTS (بدون کلید، پیش‌فرض) ----------
+    private fun yts(path: String): JSONObject? {
+        for (base in ytsBases) {
+            val s = get("$base/$path") ?: continue
+            runCatching { return JSONObject(s) }
+        }
+        return null
+    }
+
+    private fun parseYtsMovie(m: JSONObject): Movie {
+        val torrents = mutableListOf<Source>()
+        val ta = m.optJSONArray("torrents") ?: JSONArray()
+        for (i in 0 until ta.length()) {
+            val t = ta.optJSONObject(i) ?: continue
+            val hash = t.optString("hash"); if (hash.isBlank()) continue
+            torrents += Source(
+                name = "${m.optString("title_long")} ${t.optString("quality")} ${t.optString("type")}",
+                quality = t.optString("quality"), size = t.optString("size"),
+                seeds = t.optInt("seeds"), peers = t.optInt("peers"),
+                magnet = magnet(hash, m.optString("title_long")), provider = "YTS",
+            )
+        }
+        val genres = mutableListOf<String>()
+        val ga = m.optJSONArray("genres") ?: JSONArray()
+        for (i in 0 until ga.length()) genres += ga.optString(i)
+        return Movie(
+            id = "yts" + m.optInt("id"), title = m.optString("title_english", m.optString("title")),
+            year = m.optInt("year"), rating = m.optDouble("rating"),
+            poster = m.optString("large_cover_image", m.optString("medium_cover_image")),
+            backdrop = m.optString("background_image_original", m.optString("background_image")),
+            overview = m.optString("description_full", m.optString("summary")),
+            genres = genres, imdb = m.optString("imdb_code"), runtime = m.optInt("runtime"),
+            torrents = torrents,
+        )
+    }
+
+    fun ytsRow(sort: String, limit: Int = 20): List<Movie> {
+        val j = yts("list_movies.json?limit=$limit&sort_by=$sort&order_by=desc") ?: return emptyList()
+        val arr = j.optJSONObject("data")?.optJSONArray("movies") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseYtsMovie) }
+    }
+
+    fun ytsSearch(q: String): List<Movie> {
+        val j = yts("list_movies.json?limit=30&query_term=" + URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
+        val arr = j.optJSONObject("data")?.optJSONArray("movies") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseYtsMovie) }
+    }
+
+    // ---------- TMDB (کلید پیش‌فرض داخل اپ؛ تنظیمات می‌تواند جایگزینش کند) ----------
+    private fun parseTmdb(m: JSONObject): Movie = Movie(
+        id = "tmdb" + m.optInt("id"), title = m.optString("title", m.optString("name")),
+        year = m.optString("release_date").take(4).toIntOrNull() ?: 0,
+        rating = m.optDouble("vote_average"),
+        poster = m.optString("poster_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+        backdrop = m.optString("backdrop_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
+        overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0,
+    )
+
+    fun tmdbRow(key: String, path: String): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR") ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTmdb) }
+    }
+
+    fun tmdbSearch(key: String, q: String): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val s = get("https://api.themoviedb.org/3/search/movie?api_key=$key&language=fa-IR&query=" +
+            URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTmdb) }
+    }
+
+    /** جزئیات TMDB: imdb، مدت، ژانر، بازیگرها */
+    fun tmdbDetail(key: String, movie: Movie): Movie {
+        if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
+        val tid = movie.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits")
+            ?: return movie
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return movie
+        val genres = mutableListOf<String>()
+        val ga = j.optJSONArray("genres") ?: JSONArray()
+        for (i in 0 until ga.length()) ga.optJSONObject(i)?.optString("name")?.let { genres += it }
+        val cast = mutableListOf<String>()
+        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
+        for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
+        return movie.copy(
+            imdb = j.optString("imdb_id"), runtime = j.optInt("runtime"), genres = genres, cast = cast,
+            overview = j.optString("overview").ifBlank { movie.overview },
+        )
+    }
+
+    // ---------- Apibay (تورنت بیشتر) ----------
+    fun apibay(query: String): List<Source> {
+        val s = get("https://apibay.org/q.php?q=" + URLEncoder.encode(query, "UTF-8") + "&cat=200") ?: return emptyList()
+        val arr = runCatching { JSONArray(s) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Source>()
+        for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            val hash = t.optString("info_hash")
+            if (hash.isBlank() || hash.all { it == '0' }) continue
+            val name = t.optString("name")
+            val quality = when {
+                name.contains("2160p") || name.contains("4K", true) -> "2160p"
+                name.contains("1080p") -> "1080p"
+                name.contains("720p") -> "720p"
+                else -> "SD"
+            }
+            out += Source(
+                name = name, quality = quality, size = humanSize(t.optLong("size")),
+                seeds = t.optString("seeders").toIntOrNull() ?: 0,
+                peers = t.optString("leechers").toIntOrNull() ?: 0,
+                magnet = magnet(hash, name), provider = "Apibay",
+            )
+        }
+        return out.sortedByDescending { it.seeds }.take(25)
+    }
+
+    fun humanSize(bytes: Long): String = when {
+        bytes >= 1_073_741_824 -> String.format("%.2f GB", bytes / 1073741824.0)
+        bytes >= 1_048_576 -> String.format("%.0f MB", bytes / 1048576.0)
+        else -> "$bytes B"
+    }
+
+    // ---------- زیرنویس OpenSubtitles ----------
+    // جستجو بدون کلید هم جواب می‌دهد (تست شد)، دانلود کلید رایگان می‌خواهد.
+    fun subtitles(imdb: String, title: String): List<Subtitle> {
+        val numeric = imdb.removePrefix("tt").trimStart('0')
+        val url = if (numeric.isNotBlank())
+            "https://api.opensubtitles.com/api/v1/subtitles?imdb_id=$numeric&languages=fa,en&order_by=download_count"
+        else "https://api.opensubtitles.com/api/v1/subtitles?query=" + URLEncoder.encode(title, "UTF-8") +
+            "&languages=fa,en&order_by=download_count"
+        val s = get(url, mapOf("Accept" to "application/json")) ?: return emptyList()
+        val arr = runCatching { JSONObject(s).optJSONArray("data") }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Subtitle>()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i)?.optJSONObject("attributes") ?: continue
+            val files = a.optJSONArray("files") ?: continue
+            val f0 = files.optJSONObject(0) ?: continue
+            out += Subtitle(
+                id = a.optString("subtitle_id"), lang = a.optString("language"),
+                name = f0.optString("file_name", a.optString("release")),
+                downloads = a.optInt("download_count"), fileId = f0.optInt("file_id"),
+            )
+        }
+        return out.sortedWith(compareByDescending<Subtitle> { it.lang == "fa" }.thenByDescending { it.downloads }).take(30)
+    }
+
+    /** دانلود SRT با کلید OpenSubtitles کاربر؛ فایل ذخیره‌شده یا null */
+    fun downloadSubtitle(apiKey: String, sub: Subtitle, dir: File): File? {
+        if (apiKey.isBlank()) return null
+        return try {
+            val body = JSONObject().put("file_id", sub.fileId).toString()
+                .toRequestBody("application/json".toMediaType())
+            val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/1.2 Android")
+                .header("Accept", "application/json").post(body).build()
+            val link = http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return null
+                JSONObject(r.body?.string() ?: return null).optString("link")
+            }
+            if (link.isBlank()) return null
+            val bytes = http.newCall(Request.Builder().url(link).build()).execute().use { r ->
+                if (!r.isSuccessful) return null
+                r.body?.bytes() ?: return null
+            }
+            dir.mkdirs()
+            File(dir, "sub-${sub.id}.srt").apply { writeBytes(bytes) }
+        } catch (e: Exception) { null }
+    }
+
+    // ---------- به‌روزرسانی از گیت‌هاب ----------
+    fun latestRelease(repo: String): Pair<String, String>? {
+        val s = get("https://api.github.com/repos/$repo/releases/latest") ?: return null
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
+        val tag = j.optString("tag_name").trim().removePrefix("v").removePrefix("V").removePrefix(".")
+        val assets = j.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            if (a.optString("name").endsWith(".apk", true))
+                return tag to a.optString("browser_download_url")
+        }
+        return null
+    }
+
+    fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit): Boolean = try {
+        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) return false
+            val body = r.body ?: return false
+            val total = body.contentLength()
+            dest.parentFile?.mkdirs()
+            body.byteStream().use { input ->
+                dest.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024); var done = 0L
+                    while (true) {
+                        val n = input.read(buf); if (n < 0) break
+                        out.write(buf, 0, n); done += n
+                        if (total > 0) onProgress((done * 100 / total).toInt())
+                    }
+                }
+            }
+            true
+        }
+    } catch (e: Exception) { false }
+}
