@@ -1,0 +1,530 @@
+package com.moviebox.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+
+/**
+ * پنل کاربری فریم روی Supabase: ثبت‌نام/ورود با نام کاربری (ایمیل مصنوعی
+ * username@frame.app)، پروفایل و همگام‌سازی علاقه‌مندی‌ها/ادامه تماشا در
+ * جدول profiles با RLS. دیتابیس داخل اپ و ریپو نیست؛ اپ فقط آدرس پروژه،
+ * کلید publishable پیش‌فرض داخل اپ است (با RLS امن است) و فقط توکن ورود نگه داشته می‌شود.
+ * جدول و سیاست‌ها با فایل frame-supabase.sql در SQL Editor ساخته می‌شوند.
+ */
+object Account {
+    const val DEFAULT_URL = "https://scnqbiytlodrsazuyuih.supabase.co"
+    private const val DEFAULT_PUBLISHABLE_KEY = "sb_publishable_5z79A8cu1kj4vDxoa9rXVw_Sx5kpIlu"
+
+    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS).build()
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val usernameRe = Regex("^[a-z0-9_]{3,20}$")
+
+    fun url(c: Context) = Prefs.get(c, "supabase_url").trim().trimEnd('/').ifBlank { DEFAULT_URL }
+    fun setUrl(c: Context, v: String) = Prefs.set(c, "supabase_url", v.trim().trimEnd('/'))
+    fun anonKey(c: Context) = Prefs.get(c, "supabase_anon_key").trim().ifBlank { DEFAULT_PUBLISHABLE_KEY }
+    fun setAnonKey(c: Context, v: String) = Prefs.set(c, "supabase_anon_key", v.trim())
+    fun isConfigured(c: Context) = anonKey(c).isNotBlank()
+
+    fun token(c: Context) = Prefs.get(c, "account_token")
+    private fun refreshToken(c: Context) = Prefs.get(c, "account_refresh")
+    fun uid(c: Context) = Prefs.get(c, "account_uid")
+    fun isLoggedIn(c: Context) = token(c).isNotBlank() && uid(c).isNotBlank()
+    fun username(c: Context) = Prefs.get(c, "account_username")
+    fun name(c: Context) = Prefs.get(c, "account_name")
+    fun avatar(c: Context) = Prefs.get(c, "account_avatar")
+
+    private fun str(o: JSONObject?, k: String): String =
+        if (o == null || o.isNull(k)) "" else o.optString(k)
+
+    private fun saveSession(c: Context, obj: JSONObject) {
+        Prefs.set(c, "account_token", str(obj, "access_token"))
+        str(obj, "refresh_token").ifBlank { null }?.let { Prefs.set(c, "account_refresh", it) }
+        val user = obj.optJSONObject("user")
+        if (user != null) {
+            Prefs.set(c, "account_uid", str(user, "id"))
+            val meta = user.optJSONObject("user_metadata")
+            str(meta, "username").ifBlank { null }?.let { Prefs.set(c, "account_username", it) }
+            str(meta, "display_name").ifBlank { null }?.let { Prefs.set(c, "account_name", it) }
+        }
+    }
+    private fun saveProfile(c: Context, row: JSONObject) {
+        Prefs.set(c, "account_username", str(row, "username"))
+        Prefs.set(c, "account_name", str(row, "display_name"))
+        Prefs.set(c, "account_avatar", str(row, "avatar"))
+    }
+    private fun clearSession(c: Context) {
+        listOf("account_token", "account_refresh", "account_uid",
+            "account_username", "account_name", "account_avatar")
+            .forEach { Prefs.set(c, it, "") }
+    }
+    fun logout(c: Context) {
+        val app = c.applicationContext
+        val tok = token(c); val key = anonKey(c); val base = url(c)
+        clearSession(c)
+        if (tok.isNotBlank() && key.isNotBlank()) Thread {
+            runCatching {
+                http.newCall(Request.Builder().url("$base/auth/v1/logout")
+                    .header("apikey", key).header("Authorization", "Bearer $tok")
+                    .post("{}".toRequestBody(jsonType)).build()).execute().close()
+            }
+        }.start()
+    }
+
+    private data class Resp(val code: Int, val text: String) {
+        val ok get() = code in 200..299
+        val obj: JSONObject? get() = runCatching { JSONObject(text) }.getOrNull()
+        val arr: JSONArray? get() = runCatching { JSONArray(text) }.getOrNull()
+    }
+
+    /** درخواست به Supabase Auth/REST؛ روی 401 یک بار توکن را تازه می‌کند. */
+    private fun request(c: Context, method: String, path: String, body: JSONObject? = null,
+                        auth: Boolean = false, retryRefresh: Boolean = true): Resp {
+        val key = anonKey(c)
+        if (key.isBlank()) return Resp(0, "")
+        return try {
+            val b = Request.Builder().url(url(c) + path)
+                .header("apikey", key)
+                .header("User-Agent", "Frame/3.2 Android")
+                .header("Accept", "application/json")
+            when {
+                auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
+                key.startsWith("eyJ") -> b.header("Authorization", "Bearer $key") // anon قدیمی (JWT)
+                // کلید publishable جدید JWT نیست؛ فقط هدر apikey می‌رود
+            }
+            if (path.startsWith("/rest/v1/") && method != "GET")
+                b.header("Prefer", "return=representation")
+            when (method) {
+                "POST" -> b.post((body ?: JSONObject()).toString().toRequestBody(jsonType))
+                "PATCH" -> b.patch((body ?: JSONObject()).toString().toRequestBody(jsonType))
+                "PUT" -> b.put((body ?: JSONObject()).toString().toRequestBody(jsonType))
+            }
+            http.newCall(b.build()).execute().use { r ->
+                val resp = Resp(r.code, r.body?.string().orEmpty())
+                if (resp.code == 401 && auth && retryRefresh && refreshSession(c) == null)
+                    request(c, method, path, body, auth, retryRefresh = false)
+                else resp
+            }
+        } catch (e: Exception) { Resp(-1, "") }
+    }
+
+    private fun errorOf(r: Resp): String {
+        if (r.code == 0) return "اتصال حساب کاربری آماده نیست؛ اپ را به‌روزرسانی کن"
+        if (r.code == -1) return "به Supabase وصل نشد؛ اینترنت را چک کن"
+        val o = r.obj
+        val raw = listOf("msg", "message", "error_description", "error", "hint")
+            .firstNotNullOfOrNull { str(o, it).ifBlank { null } } ?: ""
+        val low = raw.lowercase()
+        return when {
+            "invalid login credentials" in low -> "نام کاربری یا رمز عبور اشتباه است"
+            "already registered" in low || "already exists" in low ->
+                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
+            "email not confirmed" in low ->
+                "تأیید ایمیل در Supabase روشن است؛ در داشبورد Authentication > Providers > Email گزینه Confirm email را خاموش کن"
+            "duplicate" in low || "unique" in low || "profiles_username" in low ->
+                "این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن"
+            "password" in low && ("least" in low || "weak" in low || "short" in low) ->
+                "رمز عبور کوتاه است؛ حداقل ۶ حرف بگذار"
+            "rate limit" in low || r.code == 429 -> "تلاش‌ها زیاد شد؛ کمی صبر کن و دوباره امتحان کن"
+            r.code == 401 || r.code == 403 ->
+                "دسترسی حساب کاربری رد شد؛ دوباره تلاش کن"
+            "profiles" in low && ("relation" in low || "schema cache" in low || "does not exist" in low) ->
+                "جدول profiles ساخته نشده؛ فایل frame-supabase.sql را در SQL Editor اجرا کن"
+            r.code == 404 -> "پاسخ Supabase پیدا نشد (404)؛ SQL راه‌اندازی را اجرا کرده‌ای؟"
+            raw.isNotBlank() -> raw
+            else -> "Supabase جواب نداد (${r.code})"
+        }
+    }
+
+    private fun refreshSession(c: Context): String? {
+        val rt = refreshToken(c)
+        if (rt.isBlank()) return "نشست تمام شده؛ دوباره وارد شو"
+        val r = request(c, "POST", "/auth/v1/token?grant_type=refresh_token",
+            JSONObject().put("refresh_token", rt))
+        if (!r.ok || r.obj == null) { clearSession(c); return errorOf(r) }
+        saveSession(c, r.obj!!)
+        return null
+    }
+
+    private fun normalizeUsername(u: String) = u.trim().lowercase().removePrefix("@")
+    private fun validate(username: String, password: String): String? = when {
+        !usernameRe.matches(username) ->
+            "نام کاربری باید ۳ تا ۲۰ حرف انگلیسی کوچک، عدد یا _ باشد"
+        password.length < 6 -> "رمز عبور حداقل ۶ حرف باشد"
+        else -> null
+    }
+
+    /** پروفایل را می‌خواند؛ اگر نبود (تریگر SQL نبوده) خودش می‌سازد. */
+    private fun ensureProfile(c: Context, username: String, displayName: String): String? {
+        val id = uid(c)
+        if (id.isBlank()) return "نشست کامل نشد؛ دوباره وارد شو"
+        val get = request(c, "GET",
+            "/rest/v1/profiles?id=eq.$id&select=id,username,display_name,avatar", auth = true)
+        if (!get.ok) return errorOf(get)
+        val row = get.arr?.optJSONObject(0)
+        if (row != null) { saveProfile(c, row); return null }
+        val ins = request(c, "POST", "/rest/v1/profiles", JSONObject()
+            .put("id", id).put("username", username)
+            .put("display_name", displayName.ifBlank { username }), auth = true)
+        if (!ins.ok) return errorOf(ins)
+        ins.arr?.optJSONObject(0)?.let { saveProfile(c, it) }
+        return null
+    }
+
+    fun register(c: Context, usernameRaw: String, password: String, name: String): String? {
+        val username = normalizeUsername(usernameRaw)
+        validate(username, password)?.let { return it }
+        if (!isConfigured(c)) return errorOf(Resp(0, ""))
+        // چک یکتا بودن نام کاربری قبل از ساخت حساب (اگر تابع SQL باشد)
+        val avail = request(c, "POST", "/rest/v1/rpc/username_available",
+            JSONObject().put("p_username", username))
+        if (avail.ok && avail.text.trim() == "false")
+            return "این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن"
+        val r = request(c, "POST", "/auth/v1/signup", JSONObject()
+            .put("email", "$username@frame.app").put("password", password)
+            .put("data", JSONObject().put("username", username)
+                .put("display_name", name.trim().ifBlank { username })))
+        if (!r.ok || r.obj == null) return errorOf(r)
+        val obj = r.obj!!
+        if (str(obj, "access_token").isBlank()) {
+            val identities = obj.optJSONObject("user")?.optJSONArray("identities")
+            return if (identities != null && identities.length() == 0)
+                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
+            else "حساب ساخته شد ولی نشست نیامد؛ تأیید ایمیل را در Supabase خاموش کن و وارد شو"
+        }
+        saveSession(c, obj)
+        ensureProfile(c, username, name.trim())?.let { clearSession(c); return it }
+        return null
+    }
+
+    fun login(c: Context, usernameRaw: String, password: String): String? {
+        val username = normalizeUsername(usernameRaw)
+        if (!usernameRe.matches(username)) return "نام کاربری را درست وارد کن"
+        if (!isConfigured(c)) return errorOf(Resp(0, ""))
+        val r = request(c, "POST", "/auth/v1/token?grant_type=password", JSONObject()
+            .put("email", "$username@frame.app").put("password", password))
+        if (!r.ok || r.obj == null) return errorOf(r)
+        saveSession(c, r.obj!!)
+        ensureProfile(c, username, username)?.let { return it }
+        return null
+    }
+
+    fun refreshProfile(c: Context): String? {
+        if (!isLoggedIn(c)) return null
+        val r = request(c, "GET",
+            "/rest/v1/profiles?id=eq.${uid(c)}&select=id,username,display_name,avatar", auth = true)
+        if (!r.ok) return errorOf(r)
+        val row = r.arr?.optJSONObject(0)
+            ?: return ensureProfile(c, username(c), name(c))
+        saveProfile(c, row)
+        return null
+    }
+
+    private fun patchProfile(c: Context, body: JSONObject): String? {
+        val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", body, auth = true)
+        if (!r.ok) return errorOf(r)
+        r.arr?.optJSONObject(0)?.let { saveProfile(c, it) }
+        return null
+    }
+    fun updateName(c: Context, name: String): String? =
+        patchProfile(c, JSONObject().put("display_name", name.trim()))
+    fun uploadAvatar(c: Context, dataUrl: String): String? =
+        patchProfile(c, JSONObject().put("avatar", dataUrl))
+
+    // ---------- همگام‌سازی ----------
+    @Volatile private var syncing = false
+    @Volatile private var lastSyncAt = 0L
+    /** بعد از هر تغییر علاقه‌مندی/ادامه تماشا صدا زده می‌شود؛ بی‌صدا و در پس‌زمینه.
+     *  ادامه تماشا هر چند ثانیه ذخیره می‌شود، پس سینک حداکثر هر ۳۰ ثانیه می‌رود. */
+    fun syncSoon(c: Context) {
+        if (!isLoggedIn(c) || !isConfigured(c) || syncing) return
+        if (System.currentTimeMillis() - lastSyncAt < 30_000) return
+        lastSyncAt = System.currentTimeMillis()
+        syncing = true
+        val app = c.applicationContext
+        Thread {
+            try { push(app) } finally { syncing = false }
+        }.start()
+    }
+    fun push(c: Context): String? {
+        if (!isLoggedIn(c)) return null
+        val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", JSONObject()
+            .put("favorites", Library.favoritesJson(c))
+            .put("continue_watching", Library.continueJson(c)), auth = true)
+        if (!r.ok) return errorOf(r)
+        if ((r.arr?.length() ?: 0) == 0) { // پروفایل نبوده؛ بساز و دوباره بفرست
+            ensureProfile(c, username(c), name(c))?.let { return it }
+            return push(c)
+        }
+        return null
+    }
+    /** از Supabase می‌گیرد و با محلی ادغام می‌کند، بعد نتیجه ادغام را پس می‌فرستد. */
+    fun pullAndMerge(c: Context): String? {
+        if (!isLoggedIn(c)) return null
+        val r = request(c, "GET",
+            "/rest/v1/profiles?id=eq.${uid(c)}&select=favorites,continue_watching", auth = true)
+        if (!r.ok) return errorOf(r)
+        val row = r.arr?.optJSONObject(0)
+        if (row != null) Library.mergeFromServer(c,
+            row.optJSONArray("favorites") ?: JSONArray(),
+            row.optJSONArray("continue_watching") ?: JSONArray())
+        return push(c)
+    }
+
+    /** عکس انتخابی را کوچک و به data URL تبدیل می‌کند تا در پروفایل ذخیره شود. */
+    fun avatarDataUrl(c: Context, uri: Uri): String? = try {
+        val bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            ?: return null
+        val size = 256
+        val side = minOf(bmp.width, bmp.height)
+        val square = Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+        val scaled = Bitmap.createScaledBitmap(square, size, size, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    } catch (e: Exception) { null }
+
+    fun avatarBitmap(c: Context): Bitmap? {
+        val a = avatar(c)
+        if (!a.startsWith("data:image")) return null
+        return runCatching {
+            val bytes = Base64.decode(a.substringAfter("base64,"), Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
+    }
+}
+
+@Composable
+private fun AccountField(value: String, onChange: (String) -> Unit, label: String,
+                         password: Boolean = false, ltr: Boolean = false) {
+    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(label, fontFamily = Vazir) },
+        visualTransformation = if (password) PasswordVisualTransformation()
+            else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (password) KeyboardType.Password else KeyboardType.Text),
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+            focusedLabelColor = Red, unfocusedLabelColor = Silver,
+            focusedBorderColor = Red, unfocusedBorderColor = Color(0xFF3A3C44),
+            focusedContainerColor = Card, unfocusedContainerColor = Card))
+}
+
+@Composable
+fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loggedIn by remember { mutableStateOf(Account.isLoggedIn(ctx)) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var registerMode by remember { mutableStateOf(false) }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var profileName by remember { mutableStateOf(Account.name(ctx)) }
+    var avatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
+
+    fun runAuth() {
+        if (busy) return
+        busy = true; msg = null
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                if (registerMode) Account.register(ctx, username, password, displayName)
+                else Account.login(ctx, username, password)
+            }
+            if (err != null) { msg = err; busy = false; return@launch }
+            withContext(Dispatchers.IO) { Account.pullAndMerge(ctx) }
+            loggedIn = true
+            profileName = Account.name(ctx)
+            avatarBmp = Account.avatarBitmap(ctx)
+            msg = "خوش آمدی ${Account.name(ctx)}"
+            busy = false
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true; msg = null
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                val data = Account.avatarDataUrl(ctx, uri)
+                if (data == null) "عکس خوانده نشد" else Account.uploadAvatar(ctx, data)
+            }
+            msg = err ?: "عکس پروفایل ذخیره شد"
+            avatarBmp = Account.avatarBitmap(ctx)
+            busy = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("فریم من", color = Color.White, fontFamily = Vazir,
+            fontWeight = FontWeight.Bold, fontSize = 24.sp)
+        Spacer(Modifier.height(16.dp))
+
+        if (!loggedIn) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { registerMode = false }, Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (!registerMode) Red else Card)) {
+                    Text("ورود", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+                Button(onClick = { registerMode = true }, Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (registerMode) Red else Card)) {
+                    Text("ثبت‌نام", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (registerMode) {
+                AccountField(displayName, { displayName = it }, "اسم نمایشی")
+                Spacer(Modifier.height(10.dp))
+            }
+            AccountField(username, { username = it }, "نام کاربری (انگلیسی)", ltr = true)
+            Spacer(Modifier.height(10.dp))
+            AccountField(password, { password = it }, "رمز عبور", password = true)
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = { runAuth() }, Modifier.fillMaxWidth().height(52.dp),
+                enabled = !busy, shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White)
+                else Text(if (registerMode) "ساختن حساب" else "ورود به حساب",
+                    color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            Text("با حساب کاربری، علاقه‌مندی‌ها و ادامه تماشایت روی Supabase ذخیره و بین گوشی‌ها همگام می‌شود. بدون حساب هم اپ مثل قبل کار می‌کند.",
+                color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp,
+                modifier = Modifier.padding(top = 10.dp))
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(84.dp).clip(CircleShape).background(Card)
+                    .clickable { if (!busy) photoPicker.launch("image/*") },
+                    contentAlignment = Alignment.Center) {
+                    val b = avatarBmp
+                    if (b != null) Image(b.asImageBitmap(), "عکس پروفایل",
+                        Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Filled.Person, null, tint = Silver, modifier = Modifier.size(44.dp))
+                    Box(Modifier.align(Alignment.BottomEnd).size(26.dp).clip(CircleShape)
+                        .background(Red), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.PhotoCamera, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(Account.name(ctx).ifBlank { Account.username(ctx) }, color = Color.White,
+                        fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    Text("@${Account.username(ctx)}", color = Silver, fontFamily = Vazir, fontSize = 14.sp)
+                    Text("برای تغییر عکس پروفایل روی عکس بزن", color = Color.Gray,
+                        fontFamily = Vazir, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            AccountField(profileName, { profileName = it }, "اسم نمایشی")
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = {
+                    if (busy) return@Button
+                    busy = true; msg = null
+                    scope.launch {
+                        msg = withContext(Dispatchers.IO) { Account.updateName(ctx, profileName) }
+                            ?: "اسم ذخیره شد"
+                        busy = false
+                    }
+                }, Modifier.weight(1f), enabled = !busy, shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("ذخیره اسم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = {
+                    if (busy) return@OutlinedButton
+                    busy = true; msg = null
+                    scope.launch {
+                        msg = withContext(Dispatchers.IO) { Account.pullAndMerge(ctx) }
+                            ?: "همگام‌سازی انجام شد"
+                        busy = false
+                    }
+                }, Modifier.weight(1f), enabled = !busy, shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.Sync, null, tint = Red)
+                    Spacer(Modifier.width(6.dp))
+                    Text("همگام‌سازی", fontFamily = Vazir, color = Color.White)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("علاقه‌مندی‌ها: ${Library.favorites(ctx).size}  •  ادامه تماشا: ${Library.continueList(ctx).size}",
+                color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+            Spacer(Modifier.height(14.dp))
+            OutlinedButton(onClick = {
+                Account.logout(ctx); loggedIn = false; avatarBmp = null
+                msg = "از حساب خارج شدی"
+            }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Filled.Logout, null, tint = Color(0xFFFF8A8A))
+                Spacer(Modifier.width(6.dp))
+                Text("خروج از حساب", fontFamily = Vazir, color = Color(0xFFFF8A8A))
+            }
+        }
+
+        msg?.let {
+            Text(it, color = if (it.contains("شد") || it.contains("خوش")) Color(0xFF8FE388) else Color(0xFFFF8A8A),
+                fontFamily = Vazir, modifier = Modifier.padding(top = 12.dp))
+        }
+
+        Spacer(Modifier.height(28.dp))
+        Text("تنظیمات", color = Color.White, fontFamily = Vazir,
+            fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        Text("فریم نسخه ۳٫۲", color = Silver, fontFamily = Vazir)
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = checkUpdate) {
+            Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red)
+        }
+        updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(18.dp))
+        Text("درباره فریم", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+        Text("کاتالوگ فیلم و سریال با پوستر و توضیحات، پخش مستقیم و تورنت و زیرنویس فارسی.",
+            color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
+        Text("منبع‌ها: کاتالوگ TMDB/YTS، منبع‌های داخلی پخش مستقیم و تورنت، زیرنویس OpenSubtitles.",
+            color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+
+        Spacer(Modifier.height(20.dp))
+    }
+}
