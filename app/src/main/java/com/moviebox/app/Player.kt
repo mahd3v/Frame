@@ -17,8 +17,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -110,9 +110,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     val allSources = remember(req) {
-        (req.sources + listOfNotNull(req.source))
-            .distinctBy { sourceKey(it) }
-            .sortedWith(Api.sourceOrder)
+        Api.cleanSources(req.sources + listOfNotNull(req.source))
     }
     var currentSource by remember { mutableStateOf(req.source) }
     var resumePos by remember { mutableLongStateOf(req.startPositionMs) }
@@ -130,6 +128,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     var exited by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var controlsTick by remember { mutableIntStateOf(0) } // هر تعامل، تایمر مخفی‌شدن را از نو شروع می‌کند
     var sheet by remember { mutableStateOf(Sheet.NONE) }
     var isPlaying by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
@@ -327,7 +326,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     }
 
     // مخفی شدن خودکار کنترل‌ها
-    LaunchedEffect(controlsVisible, isPlaying, sheet, locked, buffering) {
+    LaunchedEffect(controlsVisible, controlsTick, isPlaying, sheet, locked, buffering) {
         if (controlsVisible && isPlaying && sheet == Sheet.NONE && !locked && !buffering) {
             delay(3000)
             controlsVisible = false
@@ -356,7 +355,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/4.8 Android")
+                .setUserAgent("Frame/5.0 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
@@ -510,10 +509,11 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         }
     }
 
+    fun showControls() { controlsVisible = true; controlsTick++ }
     fun togglePlay() {
         val pl = player ?: return
         if (pl.isPlaying) pl.pause() else pl.play()
-        controlsVisible = true
+        showControls()
     }
     fun seekBy(deltaMs: Long) {
         val pl = player ?: return
@@ -521,7 +521,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         pl.seekTo(target)
         position = target
         seekFlash = (deltaMs > 0) to (deltaMs / 1000).toInt()
-        controlsVisible = true
+        showControls()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -570,36 +570,94 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                 }
             }
 
-            // لایه ژست: تک‌لمس کنترل‌ها، دابل‌تپ جلو/عقب
+            // لایه ژست یکپارچه: تک‌لمس، دابل‌تپ و کشیدن عمودی لبه‌ها در یک لایه‌اند
+            // تا هیچ لایه‌ای لمس را نبلعد. نمایش کنترل‌ها فوری است (بدون انتظار دابل‌تپ)؛
+            // فقط مخفی‌کردن کمی صبر می‌کند تا اگر لمس دوم آمد، جلو/عقب انجام شود.
             if (!locked && !pipMode) {
+                val controlsNow by rememberUpdatedState(controlsVisible)
                 Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { controlsVisible = !controlsVisible },
-                        onDoubleTap = { offset ->
-                            if (offset.x > size.width / 2) seekBy(10_000) else seekBy(-10_000)
-                        })
-                })
-                // نوار چپ: روشنایی — نوار راست: صدا (فیزیکی، مستقل از RTL)
-                GestureStrip(isLeft = true) { frac ->
-                    val win = activity?.window
-                    if (win != null) {
-                        val attrs = win.attributes
-                        val cur = if (attrs.screenBrightness < 0) 0.5f else attrs.screenBrightness
-                        val next = (cur + frac).coerceIn(0.02f, 1f)
-                        attrs.screenBrightness = next
-                        win.attributes = attrs
-                        gestureHint = true to next
+                    var lastTapAt = 0L
+                    var pendingHide: kotlinx.coroutines.Job? = null
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downAt = down.uptimeMillis
+                            val start = down.position
+                            var dragging = false
+                            var lastY = start.y
+                            var up = false
+                            var upAt = downAt
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: break
+                                if (change.changedToUp()) { up = true; upAt = change.uptimeMillis; break }
+                                val dy = change.position.y - lastY
+                                val totalDy = change.position.y - start.y
+                                val totalDx = change.position.x - start.x
+                                if (!dragging &&
+                                    kotlin.math.abs(totalDy) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) &&
+                                    (start.x < size.width * 0.18f || start.x > size.width * 0.82f)) {
+                                    dragging = true
+                                }
+                                if (dragging) {
+                                    change.consume()
+                                    val frac = -dy / size.height * 1.4f
+                                    if (start.x < size.width / 2) {
+                                        val win = activity?.window
+                                        if (win != null) {
+                                            val attrs = win.attributes
+                                            val cur = if (attrs.screenBrightness < 0) 0.5f
+                                                else attrs.screenBrightness
+                                            val next = (cur + frac).coerceIn(0.02f, 1f)
+                                            attrs.screenBrightness = next
+                                            win.attributes = attrs
+                                            gestureHint = true to next
+                                        }
+                                    } else {
+                                        val am = ctx.getSystemService(Context.AUDIO_SERVICE)
+                                            as AudioManager
+                                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            .toFloat() / max
+                                        val next = (cur + frac).coerceIn(0f, 1f)
+                                        am.setStreamVolume(AudioManager.STREAM_MUSIC,
+                                            (next * max).toInt(), 0)
+                                        gestureHint = false to next
+                                    }
+                                    showControls()
+                                }
+                                lastY = change.position.y
+                            }
+                            if (!up || dragging) continue
+                            val now = System.currentTimeMillis()
+                            if (upAt - downAt > 600) continue // نگه‌داشتن طولانی لمس حساب نمی‌شود
+                            if (now - lastTapAt < 320) {
+                                // لمس دوم: دابل‌تپ جلو/عقب؛ کنترل‌ها حتماً دیده شوند
+                                pendingHide?.cancel(); pendingHide = null
+                                lastTapAt = 0L
+                                if (start.x > size.width / 2) seekBy(10_000)
+                                else seekBy(-10_000)
+                                showControls()
+                            } else {
+                                lastTapAt = now
+                                if (!controlsNow) {
+                                    // نمایش فوری با همان یک لمس
+                                    pendingHide?.cancel(); pendingHide = null
+                                    showControls()
+                                } else {
+                                    // مخفی‌کردن بعد از پنجره دابل‌تپ؛ لمس دوم لغوش می‌کند
+                                    pendingHide?.cancel()
+                                    pendingHide = scope.launch {
+                                        delay(330)
+                                        controlsVisible = false
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-                GestureStrip(isLeft = false) { frac ->
-                    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
-                    val next = (cur + frac).coerceIn(0f, 1f)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC,
-                        (next * max).toInt(), 0)
-                    gestureHint = false to next
-                }
+                })
             }
         }
 
@@ -795,7 +853,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                                     (shownPos.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                                 onValueChange = { frac ->
                                                     scrubPos = (frac * duration).toLong()
-                                                    controlsVisible = true
+                                                    showControls()
                                                 },
                                                 onValueChangeFinished = {
                                                     scrubPos?.let { player.seekTo(it); position = it }
@@ -901,8 +959,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                             SheetRow(
                                 title = src.quality.ifBlank { "کیفیت نامشخص" },
                                 subtitle = (if (src.isDirect) "پخش مستقیم" else "تورنت • سیدر ${src.seeds}") +
-                                    (if (src.size.isNotBlank()) " • ${src.size}" else "") +
-                                    "\n" + src.name,
+                                    (if (src.size.isNotBlank()) " • ${src.size}" else ""),
                                 selected = selected) {
                                 sheet = Sheet.NONE
                                 if (!selected) switchSource(src, player.currentPosition)
@@ -1122,17 +1179,4 @@ private fun SheetRow(title: String, subtitle: String, selected: Boolean, onClick
         }
         if (selected) Icon(Icons.Filled.Check, null, tint = Silver)
     }
-}
-
-/** نوار ژست عمودی لبه صفحه؛ کسر تغییر نسبت به ارتفاع صفحه را می‌دهد */
-@Composable
-private fun BoxScope.GestureStrip(isLeft: Boolean, onDrag: (Float) -> Unit) {
-    Box(Modifier.align(BiasAlignment(if (isLeft) -1f else 1f, 0f))
-        .fillMaxHeight().fillMaxWidth(0.16f)
-        .pointerInput(isLeft) {
-            detectVerticalDragGestures { change, dragAmount ->
-                change.consume()
-                onDrag(-dragAmount / size.height * 1.4f)
-            }
-        })
 }
