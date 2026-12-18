@@ -35,17 +35,19 @@ data class FrameNotification(
  */
 object FavNotify {
     private const val CHANNEL = "frame_favorites"
+    private const val UPDATE_CHANNEL = "frame_updates"
     private const val WORK = "frame_fav_check"
 
     fun enabled(c: Context) = Prefs.get(c, "notif_fav") != "0"
 
     fun setEnabled(c: Context, on: Boolean) {
         Prefs.set(c, "notif_fav", if (on) "1" else "0")
-        if (on) schedule(c) else WorkManager.getInstance(c).cancelUniqueWork(WORK)
+        // Worker برای اعلان نسخه جدید همیشه می‌ماند؛ خاموش بودن این سوییچ
+        // فقط چک علاقه‌مندی‌ها را متوقف می‌کند.
+        schedule(c)
     }
 
     fun schedule(c: Context) {
-        if (!enabled(c)) return
         val req = PeriodicWorkRequestBuilder<FavCheckWorker>(6, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -103,26 +105,52 @@ object FavNotify {
     fun markAllRead(c: Context) = saveItems(c, items(c).map { it.copy(read = true) })
     fun clear(c: Context) = saveItems(c, emptyList())
 
-    private fun push(c: Context, title: String, body: String, movie: Movie) {
+    private fun push(c: Context, title: String, body: String, movie: Movie?,
+                     channel: String = CHANNEL, channelName: String = "علاقه‌مندی‌های فریم") {
         val n = FrameNotification(System.currentTimeMillis(), title, body,
             System.currentTimeMillis(), movie, false)
         saveItems(c, listOf(n) + items(c))
         if (!hasPermission(c)) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CHANNEL) == null) {
+        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
             nm.createNotificationChannel(NotificationChannel(
-                CHANNEL, "علاقه‌مندی‌های فریم", NotificationManager.IMPORTANCE_DEFAULT))
+                channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
         }
         val intent = Intent(c, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(c, n.id.toInt(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notif = NotificationCompat.Builder(c, CHANNEL)
+        val notif = NotificationCompat.Builder(c, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title).setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true).setContentIntent(pi).build()
         runCatching { NotificationManagerCompat.from(c).notify(n.id.toInt(), notif) }
+    }
+
+    /** منطق تشخیص اعلان آپدیت (قابل تست): فقط نسخه جدیدتر و فقط یک بار برای هر نسخه. */
+    fun shouldNotifyUpdate(notifiedVersion: String?, releaseVersion: String,
+                           currentVersion: String): Boolean {
+        val release = Api.normalizeVersion(releaseVersion)
+        return Api.compareVersions(release, currentVersion) > 0 &&
+            notifiedVersion?.let { Api.normalizeVersion(it) } != release
+    }
+
+    /**
+     * هر مسیر تشخیص آپدیت (پاپ‌آپ ورود/بررسی دستی یا Worker) از اینجا رد می‌شود
+     * تا هم ورودی مرکز اعلان ساخته شود هم نوتیفیکیشن سیستم؛ برای هر نسخه یک بار.
+     * خروجی true یعنی همین الان اعلان ساخته شد.
+     */
+    @Synchronized
+    fun notifyUpdate(c: Context, releaseVersion: String): Boolean {
+        val release = Api.normalizeVersion(releaseVersion)
+        if (!shouldNotifyUpdate(Prefs.get(c, "notif_release"), release,
+                BuildConfig.VERSION_NAME)) return false
+        push(c, "نسخه جدید فریم $release",
+            "نسخه $release منتشر شد؛ از «فریم من» به‌روزرسانی کن.",
+            null, UPDATE_CHANNEL, "به‌روزرسانی‌های فریم")
+        Prefs.set(c, "notif_release", release)
+        return true
     }
 
     // ---------- چک دوره‌ای ----------
@@ -148,21 +176,13 @@ object FavNotify {
 
     /** روی ترد پس‌زمینه صدا زده می‌شود (Worker). */
     fun check(c: Context) {
-        if (!enabled(c)) return
-        // نسخه جدید برای همه (حتی مهمان): ریلیز گیت‌هاب با نسخه فعلی مقایسه می‌شود؛
-        // برای هر نسخه فقط یک بار اعلان می‌آید.
+        // نسخه جدید برای همه (حتی مهمان و حتی با سوییچ علاقه‌مندی خاموش):
+        // ریلیز گیت‌هاب با نسخه فعلی مقایسه می‌شود؛ برای هر نسخه فقط یک بار اعلان می‌آید.
         runCatching {
-            val rel = Api.latestRelease("mohamadzavare/Frame")
-            if (rel != null && Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) > 0 &&
-                Prefs.get(c, "notif_release") != rel.version) {
-                Prefs.set(c, "notif_release", rel.version)
-                push(c, "نسخه جدید فریم ${rel.version}",
-                    "نسخه ${rel.version} منتشر شد؛ از «فریم من» به‌روزرسانی کن.",
-                    Movie("", "FRAME", 0, 0.0, "", "", "", emptyList(), "", 0))
-            }
+            Api.latestRelease("mohamadzavare/Frame")?.let { notifyUpdate(c, it.version) }
         }
-        // اعلان علاقه‌مندی فقط برای کاربر ثبت‌نام‌شده
-        if (!Account.isLoggedIn(c)) return
+        // اعلان علاقه‌مندی فقط با سوییچ روشن و برای کاربر ثبت‌نام‌شده
+        if (!enabled(c) || !Account.isLoggedIn(c)) return
         val key = Prefs.tmdbKey(c)
         val state = runCatching { JSONObject(prefs(c).getString("notif_state", "{}")) }
             .getOrDefault(JSONObject())
