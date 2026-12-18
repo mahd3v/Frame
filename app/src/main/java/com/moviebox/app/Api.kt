@@ -67,7 +67,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.2 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/3.3 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -114,6 +114,17 @@ object Api {
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseYtsMovie) }
     }
 
+    /** صفحه‌ای از ردیف YTS برای «مشاهده همه»؛ خروجی: فیلم‌ها + تعداد کل صفحه‌ها */
+    fun ytsRowPage(sort: String, page: Int, limit: Int = 30): Pair<List<Movie>, Int> {
+        val j = yts("list_movies.json?limit=$limit&page=$page&sort_by=$sort&order_by=desc")
+            ?: return emptyList<Movie>() to 0
+        val data = j.optJSONObject("data") ?: return emptyList<Movie>() to 0
+        val arr = data.optJSONArray("movies") ?: return emptyList<Movie>() to 0
+        val total = data.optInt("movie_count")
+        val pages = if (total > 0) (total + limit - 1) / limit else page
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseYtsMovie) } to pages
+    }
+
     fun ytsSearch(q: String): List<Movie> {
         val j = yts("list_movies.json?limit=30&query_term=" + URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
         val arr = j.optJSONObject("data")?.optJSONArray("movies") ?: return emptyList()
@@ -135,6 +146,18 @@ object Api {
         val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR") ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseTmdb) }
+    }
+
+    /** صفحه‌ای از ردیف TMDB برای «مشاهده همه»؛ خروجی: فیلم‌ها/سریال‌ها + تعداد کل صفحه‌ها */
+    fun tmdbRowPage(key: String, path: String, isTv: Boolean, page: Int): Pair<List<Movie>, Int> {
+        if (key.isBlank()) return emptyList<Movie>() to 0
+        val s = get("https://api.themoviedb.org/3/$path?api_key=$key&language=fa-IR&page=$page")
+            ?: return emptyList<Movie>() to 0
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return emptyList<Movie>() to 0
+        val arr = j.optJSONArray("results") ?: return emptyList<Movie>() to 0
+        return (0 until arr.length()).mapNotNull {
+            arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) }
+        } to j.optInt("total_pages", page)
     }
 
     fun tmdbSearch(key: String, q: String): List<Movie> {
@@ -243,7 +266,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.2 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/3.3 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -530,7 +553,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/3.2 Android")
+                    .header("User-Agent", "Frame/3.3 Android")
                     .header("Accept", "application/octet-stream")
                 if (have > 0) b.header("Range", "bytes=$have-")
                 downloadHttp.newCall(b.build()).execute().use { r ->
