@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,11 +110,12 @@ sealed class Screen {
 
 @Composable
 fun NetImage(url: String, modifier: Modifier) {
-    var bmp by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val ctx = LocalContext.current
+    // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه
+    var bmp by remember(url) { mutableStateOf(ImageCache.peek(url)) }
     LaunchedEffect(url) {
-        if (url.isNotBlank()) withContext(Dispatchers.IO) {
-            runCatching { URL(url).openStream().use { BitmapFactory.decodeStream(it) } }
-                .getOrNull()?.let { bmp = it }
+        if (bmp == null && url.isNotBlank()) {
+            bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, url) }
         }
     }
     val b = bmp
@@ -354,33 +359,54 @@ fun RowTitle(title: String) {
 @Composable
 fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
-    var rows by remember { mutableStateOf<List<Pair<String, List<Movie>>>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var sourceNote by remember { mutableStateOf("") }
-    var chipIdx by remember { mutableStateOf(0) }
+    // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
+    // اسپینر فقط وقتی می‌آید که هیچ کشی نباشد (اولین اجرا).
+    val cached = remember { FrameCache.loadHome(ctx) }
+    var rows by remember { mutableStateOf(cached?.rows ?: emptyList()) }
+    var loading by remember { mutableStateOf(rows.isEmpty()) }
+    var sourceNote by remember { mutableStateOf(cached?.note ?: "") }
+    var chipIdx by remember { mutableStateOf(FrameCache.homeChip) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
     val favorites = remember(refresh) { Library.favorites(ctx) }
     LaunchedEffect(Unit) {
+        // کش تازه است؟ اصلاً شبکه صدا زده نمی‌شود. وگرنه تازه‌سازی بی‌صدا در پس‌زمینه.
+        if (cached != null && System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
+            loading = false; return@LaunchedEffect
+        }
         withContext(Dispatchers.IO) {
             val key = Prefs.tmdbKey(ctx)
             if (key.isNotBlank()) {
-                val r = listOf(
-                    "ترند فیلم هفته" to Api.tmdbRow(key, "trending/movie/week"),
-                    "ترند سریال هفته" to Api.tmdbTvRow(key, "trending/tv/week"),
-                    "محبوب‌ترین فیلم‌ها" to Api.tmdbRow(key, "movie/popular"),
-                    "محبوب‌ترین سریال‌ها" to Api.tmdbTvRow(key, "tv/popular"),
-                    "بهترین امتیاز فیلم‌ها" to Api.tmdbRow(key, "movie/top_rated"),
-                    "بهترین امتیاز سریال‌ها" to Api.tmdbTvRow(key, "tv/top_rated"),
-                ).filter { it.second.isNotEmpty() }
-                if (r.isNotEmpty()) { rows = r; sourceNote = "کاتالوگ: TMDB"; loading = false; return@withContext }
+                // هر ۶ ردیف موازی گرفته می‌شوند، نه یکی‌یکی
+                val r = coroutineScope {
+                    listOf(
+                        async { "ترند فیلم هفته" to Api.tmdbRow(key, "trending/movie/week") },
+                        async { "ترند سریال هفته" to Api.tmdbTvRow(key, "trending/tv/week") },
+                        async { "محبوب‌ترین فیلم‌ها" to Api.tmdbRow(key, "movie/popular") },
+                        async { "محبوب‌ترین سریال‌ها" to Api.tmdbTvRow(key, "tv/popular") },
+                        async { "بهترین امتیاز فیلم‌ها" to Api.tmdbRow(key, "movie/top_rated") },
+                        async { "بهترین امتیاز سریال‌ها" to Api.tmdbTvRow(key, "tv/top_rated") },
+                    ).awaitAll().filter { it.second.isNotEmpty() }
+                }
+                if (r.isNotEmpty()) {
+                    rows = r; sourceNote = "کاتالوگ: TMDB"
+                    FrameCache.saveHome(ctx, r, sourceNote)
+                    loading = false; return@withContext
+                }
             }
-            rows = listOf(
-                "پردانلودترین‌ها" to Api.ytsRow("download_count"),
-                "بهترین امتیازها" to Api.ytsRow("rating"),
-                "محبوب‌ترین‌ها" to Api.ytsRow("like_count"),
-                "تازه‌ترین‌ها" to Api.ytsRow("date_added"),
-            ).filter { it.second.isNotEmpty() }
-            sourceNote = "TMDB جواب نداد؛ کاتالوگ: YTS (سریال ندارد)"
+            val ytsRows = coroutineScope {
+                listOf(
+                    async { "پردانلودترین‌ها" to Api.ytsRow("download_count") },
+                    async { "بهترین امتیازها" to Api.ytsRow("rating") },
+                    async { "محبوب‌ترین‌ها" to Api.ytsRow("like_count") },
+                    async { "تازه‌ترین‌ها" to Api.ytsRow("date_added") },
+                ).awaitAll().filter { it.second.isNotEmpty() }
+            }
+            // اگر شبکه قطع بود و کش داریم، همان کش روی صفحه می‌ماند
+            if (ytsRows.isNotEmpty()) {
+                rows = ytsRows
+                sourceNote = "TMDB جواب نداد؛ کاتالوگ: YTS (سریال ندارد)"
+                FrameCache.saveHome(ctx, ytsRows, sourceNote)
+            }
             loading = false
         }
     }
@@ -394,7 +420,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
         return
     }
     val hero = rows.firstOrNull()?.second?.firstOrNull()
-    LazyColumn(Modifier.fillMaxSize()) {
+    // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
+    val listState = FrameCache.homeListState ?: rememberLazyListState().also { FrameCache.homeListState = it }
+    LazyColumn(Modifier.fillMaxSize(), state = listState) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -413,7 +441,8 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 listOf("همه", "سریال‌ها", "فیلم‌ها", "تازه‌ها").forEachIndexed { i, label ->
-                    FilterChip(selected = chipIdx == i, onClick = { chipIdx = i },
+                    FilterChip(selected = chipIdx == i,
+                        onClick = { chipIdx = i; FrameCache.homeChip = i },
                         label = { Text(label, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Color(0xFF3A3A3A),
@@ -462,7 +491,16 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit, resume: (ContinueEntry) -> U
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    Text(hero.title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 38.sp)
+                    // عنوان فارسی بلند: فونت کوچک‌تر + ارتفاع خط کافی تا خط‌ها روی هم نیفتند
+                    val heroTitleSize = when {
+                        hero.title.length > 34 -> 27.sp
+                        hero.title.length > 22 -> 32.sp
+                        else -> 38.sp
+                    }
+                    Text(hero.title, color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = heroTitleSize,
+                        lineHeight = heroTitleSize * 1.45f, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
                     Text("${hero.year}  ★ ${String.format("%.1f", hero.rating)}  ${hero.genres.joinToString("، ")}",
                         color = Silver, fontFamily = Vazir)
                     Spacer(Modifier.height(12.dp))
@@ -586,11 +624,12 @@ fun GenreCardView(g: GenreCard, modifier: Modifier, onClick: () -> Unit) {
 @Composable
 fun SearchScreen(open: (Movie) -> Unit) {
     val ctx = LocalContext.current
-    var q by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Movie>>(emptyList()) }
+    // آخرین جستجو بین تب‌ها حفظ می‌شود تا برگشت به جستجو از صفر شروع نشود
+    var q by remember { mutableStateOf(FrameCache.searchQuery) }
+    var results by remember { mutableStateOf(FrameCache.searchResults) }
     var loading by remember { mutableStateOf(false) }
-    var showResults by remember { mutableStateOf(false) }
-    var resultTitle by remember { mutableStateOf("") }
+    var showResults by remember { mutableStateOf(FrameCache.searchShowResults) }
+    var resultTitle by remember { mutableStateOf(FrameCache.searchTitle) }
     var advanced by remember { mutableStateOf(false) }
     var typeIdx by remember { mutableStateOf(0) }
     var genreIdx by remember { mutableStateOf(0) }
@@ -600,16 +639,30 @@ fun SearchScreen(open: (Movie) -> Unit) {
     val ratings = listOf(0.0, 6.0, 7.0, 8.0)
     val scope = rememberCoroutineScope()
 
-    fun run(title: String, block: () -> List<Movie>) {
-        resultTitle = title; showResults = true; loading = true
+    fun rememberSearch() {
+        FrameCache.searchQuery = q; FrameCache.searchResults = results
+        FrameCache.searchTitle = resultTitle; FrameCache.searchShowResults = showResults
+    }
+    /** اول کش (حافظه/دیسک) فوری نشان داده می‌شود؛ تازه‌سازی بی‌صدا در پس‌زمینه. */
+    fun run(cacheKey: String, title: String, block: () -> List<Movie>) {
+        resultTitle = title; showResults = true
+        val cached = FrameCache.loadList(ctx, cacheKey)
+        if (cached != null) {
+            results = cached.movies; loading = false; rememberSearch()
+            if (System.currentTimeMillis() - cached.at < FrameCache.LIST_FRESH_MS) return
+        } else loading = true
         scope.launch {
-            results = withContext(Dispatchers.IO) { block() }
-            loading = false
+            val fresh = withContext(Dispatchers.IO) { block() }
+            if (fresh.isNotEmpty()) {
+                results = fresh
+                withContext(Dispatchers.IO) { FrameCache.saveList(ctx, cacheKey, fresh) }
+            } else if (cached == null) results = emptyList()
+            loading = false; rememberSearch()
         }
     }
     fun searchText() {
         if (q.isBlank()) return
-        run("نتیجه جستجو: $q") {
+        run("search:$typeIdx:${q.trim().lowercase()}", "نتیجه جستجو: $q") {
             val key = Prefs.tmdbKey(ctx)
             if (typeIdx == 1) Api.tmdbSearchTv(key, q)
             else {
@@ -620,7 +673,7 @@ fun SearchScreen(open: (Movie) -> Unit) {
         }
     }
     fun applyAdvanced() {
-        run("جستجوی پیشرفته") {
+        run("advanced:$typeIdx:$genreIdx:$yearIdx:$ratingIdx", "جستجوی پیشرفته") {
             val key = Prefs.tmdbKey(ctx)
             val isTv = typeIdx == 1
             val genreId = GENRES[genreIdx].second
@@ -630,7 +683,7 @@ fun SearchScreen(open: (Movie) -> Unit) {
         }
     }
     fun openGenre(g: GenreCard) {
-        run(g.label) {
+        run("genre:${g.label}:${g.params}", g.label) {
             val key = Prefs.tmdbKey(ctx)
             val list = Api.tmdbDiscoverParams(key, false, g.params)
             if (list.isNotEmpty()) list
@@ -638,7 +691,8 @@ fun SearchScreen(open: (Movie) -> Unit) {
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
+    val listState = FrameCache.searchListState ?: rememberLazyListState().also { FrameCache.searchListState = it }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Spacer(Modifier.height(10.dp))
@@ -646,7 +700,8 @@ fun SearchScreen(open: (Movie) -> Unit) {
                 fontWeight = FontWeight.Bold, fontSize = 26.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true,
+            OutlinedTextField(q, { q = it; FrameCache.searchQuery = it },
+                Modifier.fillMaxWidth(), singleLine = true,
                 placeholder = { Text("نام فیلم یا سریال...", color = Color.Gray, fontFamily = Vazir) },
                 leadingIcon = {
                     IconButton(onClick = { searchText() }) {
@@ -701,7 +756,9 @@ fun SearchScreen(open: (Movie) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(resultTitle, color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 19.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { showResults = false; results = emptyList() }) {
+                    TextButton(onClick = {
+                        showResults = false; results = emptyList(); rememberSearch()
+                    }) {
                         Text("ژانرها", color = Silver, fontFamily = Vazir)
                     }
                 }
@@ -926,51 +983,97 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
 @Composable
 fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
-    var movie by remember { mutableStateOf(movie0) }
-    var sources by remember { mutableStateOf(movie0.torrents) }
-    var loading by remember { mutableStateOf(true) }
+    // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
+    // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
+    val cachedDetail = remember { FrameCache.loadDetail(ctx, movie0) }
+    val cachedSources = remember { FrameCache.loadSources("movie:${movie0.id}") }
+    var movie by remember { mutableStateOf(cachedDetail?.first ?: movie0) }
+    var sources by remember { mutableStateOf(cachedSources ?: movie0.torrents) }
+    var loading by remember { mutableStateOf(cachedDetail == null && cachedSources == null) }
     var msg by remember { mutableStateOf<String?>(null) }
     var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
     // سریال
-    var seasons by remember { mutableStateOf<List<Int>>(emptyList()) }
-    var season by remember { mutableStateOf(1) }
-    var episodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    var seasons by remember { mutableStateOf(cachedDetail?.second ?: emptyList()) }
+    var season by remember { mutableStateOf(seasons.firstOrNull() ?: 1) }
+    var episodes by remember {
+        mutableStateOf(FrameCache.loadEpisodes(ctx, movie0, season) ?: emptyList())
+    }
     var selectedEp by remember { mutableStateOf<Episode?>(null) }
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var epLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(movie0.id) {
-        withContext(Dispatchers.IO) {
-            val key = Prefs.tmdbKey(ctx)
-            if (movie0.isTv) {
+        val detailFresh = FrameCache.detailAge(ctx, movie0) < FrameCache.DETAIL_FRESH_MS
+        if (movie0.isTv) {
+            if (detailFresh && episodes.isNotEmpty()) { loading = false; return@LaunchedEffect }
+            withContext(Dispatchers.IO) {
+                val key = Prefs.tmdbKey(ctx)
                 val (full, ss) = Api.tmdbTvDetail(key, movie0)
-                movie = full; seasons = ss
-                season = ss.firstOrNull() ?: 1
-                episodes = Api.tmdbEpisodes(key, full, season)
-            } else {
-                val full = Api.tmdbDetail(key, movie0)
-                movie = full
-                val addon = Api.builtInStreams(full.imdb, false)
-                val apibay = Api.apibay("${full.title} ${full.year}")
-                sources = (addon + full.torrents + apibay)
-                    .distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
-                    .sortedWith(Api.sourceOrder)
+                if (full.imdb.isNotBlank() || full.genres.isNotEmpty() || cachedDetail == null) {
+                    movie = full; seasons = ss
+                    FrameCache.saveDetail(ctx, full, ss)
+                }
+                if (season !in ss) season = ss.firstOrNull() ?: 1
+                val eps = Api.tmdbEpisodes(key, full, season)
+                if (eps.isNotEmpty()) {
+                    episodes = eps
+                    FrameCache.saveEpisodes(ctx, full, season, eps)
+                }
+                loading = false
             }
-            loading = false
+        } else {
+            val sourcesFresh = cachedSources != null
+            if (detailFresh && sourcesFresh) { loading = false; return@LaunchedEffect }
+            withContext(Dispatchers.IO) {
+                val key = Prefs.tmdbKey(ctx)
+                val full = if (detailFresh && cachedDetail != null) cachedDetail.first
+                    else Api.tmdbDetail(key, movie0)
+                movie = full
+                if (!detailFresh) FrameCache.saveDetail(ctx, full, emptyList())
+                if (!sourcesFresh) {
+                    // منبع مستقیم و Apibay موازی
+                    val (addon, apibay) = coroutineScope {
+                        val a = async { Api.builtInStreams(full.imdb, false) }
+                        val b = async { Api.apibay("${full.title} ${full.year}") }
+                        a.await() to b.await()
+                    }
+                    val fresh = (addon + full.torrents + apibay)
+                        .distinctBy { it.url.ifBlank { it.magnet.substringBefore("&dn") } }
+                        .sortedWith(Api.sourceOrder)
+                    if (fresh.isNotEmpty()) {
+                        sources = fresh
+                        FrameCache.saveSources("movie:${movie0.id}", fresh)
+                    }
+                }
+                loading = false
+            }
         }
     }
     fun loadSeason(s: Int) {
-        season = s; selectedEp = null; epSources = emptyList(); epLoading = true
+        season = s; selectedEp = null; epSources = emptyList()
+        val cachedEps = FrameCache.loadEpisodes(ctx, movie, s)
+        if (cachedEps != null) { episodes = cachedEps; epLoading = false }
+        else { episodes = emptyList(); epLoading = true }
         scope.launch {
-            episodes = withContext(Dispatchers.IO) { Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s) }
-            epLoading = false
+            val fresh = withContext(Dispatchers.IO) { Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s) }
+            if (fresh.isNotEmpty() && season == s) {
+                episodes = fresh
+                withContext(Dispatchers.IO) { FrameCache.saveEpisodes(ctx, movie, s, fresh) }
+            }
+            if (season == s) epLoading = false
         }
     }
     fun loadEpisode(ep: Episode) {
-        selectedEp = ep; epSources = emptyList(); epLoading = true
+        selectedEp = ep
+        val key = "episode:${movie.id}:${ep.season}:${ep.number}"
+        val cached = FrameCache.loadSources(key)
+        if (cached != null) { epSources = cached; epLoading = false; return }
+        epSources = emptyList(); epLoading = true
         scope.launch {
-            epSources = withContext(Dispatchers.IO) { Api.episodeSources(movie, ep.season, ep.number) }
+            val fresh = withContext(Dispatchers.IO) { Api.episodeSources(movie, ep.season, ep.number) }
+            epSources = fresh
+            FrameCache.saveSources(key, fresh)
             epLoading = false
         }
     }
@@ -993,7 +1096,15 @@ fun DetailScreen(movie0: Movie, onBack: () -> Unit, play: (PlayReq) -> Unit) {
                     NetImage(movie.poster, Modifier.width(96.dp).height(140.dp).clip(RoundedCornerShape(10.dp)))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.align(Alignment.Bottom)) {
-                        Text(movie.title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 24.sp)
+                        val detailTitleSize = when {
+                            movie.title.length > 34 -> 19.sp
+                            movie.title.length > 22 -> 21.sp
+                            else -> 24.sp
+                        }
+                        Text(movie.title, color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = detailTitleSize,
+                            lineHeight = detailTitleSize * 1.45f, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                         Text("${if (movie.isTv) "سریال • " else ""}${movie.year}  ★ ${String.format("%.1f", movie.rating)}" +
                             if (movie.runtime > 0) "  ${movie.runtime} دقیقه" else "",
                             color = Silver, fontFamily = Vazir)
@@ -1198,7 +1309,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit) {
 fun SettingsScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("تنظیمات", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-        Text("فریم نسخه ۲٫۸", color = Silver, fontFamily = Vazir)
+        Text("فریم نسخه ۲٫۹", color = Silver, fontFamily = Vazir)
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = checkUpdate) { Text("بررسی به‌روزرسانی", fontFamily = Vazir, color = Red) }
         updateMsg?.let { Text(it, color = Silver, fontFamily = Vazir, modifier = Modifier.padding(top = 8.dp)) }
