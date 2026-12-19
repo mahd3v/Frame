@@ -114,10 +114,6 @@ data class PlayReq(
 data class RowSpec(val title: String, val tmdbPath: String = "", val isTv: Boolean = false,
                    val ytsSort: String = "", val tmdbQuery: String = "")
 
-// ردیف انیمه: سریال‌های انیمیشن ژاپنی، محبوب‌ترین اول (discover تلویزیونی TMDB)
-const val ANIME_ROW_TITLE = "انیمه‌های محبوب"
-const val ANIME_QUERY = "with_genres=16&with_original_language=ja&sort_by=popularity.desc&vote_count.gte=50"
-
 val HOME_ROW_SPECS = mapOf(
     "ترند فیلم هفته" to RowSpec("ترند فیلم هفته", "trending/movie/week"),
     "ترند سریال هفته" to RowSpec("ترند سریال هفته", "trending/tv/week", isTv = true),
@@ -694,53 +690,88 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
     // اسپینر فقط وقتی می‌آید که هیچ کشی نباشد (اولین اجرا).
     val cached = remember { FrameCache.loadHome(ctx) }
-    var rows by remember { mutableStateOf(cached?.rows ?: emptyList()) }
+    // کش هم اول روی چیدمان ثابت نشانده می‌شود؛ اگر کش قدیمی انیمه نداشته باشد،
+    // جای ثابت انیمه از همان اول هست و با تازه‌سازی پر می‌شود.
+    var rows by remember {
+        mutableStateOf(cached?.rows?.let { mergeFixedHomeRows(it, it) } ?: emptyList())
+    }
     var loading by remember { mutableStateOf(rows.isEmpty()) }
+    var reloading by remember { mutableStateOf(false) }
+    var reloadTick by remember { mutableStateOf(0) }
     var chipIdx by remember { mutableStateOf(FrameCache.homeChip) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
     val favorites = remember(refresh) { if (Account.isLoggedIn(ctx)) Library.favorites(ctx) else emptyList() }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reloadTick) {
         // کش تازه است؟ اصلاً شبکه صدا زده نمی‌شود. وگرنه تازه‌سازی بی‌صدا در پس‌زمینه.
-        // کش نسخه‌های قبل ردیف انیمه ندارد؛ آن هم تازه‌سازی می‌شود تا ردیف انیمه بیاید.
-        if (cached != null && cached.rows.any { it.first == ANIME_ROW_TITLE } &&
+        // کشی که انیمهٔ پر ندارد تازه حساب نمی‌شود تا ردیف انیمه حتماً گرفته شود.
+        // زدن «تلاش دوباره» (reloadTick) همیشه تازه‌سازی را اجباری می‌کند.
+        if (reloadTick == 0 && cached != null &&
+            cached.rows.any { it.first == ANIME_ROW_TITLE && it.second.isNotEmpty() } &&
             System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
             loading = false; return@LaunchedEffect
         }
-        withContext(Dispatchers.IO) {
-            val key = Prefs.tmdbKey(ctx)
-            if (key.isNotBlank()) {
-                // هر ۷ ردیف موازی گرفته می‌شوند، نه یکی‌یکی
-                val r = coroutineScope {
+        if (reloadTick > 0) reloading = true
+        // ردیف‌های فعلی روی صفحه مبنای حفظ‌اند؛ تازه‌سازی خالی هیچ بخشی را پاک نمی‌کند.
+        val previousRows = rows.ifEmpty { cached?.rows ?: emptyList() }
+        try {
+            withContext(Dispatchers.IO) {
+                val key = Prefs.tmdbKey(ctx)
+                if (key.isNotBlank()) {
+                    // انیمه تا ۳ بار تلاش می‌کند؛ بار سوم بدون فیلتر حداقل رأی.
+                    suspend fun fetchAnime(): List<Movie> {
+                        val queries = listOf(ANIME_QUERY, ANIME_QUERY, ANIME_FALLBACK_QUERY)
+                        for ((attempt, query) in queries.withIndex()) {
+                            val result = Api.tmdbRowPage(key, "discover/tv", true, 1, query).first
+                            if (result.isNotEmpty()) return result
+                            if (attempt < queries.lastIndex) delay(700)
+                        }
+                        return emptyList()
+                    }
+                    // هر ۷ ردیف ثابت موازی گرفته می‌شوند، نه یکی‌یکی؛ ردیف خالی
+                    // حذف نمی‌شود، در ادغام با کش جای ثابتش حفظ می‌شود.
+                    val fresh = coroutineScope {
+                        listOf(
+                            async { "ترند فیلم هفته" to Api.tmdbRow(key, "trending/movie/week") },
+                            async { "ترند سریال هفته" to Api.tmdbTvRow(key, "trending/tv/week") },
+                            async { ANIME_ROW_TITLE to fetchAnime() },
+                            async { "محبوب‌ترین فیلم‌ها" to Api.tmdbRow(key, "movie/popular") },
+                            async { "محبوب‌ترین سریال‌ها" to Api.tmdbTvRow(key, "tv/popular") },
+                            async { "بهترین امتیاز فیلم‌ها" to Api.tmdbRow(key, "movie/top_rated") },
+                            async { "بهترین امتیاز سریال‌ها" to Api.tmdbTvRow(key, "tv/top_rated") },
+                        ).awaitAll()
+                    }
+                    if (fresh.any { it.second.isNotEmpty() }) {
+                        val merged = mergeFixedHomeRows(fresh, previousRows)
+                        rows = merged
+                        // فقط ردیف‌های پر کش می‌شوند؛ انیمهٔ کش‌شده در merged هست،
+                        // پس کش هیچ‌وقت بدون انیمه بازنویسی نمی‌شود.
+                        FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() }, "")
+                        return@withContext
+                    }
+                }
+                val ytsRows = coroutineScope {
                     listOf(
-                        async { "ترند فیلم هفته" to Api.tmdbRow(key, "trending/movie/week") },
-                        async { "ترند سریال هفته" to Api.tmdbTvRow(key, "trending/tv/week") },
-                        async { ANIME_ROW_TITLE to Api.tmdbRowPage(key, "discover/tv", true, 1, ANIME_QUERY).first },
-                        async { "محبوب‌ترین فیلم‌ها" to Api.tmdbRow(key, "movie/popular") },
-                        async { "محبوب‌ترین سریال‌ها" to Api.tmdbTvRow(key, "tv/popular") },
-                        async { "بهترین امتیاز فیلم‌ها" to Api.tmdbRow(key, "movie/top_rated") },
-                        async { "بهترین امتیاز سریال‌ها" to Api.tmdbTvRow(key, "tv/top_rated") },
-                    ).awaitAll().filter { it.second.isNotEmpty() }
+                        async { "پردانلودترین‌ها" to Api.ytsRow("download_count") },
+                        async { "بهترین امتیازها" to Api.ytsRow("rating") },
+                        async { "محبوب‌ترین‌ها" to Api.ytsRow("like_count") },
+                        async { "تازه‌ترین‌ها" to Api.ytsRow("date_added") },
+                    ).awaitAll()
                 }
-                if (r.isNotEmpty()) {
-                    rows = r
-                    FrameCache.saveHome(ctx, r, "")
-                    loading = false; return@withContext
+                if (ytsRows.any { it.second.isNotEmpty() }) {
+                    // YTS جایگزین هم انیمهٔ کش‌شده را پاک نمی‌کند.
+                    val cachedAnime = previousRows.filter { it.first == ANIME_ROW_TITLE }
+                    val merged = mergeFixedHomeRows(ytsRows, cachedAnime)
+                    rows = merged
+                    FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() }, "")
+                } else if (rows.isEmpty()) {
+                    // هیچ داده‌ای نیامد؛ بخش ثابت انیمه با دکمه تلاش دوباره می‌ماند.
+                    rows = mergeFixedHomeRows(emptyList(), previousRows)
                 }
+                // اگر شبکه قطع بود و کش داریم، همان کش روی صفحه می‌ماند.
             }
-            val ytsRows = coroutineScope {
-                listOf(
-                    async { "پردانلودترین‌ها" to Api.ytsRow("download_count") },
-                    async { "بهترین امتیازها" to Api.ytsRow("rating") },
-                    async { "محبوب‌ترین‌ها" to Api.ytsRow("like_count") },
-                    async { "تازه‌ترین‌ها" to Api.ytsRow("date_added") },
-                ).awaitAll().filter { it.second.isNotEmpty() }
-            }
-            // اگر شبکه قطع بود و کش داریم، همان کش روی صفحه می‌ماند
-            if (ytsRows.isNotEmpty()) {
-                rows = ytsRows
-                FrameCache.saveHome(ctx, ytsRows, "")
-            }
+        } finally {
             loading = false
+            reloading = false
         }
     }
     if (loading) {
@@ -752,7 +783,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         return
     }
-    val hero = rows.firstOrNull()?.second?.firstOrNull()
+    val hero = rows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val listState = FrameCache.homeListState ?: rememberLazyListState().also { FrameCache.homeListState = it }
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
@@ -870,18 +901,46 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             }
         }
-        items(rows.filter { (t, _) -> when (chipIdx) {
-            1 -> t.contains("سریال") || t == ANIME_ROW_TITLE; 2 -> t.contains("فیلم")
-            3 -> t.contains("ترند") || t.contains("تازه"); else -> true } }) { (title, movies) ->
-            RowTitle(title) {
-                seeAll(HOME_ROW_SPECS[title] ?: RowSpec(title), movies, emptyList())
+        // چیدمان ثابت: انیمه در «همه» و «سریال‌ها» همیشه هست؛ اگر خالی باشد
+        // عنوانش با دکمه تلاش دوباره می‌ماند و بی‌صدا حذف نمی‌شود.
+        items(rows.filter { (t, movies) ->
+            (movies.isNotEmpty() || t == ANIME_ROW_TITLE) && when (chipIdx) {
+                1 -> t.contains("سریال") || t == ANIME_ROW_TITLE
+                2 -> t.contains("فیلم")
+                3 -> t.contains("ترند") || t.contains("تازه")
+                else -> true
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp)) {
-                items(movies) { m -> MovieCard(m) { open(m) } }
+        }) { (title, movies) ->
+            if (title == ANIME_ROW_TITLE && movies.isEmpty()) {
+                RowTitle(title)
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(Card)
+                    .clickable(enabled = !reloading) { reloadTick++ }
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                    contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (reloading) CircularProgressIndicator(
+                            color = Red, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Filled.Refresh, "تلاش دوباره", tint = Red,
+                            modifier = Modifier.size(20.dp))
+                        Text(if (reloading) "در حال گرفتن انیمه‌ها…"
+                             else "انیمه‌ها نیامد؛ برای تلاش دوباره بزن",
+                            color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                RowTitle(title) {
+                    seeAll(HOME_ROW_SPECS[title] ?: RowSpec(title), movies, emptyList())
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp)) {
+                    items(movies) { m -> MovieCard(m) { open(m) } }
+                }
             }
         }
-        if (rows.isEmpty()) item {
+        if (rows.none { it.second.isNotEmpty() } && chipIdx != 0 && chipIdx != 1) item {
             Text("فیلم‌ها نیامد؛ اینترنت را چک کن و اپ را دوباره باز کن.", color = Silver,
                 fontFamily = Vazir, modifier = Modifier.padding(24.dp))
         }
