@@ -1701,9 +1701,19 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         scope.launch {
             val fresh = withContext(Dispatchers.IO) {
                 Api.episodeSources(movie, ep.season, ep.number, Prefs.torrentEnabled(ctx)) }
-            epSources = fresh
+            if (selectedEp?.season == ep.season && selectedEp?.number == ep.number) {
+                epSources = fresh; epLoading = false
+            }
             FrameCache.saveSources(key, fresh)
-            epLoading = false
+            // قسمت بعدی هم در پس‌زمینه آماده شود تا با زدنش لود نبیند
+            val next = episodes.firstOrNull { it.number == ep.number + 1 }
+            if (next != null) {
+                val nKey = "episode:${movie.id}:${next.season}:${next.number}"
+                if (FrameCache.loadSources(nKey) == null) withContext(Dispatchers.IO) {
+                    FrameCache.saveSources(nKey, Api.episodeSources(
+                        movie, next.season, next.number, Prefs.torrentEnabled(ctx)))
+                }
+            }
         }
     }
     // قسمت انتخاب‌شده بالای لیست (زیر چیپ‌های فصل) با باکس‌ها می‌نشیند؛

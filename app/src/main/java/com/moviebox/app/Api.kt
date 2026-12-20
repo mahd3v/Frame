@@ -790,12 +790,22 @@ object Api {
                        includeTorrent: Boolean = true): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
         // منبع ایرانی دوبله/زیرنویس اول؛ اگر نبود، بقیه منبع‌ها مثل قبل کار می‌کنند
-        val iranian = CCloud.episodeSources(show, season, episode)
-        val addon = builtInStreams(show.imdb, true, season, episode, includeTorrent)
-        // تورنت خاموش: EZTV/Apibay اصلاً پرسیده نمی‌شوند
-        val all = if (includeTorrent)
-            iranian + addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
-        else iranian + addon
+        // همه منبع‌ها موازی پرسیده می‌شوند تا لینک‌ها زودتر آماده شوند
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val all = try {
+            val fIranian = pool.submit<List<Source>> { CCloud.episodeSources(show, season, episode) }
+            val fAddon = pool.submit<List<Source>> {
+                builtInStreams(show.imdb, true, season, episode, includeTorrent) }
+            // تورنت خاموش: EZTV/Apibay اصلاً پرسیده نمی‌شوند
+            val fEztv = if (includeTorrent) pool.submit<List<Source>> {
+                eztv(show.imdb, season, episode) } else null
+            val fApibay = if (includeTorrent) pool.submit<List<Source>> {
+                apibay("${show.title} $tag") } else null
+            fun <T> get(f: java.util.concurrent.Future<T>?): List<Source> =
+                if (f == null) emptyList()
+                else runCatching { f.get() as List<Source> }.getOrDefault(emptyList())
+            get(fIranian) + get(fAddon) + get(fEztv) + get(fApibay)
+        } finally { pool.shutdown() }
         return cleanSources(all).take(60)
     }
 

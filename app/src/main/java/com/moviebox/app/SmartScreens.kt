@@ -441,6 +441,13 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
 
 // ---------- خلاصه قسمت قبل ----------
 
+/** متن عمدتاً فارسی است؟ (حروف فارسی در برابر لاتین) */
+private fun isPersianText(t: String): Boolean {
+    val fa = t.count { it in '\u0600'..'\u06FF' }
+    val en = t.count { it in 'a'..'z' || it in 'A'..'Z' }
+    return fa > 10 && fa > en
+}
+
 @Composable
 fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -465,21 +472,51 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                 var ep = Api.tmdbEpisode(key, movie, target.first, target.second, "fa-IR")
                 var overview = ep?.overview.orEmpty()
                 var langNote = ""
-                if (overview.isBlank()) {
+                // TMDB با fa-IR گاهی متن انگلیسی را به‌عنوان جایگزین برمی‌گرداند (خالی نیست)؛
+                // پس فارسی بودن را با خود متن می‌سنجیم، نه فقط خالی نبودن.
+                if (overview.isNotBlank() && !isPersianText(overview)) {
+                    langNote = "خلاصه فارسی این قسمت در TMDB نیست؛ متن اصلی آمده است."
+                }
+                // عکس قسمت قبل: اگر still در پاسخ فارسی نبود، از پاسخ انگلیسی بگیر
+                if (ep == null || ep.still.isBlank() || overview.isBlank()) {
                     val en = Api.tmdbEpisode(key, movie, target.first, target.second, "en-US")
                     if (ep == null) ep = en
-                    overview = en?.overview.orEmpty()
-                    if (overview.isNotBlank()) langNote = "خلاصه فارسی این قسمت در TMDB نیست؛ متن اصلی آمده است."
+                    else if (ep.still.isBlank() && en != null)
+                        ep = ep.copy(still = en.still)
+                    if (overview.isBlank()) {
+                        overview = en?.overview.orEmpty()
+                        if (overview.isNotBlank())
+                            langNote = "خلاصه فارسی این قسمت در TMDB نیست؛ متن اصلی آمده است."
+                    }
                 }
                 if (overview.isBlank()) return@runCatching Triple(ep, "",
                     "برای قسمت قبل خلاصه‌ای پیدا نشد.")
                 // کلید اختیاری کاربر: خلاصه کوتاه فارسی؛ در هر خطا متن TMDB می‌ماند.
                 val aiKey = Prefs.aiKey(ctx)
-                val summarized = if (aiKey.isNotBlank()) Api.groqChat(aiKey,
-                    "You write a short Persian recap of ONLY the given episode overview. " +
-                        "3-4 short Persian sentences, no spoilers beyond this episode, no introduction.",
-                    overview) else null
-                Triple(ep, summarized ?: overview, langNote)
+                var summarized: String? = null
+                if (aiKey.isNotBlank()) {
+                    val prompt = "تو فقط و فقط به فارسی روان و محاوره‌ای می‌نویسی. " +
+                        "از متن داده‌شده خلاصه قسمت قبل را در ۳ تا ۴ جمله کوتاه فارسی بنویس. " +
+                        "هیچ کلمه انگلیسی ننویس، مقدمه ننویس، و چیزی فراتر از همین قسمت لو نده."
+                    summarized = Api.groqChat(aiKey, prompt, overview)
+                    // اگر خروجی فارسی نبود، یک بار دیگر با دستور صریح‌تر
+                    if (summarized != null && !isPersianText(summarized)) {
+                        summarized = Api.groqChat(aiKey,
+                            "پاسخ را فقط به زبان فارسی بنویس. ترجمه و خلاصه فارسی متن زیر را در ۳ جمله بنویس:",
+                            overview)
+                    }
+                    if (summarized != null && !isPersianText(summarized)) summarized = null
+                    if (summarized != null) langNote = ""
+                }
+                // متن ترکی/انگلیسی خام هرگز نشان داده نمی‌شود
+                val finalText = when {
+                    summarized != null -> summarized
+                    isPersianText(overview) -> overview
+                    else -> ""
+                }
+                if (finalText.isBlank())
+                    langNote = "خلاصه فارسی این قسمت موجود نیست."
+                Triple(ep, finalText, langNote)
             }.getOrDefault(Triple(null, "", "خلاصه نیامد؛ اینترنت را چک کن و دوباره بزن."))
         }
         prev = result.first
@@ -494,7 +531,8 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
             .border(1.dp, Color(0xFF26262E), RoundedCornerShape(22.dp))
             .verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().height(180.dp)) {
-                NetImage(prev?.still?.ifBlank { movie.backdrop } ?: movie.backdrop,
+                NetImage(prev?.still?.takeIf { it.isNotBlank() }
+                        ?: movie.backdrop.ifBlank { movie.poster },
                     Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color(0xFF141418)))))
