@@ -540,28 +540,52 @@ object Api {
     fun relatedTitles(key: String, movie: Movie): List<Movie> {
         if (key.isBlank()) return emptyList()
         val out = LinkedHashMap<String, Movie>()
-        val base = (movie.originalTitle.ifBlank { movie.title })
-            .replace(Regex("[\\s:\\-–]*\\d+$"), "").trim()
-        if (base.length >= 3) {
-            val found = if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
-            val baseNorm = normTitle(base)
-            found.filter { it.id != movie.id && it.poster.isNotBlank() }
-                .filter { normTitle(it.originalTitle.ifBlank { it.title }).startsWith(baseNorm) }
-                .sortedBy { it.year }
-                .forEach { out.putIfAbsent(it.id, it) }
+        // نام پایه از هر دو عنوان (فارسی و اصلی)؛ عدد انتهایی با رقم لاتین/فارسی/عربی حذف می‌شود
+        fun baseOf(t: String) = t.trim()
+            .replace(Regex("[\\s:\\-–—]*[0-9\\u06F0-\\u06F9\\u0660-\\u0669]+$"), "").trim()
+        val bases = listOf(movie.title, movie.originalTitle).map(::baseOf)
+            .filter { it.length >= 3 }.distinct()
+        val baseNorms = bases.map(::normTitle).filter { it.isNotBlank() }.distinct()
+        val found = LinkedHashMap<String, Movie>()
+        for (base in bases) {
+            val results = if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
+            results.forEach { found.putIfAbsent(it.id, it) }
         }
+        found.values
+            .filter { it.id != movie.id && it.poster.isNotBlank() }
+            .filter { candidate ->
+                val names = listOf(candidate.title, candidate.originalTitle)
+                    .map(::normTitle).filter { it.isNotBlank() }
+                names.any { name -> baseNorms.any { b -> name == b || name.startsWith("$b ") } }
+            }
+            .sortedBy { it.year }
+            .forEach { out.putIfAbsent(it.id, it) }
+        // discover پلکانی: اگر ژانر/زبان خالی بود یا نتیجه کم بود، فیلترها شل‌تر می‌شوند تا ردیف خالی نماند
         if (out.size < 12) {
             val genres = movie.genreIds.take(2).joinToString("%7C")
             val lang = movie.originalLanguage
-            val params = StringBuilder()
-            if (genres.isNotBlank()) params.append("&with_genres=").append(genres)
-            if (lang.isNotBlank()) params.append("&with_original_language=").append(lang)
-            params.append("&vote_average.gte=6.0&vote_count.gte=100")
-            tmdbDiscoverParams(key, movie.isTv, params.toString())
-                .filter { it.id != movie.id && it.poster.isNotBlank() }
-                .sortedWith(compareByDescending<Movie> { it.popularity }
-                    .thenByDescending { it.rating })
-                .forEach { out.putIfAbsent(it.id, it) }
+            val stages = mutableListOf<String>()
+            if (genres.isNotBlank() && lang.isNotBlank())
+                stages += "&with_genres=$genres&with_original_language=$lang&vote_average.gte=6.0&vote_count.gte=100"
+            if (lang.isNotBlank())
+                stages += "&with_original_language=$lang&vote_average.gte=5.5&vote_count.gte=50"
+            if (genres.isNotBlank())
+                stages += "&with_genres=$genres&vote_average.gte=5.5&vote_count.gte=50"
+            if (genres.isNotBlank() && lang.isNotBlank())
+                stages += "&with_genres=$genres&with_original_language=$lang&vote_count.gte=10"
+            if (lang.isNotBlank())
+                stages += "&with_original_language=$lang&vote_count.gte=10"
+            if (genres.isNotBlank())
+                stages += "&with_genres=$genres&vote_count.gte=10"
+            stages += "&vote_average.gte=6.0&vote_count.gte=100"
+            for (params in stages.distinct()) {
+                if (out.size >= 12) break
+                tmdbDiscoverParams(key, movie.isTv, params)
+                    .filter { it.id != movie.id && it.poster.isNotBlank() }
+                    .sortedWith(compareByDescending<Movie> { it.popularity }
+                        .thenByDescending { it.rating })
+                    .forEach { out.putIfAbsent(it.id, it) }
+            }
         }
         return out.values.take(12)
     }
@@ -701,7 +725,8 @@ object Api {
         val type = if (isTv) "tv" else "movie"
         // اگر پارامتر آماده خودش sort_by دارد (مثل کلاسیک) دوباره اضافه نمی‌شود تا تکراری نشود
         val sort = if (params.contains("sort_by=")) "" else "&sort_by=popularity.desc"
-        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR$sort&vote_count.gte=50" + params) ?: return emptyList()
+        val votes = if (params.contains("vote_count")) "" else "&vote_count.gte=50"
+        val s = get("https://api.themoviedb.org/3/discover/$type?api_key=$key&language=fa-IR$sort$votes" + params) ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, isTv) } }
     }

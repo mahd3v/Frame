@@ -220,17 +220,20 @@ private fun CommentRow(c: Account.Comment) {
     }
 }
 
-/** عناوین مرتبط پایین نظرات: ردیف افقی پوسترها، کلیک = صفحه جزئیات همان عنوان */
+/** عناوین مرتبط پایین نظرات: ردیف افقی پوسترها، کلیک = صفحه جزئیات همان عنوان.
+ *  عنوان بخش همیشه هست؛ در حال لود و خالی واقعی هم پیام فارسی کوتاه می‌آید. */
 @Composable
 fun RelatedSection(movie: Movie, open: (Movie) -> Unit) {
     val ctx = LocalContext.current
     var related by remember(movie.id) { mutableStateOf<List<Movie>>(emptyList()) }
+    var loading by remember(movie.id) { mutableStateOf(true) }
     LaunchedEffect(movie.id) {
+        loading = true
         related = withContext(Dispatchers.IO) {
             runCatching { Api.relatedTitles(Prefs.tmdbKey(ctx), movie) }.getOrDefault(emptyList())
         }
+        loading = false
     }
-    if (related.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text("عناوین مرتبط", color = Color.White, fontFamily = Vazir,
@@ -238,18 +241,31 @@ fun RelatedSection(movie: Movie, open: (Movie) -> Unit) {
             Box(Modifier.padding(top = 5.dp).width(52.dp).height(3.dp).background(Red))
         }
         Spacer(Modifier.height(12.dp))
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(related, key = { it.id }) { m ->
-                Column(Modifier.width(110.dp).clickable { open(m) }) {
-                    NetImage(m.poster, Modifier.width(110.dp).height(160.dp)
-                        .clip(RoundedCornerShape(12.dp)))
-                    Spacer(Modifier.height(6.dp))
-                    Text(m.title, color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
-                    if (m.year > 0)
-                        Text(faDigits(m.year), color = Silver, fontFamily = Vazir, fontSize = 11.sp)
+        when {
+            loading -> Row(Modifier.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = Red, modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text("در حال پیدا کردن عناوین مرتبط…", color = Silver,
+                    fontFamily = Vazir, fontSize = 13.sp)
+            }
+            related.isEmpty() -> Text("عنوان مرتبطی پیدا نشد.", color = Silver,
+                fontFamily = Vazir, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp))
+            else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(related, key = { it.id }) { m ->
+                    Column(Modifier.width(110.dp).clickable { open(m) }) {
+                        NetImage(m.poster, Modifier.width(110.dp).height(160.dp)
+                            .clip(RoundedCornerShape(12.dp)))
+                        Spacer(Modifier.height(6.dp))
+                        Text(m.title, color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                        if (m.year > 0)
+                            Text(faDigits(m.year), color = Silver, fontFamily = Vazir, fontSize = 11.sp)
+                    }
                 }
             }
         }
