@@ -107,12 +107,22 @@ object Account {
     data class Comment(val username: String, val body: String, val spoiler: Boolean,
                        val createdAt: String)
 
-    /** نظرات یک عنوان؛ null یعنی جدول هنوز ساخته نشده یا خطای شبکه (UI پیام فارسی نشان می‌دهد). */
+    @Volatile var lastCommentsError: String? = null
+
+    /** نظرات یک عنوان؛ null فقط یعنی جدول واقعاً نیست. خطای دیگر در lastCommentsError می‌آید. */
     fun fetchComments(c: Context, tmdbId: Int, mediaType: String): List<Comment>? {
+        lastCommentsError = null
         val r = request(c, "GET",
             "/rest/v1/comments?tmdb_id=eq.$tmdbId&media_type=eq.$mediaType" +
-                "&select=username,body,spoiler,created_at&order=created_at.desc&limit=100")
-        if (!r.ok) return null
+                "&select=username,body,spoiler,created_at&order=created_at.desc&limit=100", auth = true)
+        if (!r.ok) {
+            val raw = r.text.lowercase()
+            if (r.code == 404 || "pgrst205" in raw || "could not find the table" in raw) return null
+            lastCommentsError = if ("permission denied" in raw)
+                "دسترسی جدول نظرات کامل نشده؛ فایل frame-comments-fix.sql را در Supabase اجرا کن"
+            else errorOf(r)
+            return emptyList()
+        }
         val arr = r.arr ?: return null
         return (0 until arr.length()).mapNotNull { i ->
             arr.optJSONObject(i)?.let {
@@ -132,6 +142,40 @@ object Account {
             .put("body", body.trim()).put("spoiler", spoiler)
         val r = request(c, "POST", "/rest/v1/comments", payload, auth = true)
         return if (r.ok) null else errorOf(r)
+    }
+
+    /** ارسال لینک بازیابی رمز به ایمیل واقعی حساب. */
+    fun recoverPassword(c: Context, email: String): String? {
+        val e = email.trim().lowercase()
+        if (!e.contains("@") || e.endsWith("@frame.app"))
+            return "ایمیل واقعی حسابت را وارد کن"
+        val r = request(c, "POST",
+            "/auth/v1/recover?redirect_to=frame%3A%2F%2Freset-password",
+            JSONObject().put("email", e))
+        return if (r.ok) null else errorOf(r)
+    }
+
+    /** افزودن/تغییر ایمیل بازیابی برای کاربر واردشده. */
+    fun setRecoveryEmail(c: Context, email: String): String? {
+        val e = email.trim().lowercase()
+        if (!e.contains("@") || e.endsWith("@frame.app")) return "ایمیل واقعی وارد کن"
+        val r = request(c, "PUT", "/auth/v1/user", JSONObject().put("email", e), auth = true)
+        return if (r.ok) null else errorOf(r)
+    }
+
+    /** گذاشتن رمز جدید با توکن لینک بازیابی. */
+    fun resetPassword(c: Context, recoveryToken: String, newPassword: String): String? {
+        if (newPassword.length < 6) return "رمز عبور حداقل ۶ حرف باشد"
+        val key = anonKey(c)
+        return try {
+            val req = Request.Builder().url(url(c) + "/auth/v1/user")
+                .header("apikey", key).header("Authorization", "Bearer $recoveryToken")
+                .put(JSONObject().put("password", newPassword).toString().toRequestBody(jsonType))
+                .build()
+            http.newCall(req).execute().use { r ->
+                if (r.isSuccessful) null else errorOf(Resp(r.code, r.body?.string().orEmpty()))
+            }
+        } catch (e: Exception) { "به Supabase وصل نشد؛ اینترنت را چک کن" }
     }
 
     fun logout(c: Context) {
@@ -202,6 +246,8 @@ object Account {
             "password" in low && ("least" in low || "weak" in low || "short" in low) ->
                 "رمز عبور کوتاه است؛ حداقل ۶ حرف بگذار"
             "rate limit" in low || r.code == 429 -> "تلاش‌ها زیاد شد؛ کمی صبر کن و دوباره امتحان کن"
+            "permission denied" in low ->
+                "دسترسی جدول نظرات کامل نشده؛ فایل frame-comments-fix.sql را در Supabase اجرا کن"
             r.code == 401 || r.code == 403 ->
                 "دسترسی حساب کاربری رد شد؛ دوباره تلاش کن"
             "profiles" in low && ("relation" in low || "schema cache" in low || "does not exist" in low) ->
@@ -492,6 +538,12 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var showForgot by remember { mutableStateOf(false) }
+    var forgotEmail by remember { mutableStateOf("") }
+    var recoveryEmail by remember { mutableStateOf("") }
+    var showRecoveryEmail by remember { mutableStateOf(false) }
+    var resetToken by remember { mutableStateOf(Prefs.get(ctx, "pending_reset_token")) }
+    var newPassword by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf(Account.name(ctx)) }
     var avatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
 
@@ -617,6 +669,9 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Color.White)
                 else Text(if (registerMode) "ساختن حساب" else "ورود به حساب",
                     color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            if (!registerMode) TextButton(onClick = { showForgot = true }) {
+                Text("رمز را فراموش کردم", color = Color(0xFFFF3B47), fontFamily = Vazir)
             }
         } else {
             // کارت پروفایل مثل ماکاپ
@@ -774,6 +829,9 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = checkUpdate)
 
         if (loggedIn) {
+            Spacer(Modifier.height(10.dp))
+            SettingsRow(Icons.Filled.Email, "ایمیل بازیابی رمز",
+                "برای وقتی رمزت را فراموش کردی", onClick = { showRecoveryEmail = true })
             Spacer(Modifier.height(10.dp))
             SettingsRow(Icons.Filled.Logout, "خروج از حساب", "از حساب کاربری خارج می‌شوی",
                 onClick = {
@@ -956,6 +1014,72 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 }
             },
             dismissButton = { TextButton(onClick = { confirmDeleteDownloads = false }) {
+                Text("انصراف", color = Silver, fontFamily = Vazir) } })
+    }
+
+    if (showForgot) {
+        AlertDialog(onDismissRequest = { showForgot = false }, containerColor = Color(0xFF141418),
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("بازیابی رمز", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+            text = { Column {
+                Text("ایمیل واقعی حسابت را وارد کن تا لینک بازیابی برایت ارسال شود. اگر قبلاً ایمیل بازیابی ثبت نکرده‌ای، اول وارد حساب شو و از تنظیمات ایمیلت را اضافه کن.",
+                    color = Silver, fontFamily = Vazir)
+                Spacer(Modifier.height(10.dp))
+                AccountField(forgotEmail, { forgotEmail = it }, "ایمیل", ltr = true)
+            } },
+            confirmButton = { Button(onClick = {
+                busy = true
+                scope.launch {
+                    val err = withContext(Dispatchers.IO) { Account.recoverPassword(ctx, forgotEmail) }
+                    busy = false; showForgot = false
+                    msg = err ?: "لینک بازیابی به ایمیلت ارسال شد؛ روی لینک بزن تا به برنامه برگردی و رمز جدید بگذاری"
+                }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Text("ارسال لینک بازیابی", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { showForgot = false }) {
+                Text("انصراف", color = Silver, fontFamily = Vazir) } })
+    }
+    if (resetToken.isNotBlank()) {
+        AlertDialog(onDismissRequest = {}, containerColor = Color(0xFF141418),
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("رمز جدید", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+            text = { AccountField(newPassword, { newPassword = it }, "رمز عبور جدید", password = true) },
+            confirmButton = { Button(onClick = {
+                busy = true
+                scope.launch {
+                    val err = withContext(Dispatchers.IO) { Account.resetPassword(ctx, resetToken, newPassword) }
+                    busy = false
+                    if (err == null) {
+                        Prefs.set(ctx, "pending_reset_token", ""); resetToken = ""; newPassword = ""
+                        msg = "رمزت عوض شد؛ حالا با رمز جدید وارد شو"
+                    } else msg = err
+                }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Text("ذخیره رمز جدید", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = {
+                Prefs.set(ctx, "pending_reset_token", ""); resetToken = ""
+            }) { Text("انصراف", color = Silver, fontFamily = Vazir) } })
+    }
+    if (showRecoveryEmail) {
+        AlertDialog(onDismissRequest = { showRecoveryEmail = false }, containerColor = Color(0xFF141418),
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("ایمیل بازیابی رمز", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+            text = { Column {
+                Text("ایمیل واقعی‌ات را ثبت کن تا اگر رمزت را فراموش کردی، لینک بازیابی به همان ایمیل برود. ممکن است ایمیل تأیید هم برایت بیاید.",
+                    color = Silver, fontFamily = Vazir)
+                Spacer(Modifier.height(10.dp))
+                AccountField(recoveryEmail, { recoveryEmail = it }, "ایمیل", ltr = true)
+            } },
+            confirmButton = { Button(onClick = {
+                busy = true
+                scope.launch {
+                    val err = withContext(Dispatchers.IO) { Account.setRecoveryEmail(ctx, recoveryEmail) }
+                    busy = false; showRecoveryEmail = false
+                    msg = err ?: "ایمیل بازیابی ثبت شد؛ اگر ایمیل تأیید آمد، آن را تأیید کن"
+                }
+            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Text("ثبت ایمیل", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },
+            dismissButton = { TextButton(onClick = { showRecoveryEmail = false }) {
                 Text("انصراف", color = Silver, fontFamily = Vazir) } })
     }
 }

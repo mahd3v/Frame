@@ -85,6 +85,9 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
 
         when {
             !loaded -> Text("در حال بارگذاری نظرات…", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+            Account.lastCommentsError != null -> Text(
+                Account.lastCommentsError!!,
+                color = Silver, fontFamily = Vazir, fontSize = 13.sp)
             comments == null -> Text(
                 "بخش نظرات هنوز فعال نشده؛ به‌زودی می‌آید.",
                 color = Silver, fontFamily = Vazir, fontSize = 13.sp)

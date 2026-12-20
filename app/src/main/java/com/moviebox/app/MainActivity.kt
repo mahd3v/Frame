@@ -93,6 +93,13 @@ val Vazir = FontFamily(Font(R.font.vazirmatn_regular), Font(R.font.vazirmatn_bol
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // لینک بازیابی رمز: frame://reset-password#access_token=...&type=recovery
+        runCatching {
+            val frag = intent?.data?.fragment.orEmpty()
+            val token = frag.split("&").firstOrNull { it.startsWith("access_token=") }
+                ?.substringAfter("=")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            if (!token.isNullOrBlank()) Prefs.set(this, "pending_reset_token", token)
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Card)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
