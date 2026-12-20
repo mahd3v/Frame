@@ -48,15 +48,16 @@ object CCloud {
     }
 
     private fun normTitle(t: String): String {
-        // حروف ترکی/لهجه‌دار به لاتین ساده برگردند تا «Recep İvedik» با «Recep Ivedik» یکی شود
-        val folded = t.lowercase()
-            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
-            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
-            .replace('â', 'a').replace('î', 'i').replace('û', 'u')
-            .replace('é', 'e').replace('è', 'e').replace('á', 'a').replace('à', 'a')
+        // همه لهجه‌ها و حروف خاص زبان‌ها (ترکی، سوئدی، آلمانی، فرانسوی و...) به لاتین ساده
+        // برگردند تا املای اسم فیلم در هر زبانی با منبع یکی شود و تطابق رد نشود.
+        var folded = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        folded = folded
+            .replace("ı", "i").replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
+            .replace("ø", "o").replace("å", "a").replace("ð", "d").replace("þ", "th")
+            .replace("ł", "l").replace("đ", "d").replace("ŋ", "n")
         return folded.replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
     }
-
     /** جستجو با هر دو عنوان به‌صورت موازی؛ نتیجه کش می‌شود. */
     private fun search(movie: Movie): JSONObject? {
         val cacheKey = "${movie.id}|${movie.isTv}|${movie.title}|${movie.originalTitle}"
