@@ -311,9 +311,16 @@ object ImageCache {
             }
             f.delete()
         }
-        val bytes = runCatching {
+        var bytes = runCatching {
             URL(url).openStream().use { it.readBytes() }
-        }.getOrNull() ?: return null
+        }.getOrNull()
+        if (bytes == null && url.contains("image.tmdb.org")) {
+            // پوستر TMDB بدون فیلترشکن باز نشد؛ همان عکس از واسط تصویری عمومی
+            val proxied = "https://wsrv.nl/?url=" +
+                java.net.URLEncoder.encode(url.removePrefix("https://"), "UTF-8")
+            bytes = runCatching { URL(proxied).openStream().use { it.readBytes() } }.getOrNull()
+        }
+        if (bytes == null) return null
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         memory.put(url, bmp)
         runCatching { f.writeBytes(bytes); prune(c) }

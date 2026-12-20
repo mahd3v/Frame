@@ -756,6 +756,14 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         return@withContext
                     }
                 }
+                // TMDB جواب نداد (مثلاً بدون فیلترشکن)؛ کاتالوگ آماده از CDN
+                val catalog = Api.catalogHome()
+                if (catalog.any { it.second.isNotEmpty() }) {
+                    val merged = mergeFixedHomeRows(catalog, previousRows)
+                    rows = merged
+                    FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() }, "")
+                    return@withContext
+                }
                 val ytsRows = coroutineScope {
                     listOf(
                         async { "پردانلودترین‌ها" to Api.ytsRow("download_count") },
@@ -1321,7 +1329,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
                 if (!loading && results.isEmpty())
-                    Text("نتیجه‌ای پیدا نشد", color = Color.Gray, fontFamily = Vazir)
+                    Text("نتیجه‌ای پیدا نشد؛ اگر بدون فیلترشکن هستی ممکن است جستجو موقتاً کار نکند، دوباره تلاش کن.", color = Color.Gray, fontFamily = Vazir)
             }
             items(results) { m ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)

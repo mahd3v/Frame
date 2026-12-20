@@ -109,11 +109,67 @@ object Api {
         return "magnet:?xt=urn:btih:$hash&dn=" + URLEncoder.encode(name, "UTF-8") + tr
     }
 
-    private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
+    // دامنه‌های TMDB به ترتیب امتحان می‌شوند تا بدون فیلترشکن هم اگر یکی
+    // باز نشد، بعدی جواب بدهد؛ دامنه‌ای که جواب داده اول امتحان می‌شود.
+    private val tmdbHosts = listOf("api.themoviedb.org", "api.tmdb.org")
+    @Volatile private var tmdbHostIdx = 0
+
+    private fun getOnce(url: String, headers: Map<String, String>): String? = try {
         val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
+
+    private fun get(url: String, headers: Map<String, String> = emptyMap()): String? {
+        if (!url.contains("api.themoviedb.org")) return getOnce(url, headers)
+        val order = (tmdbHosts.indices).sortedBy { if (it == tmdbHostIdx) 0 else 1 }
+        for (i in order) {
+            val body = getOnce(url.replace("api.themoviedb.org", tmdbHosts[i]), headers)
+            if (body != null) { tmdbHostIdx = i; return body }
+        }
+        return null
+    }
+
+    /**
+     * کاتالوگ آماده صفحه خانه از CDN عمومی jsDelivr؛ وقتی TMDB بدون فیلترشکن
+     * باز نمی‌شود خانه خالی نمی‌ماند. چند آینه jsDelivr به ترتیب امتحان می‌شوند.
+     */
+    fun catalogHome(): List<Pair<String, List<Movie>>> {
+        val urls = listOf(
+            "https://cdn.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
+            "https://fastly.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
+            "https://gcore.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
+        )
+        for (url in urls) {
+            val body = get(url) ?: continue
+            val rows = runCatching {
+                val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
+                (0 until arr.length()).mapNotNull { i ->
+                    val row = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val items = row.optJSONArray("items") ?: JSONArray()
+                    val movies = (0 until items.length()).mapNotNull { j ->
+                        items.optJSONObject(j)?.let { m ->
+                            Movie(
+                                id = m.optString("id"), title = m.optString("title"),
+                                year = m.optInt("year"), rating = m.optDouble("rating"),
+                                poster = m.optString("poster"), backdrop = m.optString("backdrop"),
+                                overview = m.optString("overview"), genres = emptyList(),
+                                imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
+                                popularity = m.optDouble("popularity"),
+                                originalTitle = m.optString("originalTitle"),
+                                genreIds = m.optJSONArray("genreIds")?.let { a ->
+                                    (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+                                originalLanguage = m.optString("originalLanguage"),
+                            )
+                        }
+                    }
+                    if (movies.isEmpty()) null else row.optString("title") to movies
+                }
+            }.getOrNull()
+            if (!rows.isNullOrEmpty()) return rows
+        }
+        return emptyList()
+    }
 
     private fun getFast(url: String): String? = try {
         val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
