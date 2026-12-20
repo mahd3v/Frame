@@ -347,7 +347,14 @@ object Api {
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> parseTmdb(o, true) } }
     }
 
-    private fun normTitle(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+    private fun normTitle(t: String): String {
+        var f = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        f = f.replace("ı", "i").replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
+            .replace("ø", "o").replace("å", "a").replace("ð", "d").replace("þ", "th")
+            .replace("ł", "l").replace("đ", "d")
+        return f.replace(Regex("[^a-z0-9\\u0600-\\u06FF]+"), " ").trim()
+    }
 
     /** جستجوی جامع: multi+movie+tv در فارسی و انگلیسی، ادغام و مرتب‌سازی با ربط و محبوبیت؛
      *  عنوان‌های آینده (مثل سریال ۲۰۲۶) هم می‌آیند چون فیلتر تاریخی نداریم. */
@@ -526,21 +533,37 @@ object Api {
      * (جستجوی هم‌نام پایه، مثل «Recep Ivedik» برای قسمت‌های رجب ایودیک)؛
      * قسمت‌های مجموعه اول می‌آیند.
      */
+    /**
+     * عناوین مرتبط (قانون محمد): اول قسمت‌های دیگر همان مجموعه (هم‌نام پایه، مرتب سال)،
+     * بعد پیشنهاد بر اساس ژانر + زبان اصلی با امتیاز/رأی معقول؛ توصیه‌های بی‌ربط TMDB نمی‌آیند.
+     */
     fun relatedTitles(key: String, movie: Movie): List<Movie> {
         if (key.isBlank()) return emptyList()
         val out = LinkedHashMap<String, Movie>()
         val base = (movie.originalTitle.ifBlank { movie.title })
-            .replace(Regex("[\\s:：\\-–]*\\d+$"), "").trim()
+            .replace(Regex("[\\s:\\-–]*\\d+$"), "").trim()
         if (base.length >= 3) {
             val found = if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
-            val baseNorm = base.lowercase()
-            found.filter { it.id != movie.id }
-                .filter { (it.originalTitle.ifBlank { it.title }).lowercase().startsWith(baseNorm) }
+            val baseNorm = normTitle(base)
+            found.filter { it.id != movie.id && it.poster.isNotBlank() }
+                .filter { normTitle(it.originalTitle.ifBlank { it.title }).startsWith(baseNorm) }
                 .sortedBy { it.year }
                 .forEach { out.putIfAbsent(it.id, it) }
         }
-        tmdbRecommendations(key, movie).forEach { out.putIfAbsent(it.id, it) }
-        return out.values.filter { it.poster.isNotBlank() }.take(20)
+        if (out.size < 12) {
+            val genres = movie.genreIds.take(2).joinToString("%7C")
+            val lang = movie.originalLanguage
+            val params = StringBuilder()
+            if (genres.isNotBlank()) params.append("&with_genres=").append(genres)
+            if (lang.isNotBlank()) params.append("&with_original_language=").append(lang)
+            params.append("&vote_average.gte=6.0&vote_count.gte=100")
+            tmdbDiscoverParams(key, movie.isTv, params.toString())
+                .filter { it.id != movie.id && it.poster.isNotBlank() }
+                .sortedWith(compareByDescending<Movie> { it.popularity }
+                    .thenByDescending { it.rating })
+                .forEach { out.putIfAbsent(it.id, it) }
+        }
+        return out.values.take(12)
     }
 
     /** یک قسمت مشخص سریال با زبان دلخواه؛ برای خلاصه قسمت قبل (fa و در نبودش en) */
