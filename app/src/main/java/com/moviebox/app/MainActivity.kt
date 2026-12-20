@@ -910,7 +910,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         }, shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (heroFav) Red else Color(0xCC333333))) {
-                            Icon(if (heroFav) Icons.Filled.Check else Icons.Filled.Add, null,
+                            Icon(Icons.Filled.Bookmark, null,
                                 tint = Color.White)
                             Text("لیست من", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
@@ -1818,11 +1818,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
-                IconButton(onClick = { toggleFav() },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-                    Icon(if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, null,
-                        tint = if (isFav) Color(0xFFFF5A76) else Color.White)
-                }
                 Row(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                     NetImage(movie.poster, Modifier.width(96.dp).height(140.dp).clip(RoundedCornerShape(10.dp)))
                     Spacer(Modifier.width(12.dp))
@@ -1881,7 +1876,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.clickable { toggleFav() }
                         .padding(8.dp)) {
-                    Icon(if (isFav) Icons.Filled.Check else Icons.Filled.Add, null, tint = Color.White)
+                    Icon(Icons.Filled.Bookmark, null,
+                        tint = if (isFav) Red else Color.White)
                     Text("لیست من", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -2240,7 +2236,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
             else -> if (!loggedIn) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(horizontal = 32.dp)) {
-                        Icon(Icons.Filled.FavoriteBorder, null, tint = Color(0xFF3A3A3A),
+                        Icon(Icons.Filled.Bookmark, null, tint = Color(0xFF3A3A3A),
                             modifier = Modifier.size(96.dp))
                         Spacer(Modifier.height(16.dp))
                         Text("علاقه‌مندی‌ها مخصوص کاربرهاست", color = Color.White, fontFamily = Vazir,
@@ -2258,8 +2254,8 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     }
                 }
                 else if (favorites.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.FavoriteBorder, "هنوز علاقه‌مندی نداری",
-                    "روی قلب یا «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+                    Icons.Filled.Bookmark, "هنوز چیزی را ذخیره نکرده‌ای",
+                    "روی علامت بوکمارک «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
                 else LazyVerticalGrid(columns = GridCells.Fixed(3),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -2272,8 +2268,8 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                                 Library.toggleFavorite(ctx, m)
                                 favorites = Library.favorites(ctx)
                             }, modifier = Modifier.align(Alignment.TopStart)) {
-                                Icon(Icons.Filled.Favorite, "حذف از علاقه‌مندی‌ها",
-                                    tint = Color(0xFFFF5A76))
+                                Icon(Icons.Filled.Bookmark, "حذف از علاقه‌مندی‌ها",
+                                    tint = Color.White)
                             }
                         }
                     }
