@@ -786,15 +786,19 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 Text("FRAME", color = Red, fontWeight = FontWeight.Black, fontSize = 27.sp,
                     letterSpacing = 3.sp)
                 Spacer(Modifier.width(8.dp))
-                Text("خانه", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Red)
-                    .padding(horizontal = 7.dp, vertical = 2.dp)) {
-                    Text("BETA", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Column {
+                    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(4.dp)).background(Red)
+                        .padding(horizontal = 4.dp, vertical = 1.dp)) {
+                        Text("BETA", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                    }
+                    Text("خانه", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 19.sp)
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = openSmartSearch) {
+                    Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
+                }
                 Box(Modifier.clickable { openNotifications() }) {
                     Icon(Icons.Filled.Notifications, "اعلان‌ها", tint = Color.White)
                     val unread = remember(refresh) { FavNotify.unread(ctx) }
@@ -818,14 +822,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                             containerColor = Color(0xFF1F1F1F), labelColor = Color.White),
                         border = null)
                 }
-                Spacer(Modifier.width(9.dp))
-                FilterChip(selected = false, onClick = openSmartSearch,
-                    label = { Text("جستجوی هوشمند", fontFamily = Vazir, fontWeight = FontWeight.Bold) },
-                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null,
-                        tint = Color(0xFFFF3B47), modifier = Modifier.size(17.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF2A0D10), labelColor = Color.White),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6E1A22)))
             }
         }
         if (continueList.isNotEmpty()) item {
