@@ -171,6 +171,30 @@ object Api {
         return emptyList()
     }
 
+
+    // ---------- حالت دوگانه اتصال ----------
+    // در صفحه لودینگ سنجیده می‌شود: اگر TMDB باز شد حالت عادی، وگرنه
+    // (اینترنت ایران بدون فیلترشکن) خانه و جستجو از کاتالوگ منبع دوم می‌آیند.
+    @Volatile var iranMode: Boolean = false
+        private set
+    @Volatile var modeProbed: Boolean = false
+        private set
+
+    /** سنجش سریع باز شدن TMDB؛ نتیجه در iranMode می‌نشیند. */
+    fun probeMode(key: String): Boolean {
+        val ok = key.isNotBlank() && tmdbHosts.any { host ->
+            try {
+                val req = Request.Builder()
+                    .url("https://$host/3/configuration?api_key=$key")
+                    .header("User-Agent", "Frame/5.2 Android").build()
+                fastHttp.newCall(req).execute().use { it.isSuccessful }
+            } catch (e: Exception) { false }
+        }
+        iranMode = !ok
+        modeProbed = true
+        return iranMode
+    }
+
     private fun getFast(url: String): String? = try {
         val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
         fastHttp.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }

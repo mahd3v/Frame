@@ -290,7 +290,37 @@ fun App() {
     var showOnboarding by remember { mutableStateOf(!Prefs.onboardingDone(ctx)) }
     if (showOnboarding) { OnboardingScreen { showOnboarding = false }; return }
     var showSplash by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { delay(2100); showSplash = false }
+    // صفحه لودینگ: وضعیت اتصال سنجیده می‌شود؛ TMDB باز نشد یعنی حالت بدون فیلترشکن
+    LaunchedEffect(Unit) {
+        val started = System.currentTimeMillis()
+        withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
+        val wait = 1200 - (System.currentTimeMillis() - started)
+        if (wait > 0) delay(wait)
+        showSplash = false
+    }
+    // با تغییر شبکه (روشن/خاموش شدن فیلترشکن) حالت دوباره سنجیده می‌شود
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+            as android.net.ConnectivityManager
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                scope.launch {
+                    val before = Api.iranMode
+                    withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
+                    if (Api.iranMode != before) homeRefresh++
+                }
+            }
+            override fun onLost(network: android.net.Network) {
+                scope.launch {
+                    val before = Api.iranMode
+                    withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
+                    if (Api.iranMode != before) homeRefresh++
+                }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm.unregisterNetworkCallback(callback) } }
+    }
     if (showSplash) { SplashScreen(); return }
     updateDialog?.let { rel ->
         Dialog(onDismissRequest = { if (!updateRunning) updateDialog = null }) {
@@ -707,7 +737,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     var reloadTick by remember { mutableStateOf(0) }
     var chipIdx by remember { mutableStateOf(FrameCache.homeChip) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
-    val favorites = remember(refresh) { if (Account.isLoggedIn(ctx)) Library.favorites(ctx) else emptyList() }
+    val favorites = remember(refresh) { Library.favorites(ctx) }
     LaunchedEffect(reloadTick) {
         // کش تازه است؟ اصلاً شبکه صدا زده نمی‌شود. وگرنه تازه‌سازی بی‌صدا در پس‌زمینه.
         // کشی که انیمهٔ پر ندارد تازه حساب نمی‌شود تا ردیف انیمه حتماً گرفته شود.
@@ -723,7 +753,16 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         try {
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
-                if (key.isNotBlank()) {
+                // حالت بدون فیلترشکن: خانه از کاتالوگ منبع دوم می‌آید
+                if (Api.iranMode) {
+                    val iranRows = CCloud.catalogHome()
+                    if (iranRows.any { it.second.isNotEmpty() }) {
+                        rows = iranRows
+                        FrameCache.saveHome(ctx, iranRows, "")
+                        return@withContext
+                    }
+                }
+                if (key.isNotBlank() && !Api.iranMode) {
                     // انیمه تا ۳ بار تلاش می‌کند؛ بار سوم بدون فیلتر حداقل رأی.
                     suspend fun fetchAnime(): List<Movie> {
                         val queries = listOf(ANIME_QUERY, ANIME_QUERY, ANIME_FALLBACK_QUERY)
@@ -906,15 +945,10 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                             mutableStateOf(Library.isFavorite(ctx, hero))
                         }
                         Button(onClick = {
-                            if (!Account.isLoggedIn(ctx)) {
-                                Toast.makeText(ctx, "برای لیست من اول ثبت‌نام یا وارد شو", Toast.LENGTH_LONG).show()
-                                requireLogin()
-                            } else {
-                                heroFav = Library.toggleFavorite(ctx, hero)
-                                Toast.makeText(ctx,
-                                    if (heroFav) "به لیست من اضافه شد" else "از لیست من حذف شد",
-                                    Toast.LENGTH_SHORT).show()
-                            }
+                            heroFav = Library.toggleFavorite(ctx, hero)
+                            Toast.makeText(ctx,
+                                if (heroFav) "به لیست من اضافه شد" else "از لیست من حذف شد",
+                                Toast.LENGTH_SHORT).show()
                         }, shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (heroFav) Red else Color(0xCC333333))) {
@@ -1139,6 +1173,11 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
         val query = q.trim()
         // جستجوی جامع: فیلم و سریال با هم (قبلاً پیش‌فرض فقط فیلم بود و سریال‌ها نمی‌آمدند)
         run("search2:${query.lowercase()}", "نتیجه جستجو: $query") {
+            // حالت بدون فیلترشکن: جستجو از کاتالوگ منبع دوم
+            if (Api.iranMode) {
+                val iran = CCloud.catalogSearch(query)
+                if (iran.isNotEmpty()) return@run iran
+            }
             val key = Prefs.tmdbKey(ctx)
             val tmdb = Api.tmdbSearchAll(key, query)
             val catalog = Api.persianCatalogSearch(key, query)
@@ -1637,10 +1676,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var loading by remember { mutableStateOf(cachedDetail == null && cachedSources == null) }
     var msg by remember { mutableStateOf<String?>(null) }
     var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
-    var showLoginPrompt by remember { mutableStateOf(false) }
     fun toggleFav() {
-        if (!Account.isLoggedIn(ctx)) showLoginPrompt = true
-        else isFav = Library.toggleFavorite(ctx, movie)
+        isFav = Library.toggleFavorite(ctx, movie)
     }
     // سریال
     var seasons by remember { mutableStateOf(cachedDetail?.second ?: emptyList()) }
@@ -1676,6 +1713,18 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (detailFresh && episodes.isNotEmpty()) { loading = false; return@LaunchedEffect }
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
+                // حالت بدون فیلترشکن یا عنوان کاتالوگ منبع دوم: فصل/قسمت از همان منبع
+                if (Api.iranMode || movie0.id.startsWith("cc")) {
+                    val ss = CCloud.seriesSeasons(movie0)
+                    if (ss.isNotEmpty()) {
+                        seasons = ss
+                        if (season !in ss) season = ss.first()
+                        val eps = CCloud.seriesEpisodes(movie0, season)
+                        if (eps.isNotEmpty()) episodes = eps
+                        loading = false
+                        return@withContext
+                    }
+                }
                 val (full, ss) = Api.tmdbTvDetail(key, movie0)
                 if (full.imdb.isNotBlank() || full.genres.isNotEmpty() || cachedDetail == null) {
                     movie = full; seasons = ss
@@ -1741,7 +1790,10 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         if (cachedEps != null) { episodes = cachedEps; epLoading = false }
         else { episodes = emptyList(); epLoading = true }
         scope.launch {
-            val fresh = withContext(Dispatchers.IO) { Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s) }
+            val fresh = withContext(Dispatchers.IO) {
+                if (Api.iranMode || movie.id.startsWith("cc")) CCloud.seriesEpisodes(movie, s)
+                else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
+            }
             if (fresh.isNotEmpty() && season == s) {
                 episodes = fresh
                 withContext(Dispatchers.IO) { FrameCache.saveEpisodes(ctx, movie, s, fresh) }
@@ -1800,23 +1852,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     }
 
     if (showRecap && selectedEp != null) RecapDialog(movie, selectedEp!!) { showRecap = false }
-    if (showLoginPrompt) AlertDialog(
-        onDismissRequest = { showLoginPrompt = false },
-        containerColor = Card,
-        title = { Text("ثبت‌نام لازم است", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
-        text = { Text("علاقه‌مندی‌ها و لیست من برای هر کاربر جدا ذخیره می‌شود؛ اول ثبت‌نام کن یا وارد شو.",
-            color = Silver, fontFamily = Vazir) },
-        confirmButton = {
-            Button(onClick = { showLoginPrompt = false; requireLogin() },
-                colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                Text("ثبت‌نام / ورود", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { showLoginPrompt = false }) {
-                Text("بعداً", color = Silver, fontFamily = Vazir)
-            }
-        })
     LazyColumn(Modifier.fillMaxSize(), state = detailListState) {
         item {
             Box(Modifier.fillMaxWidth().height(420.dp)) {
@@ -2131,14 +2166,13 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
     var list by remember { mutableStateOf(Library.downloads(ctx)) }
     var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
     var favorites by remember { mutableStateOf(Library.favorites(ctx)) }
-    val loggedIn = Account.isLoggedIn(ctx)
     var activeProgress by remember { mutableStateOf(0f) }
     var activeRate by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         while (true) {
             list = Library.downloads(ctx)
             continueList = Library.continueList(ctx)
-            if (loggedIn) favorites = Library.favorites(ctx)
+            favorites = Library.favorites(ctx)
             val (pr, r, _) = TorrentStream.progress()
             activeProgress = pr; activeRate = r
             delay(2000)
@@ -2273,27 +2307,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                         }
                     }
                 }
-            else -> if (!loggedIn) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(horizontal = 32.dp)) {
-                        Icon(Icons.Filled.Bookmark, null, tint = Color(0xFF3A3A3A),
-                            modifier = Modifier.size(96.dp))
-                        Spacer(Modifier.height(16.dp))
-                        Text("علاقه‌مندی‌ها مخصوص کاربرهاست", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text("برای هر کاربر جدا ذخیره می‌شود؛ اول ثبت‌نام کن یا وارد شو.",
-                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 22.sp)
-                        Spacer(Modifier.height(18.dp))
-                        Button(onClick = requireLogin, shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                            Text("ثبت‌نام / ورود", color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                else if (favorites.isEmpty()) DownloadsEmptyState(
+            else -> if (favorites.isEmpty()) DownloadsEmptyState(
                     Icons.Filled.Bookmark, "هنوز چیزی را ذخیره نکرده‌ای",
                     "روی علامت بوکمارک «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
                 else LazyVerticalGrid(columns = GridCells.Fixed(3),

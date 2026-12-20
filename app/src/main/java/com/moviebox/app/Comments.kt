@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 /**
  * نظرات کاربران پایین باکس دانلود مستقیم و «عناوین مرتبط» پایین نظرات.
  * نظر اسپویل‌دار برای بقیه پوشیده می‌آید و با «نمایش اسپویل» باز می‌شود.
- * مهمان فقط می‌خواند؛ برای نوشتن به ورود هدایت می‌شود.
+ * نظر دادن برای همه است؛ مهمان با نام دلخواه می‌نویسد و ورود فقط برای همگام‌سازی است.
  * اگر جدول comments هنوز در Supabase ساخته نشده باشد، پیام فارسی می‌آید و کرش نمی‌کند.
  */
 
@@ -56,6 +56,7 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
     var spoiler by remember(movie.id) { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var guestName by remember(movie.id) { mutableStateOf("") }
     val loggedIn = Account.isLoggedIn(ctx)
 
     fun reload() {
@@ -98,17 +99,20 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
         }
 
         Spacer(Modifier.height(12.dp))
-        if (!loggedIn) {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-                .background(Color(0xFF232323))
-                .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
-                .clickable { requireLogin() }
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-                contentAlignment = Alignment.Center) {
-                Text("برای نظر دادن وارد حسابت شو", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (!loggedIn) {
+                OutlinedTextField(
+                    value = guestName, onValueChange = { guestName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("نامت (اختیاری)", color = Silver, fontFamily = Vazir) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                        focusedBorderColor = Red, unfocusedBorderColor = Color(0xFF383838),
+                        focusedContainerColor = Color(0xFF141414),
+                        unfocusedContainerColor = Color(0xFF141414)))
+                Spacer(Modifier.height(8.dp))
             }
-        } else {
             OutlinedTextField(
                 value = draft, onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -141,7 +145,7 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
                         sending = true; error = null
                         scope.launch {
                             val err = withContext(Dispatchers.IO) {
-                                Account.postComment(ctx, tmdbId, mediaType, draft, spoiler)
+                                Account.postComment(ctx, tmdbId, mediaType, draft, spoiler, guestName)
                             }
                             sending = false
                             if (err == null) { draft = ""; spoiler = false; reload() }
@@ -160,7 +164,6 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
                 Text(it, color = Color(0xFFFF6B6B), fontFamily = Vazir, fontSize = 12.sp,
                     modifier = Modifier.padding(top = 6.dp))
             }
-        }
     }
 }
 

@@ -186,4 +186,107 @@ object CCloud {
         }
         out
     }.getOrDefault(emptyList())
+
+    // ---------- حالت بدون فیلترشکن: کاتالوگ و جستجو از همین منبع ----------
+    // وقتی TMDB باز نمی‌شود، خانه و جستجو از کاتالوگ همین منبع می‌آیند؛
+    // پوسترها هم از همین منبع‌اند و لینک‌ها از قبل روی هر عنوان هستند.
+
+    private fun parseItem(item: JSONObject): Movie? {
+        val id = item.optInt("id")
+        val title = item.optString("title").trim()
+        if (id <= 0 || title.isBlank()) return null
+        // آیتم‌های تبلیغی/به‌روزرسانی خود منبع در کاتالوگ نیایند
+        if (title.contains("به روزرسانی") || title.contains("به‌روزرسانی")) return null
+        val isTv = item.optString("type") == "serie"
+        val genres = mutableListOf<String>()
+        item.optJSONArray("genres")?.let { a ->
+            for (i in 0 until a.length()) a.optJSONObject(i)?.optString("title")
+                ?.takeIf { it.isNotBlank() }?.let { genres += it }
+        }
+        val runtime = item.optString("duration").filter { it.isDigit() }.toIntOrNull() ?: 0
+        return Movie(
+            id = "cc$id", title = title, year = item.optInt("year"),
+            rating = item.optDouble("imdb").takeIf { it > 0 } ?: item.optDouble("rating"),
+            poster = item.optString("image"), backdrop = item.optString("cover")
+                .ifBlank { item.optString("image") },
+            overview = item.optString("description"), genres = genres,
+            imdb = "", runtime = runtime,
+            torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
+            isTv = isTv, originalTitle = title,
+        )
+    }
+
+    private fun catalogList(path: String): List<Movie> {
+        val body = get(path) ?: return emptyList()
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+        val seen = mutableSetOf<String>()
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(::parseItem) }
+            .filter { seen.add(it.id + it.isTv) }
+    }
+
+    /** ردیف‌های خانه در حالت بدون فیلترشکن، موازی از کاتالوگ منبع دوم. */
+    fun catalogHome(): List<Pair<String, List<Movie>>> {
+        val specs = listOf(
+            "جدیدترین فیلم‌ها" to "/api/movie/by/filtres/0/created/0/$KEY",
+            "جدیدترین سریال‌ها" to "/api/serie/by/filtres/0/created/0/$KEY",
+            "محبوب‌ترین فیلم‌ها" to "/api/movie/by/filtres/0/imdb/0/$KEY",
+            "محبوب‌ترین سریال‌ها" to "/api/serie/by/filtres/0/imdb/0/$KEY",
+            "تازه‌ترین فیلم‌ها" to "/api/movie/by/filtres/0/year/0/$KEY",
+            "تازه‌ترین سریال‌ها" to "/api/serie/by/filtres/0/year/0/$KEY",
+        )
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(specs.size)
+        return try {
+            specs.map { (title, path) -> pool.submit<Pair<String, List<Movie>>> {
+                title to catalogList(path)
+            } }.mapNotNull { runCatching { it.get() }.getOrNull() }
+                .filter { it.second.isNotEmpty() }
+        } finally { pool.shutdown() }
+    }
+
+    /** جستجو در حالت بدون فیلترشکن از کاتالوگ منبع دوم. */
+    fun catalogSearch(query: String): List<Movie> {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
+        val body = get("/api/search/$encoded/$KEY/") ?: return emptyList()
+        val posters = runCatching { JSONObject(body).optJSONArray("posters") }.getOrNull()
+            ?: return emptyList()
+        val seen = mutableSetOf<String>()
+        return (0 until posters.length())
+            .mapNotNull { posters.optJSONObject(it)?.let(::parseItem) }
+            .filter { seen.add(it.id + it.isTv) }
+    }
+
+    private fun seasonsOf(show: Movie): JSONArray? {
+        val id = show.id.removePrefix("cc").toIntOrNull()
+            ?: search(show)?.optInt("id")?.takeIf { it > 0 } ?: return null
+        seasonsCache[id]?.let { return it }
+        val body = get("/api/season/by/serie/$id/$KEY/") ?: return null
+        val parsed = runCatching { JSONArray(body) }.getOrNull() ?: return null
+        seasonsCache[id] = parsed
+        return parsed
+    }
+
+    /** فصل‌های سریال در حالت بدون فیلترشکن. */
+    fun seriesSeasons(show: Movie): List<Int> = runCatching {
+        val seasons = seasonsOf(show) ?: return emptyList()
+        (0 until seasons.length()).mapNotNull {
+            seasons.optJSONObject(it)?.optString("title")?.let(::seasonNumber)
+                ?.takeIf { n -> n > 0 }
+        }.distinct().sorted()
+    }.getOrDefault(emptyList())
+
+    /** قسمت‌های یک فصل در حالت بدون فیلترشکن. */
+    fun seriesEpisodes(show: Movie, season: Int): List<Episode> = runCatching {
+        val seasons = seasonsOf(show) ?: return emptyList()
+        val numbers = sortedSetOf<Int>()
+        for (i in 0 until seasons.length()) {
+            val seasonObj = seasons.optJSONObject(i) ?: continue
+            if (seasonNumber(seasonObj.optString("title")) != season) continue
+            val episodes = seasonObj.optJSONArray("episodes") ?: continue
+            for (j in 0 until episodes.length()) {
+                val ep = episodes.optJSONObject(j) ?: continue
+                numbers += ep.optString("title").trim().toIntOrNull() ?: (j + 1)
+            }
+        }
+        numbers.map { Episode(season, it, "", "", show.backdrop, 0.0) }
+    }.getOrDefault(emptyList())
 }

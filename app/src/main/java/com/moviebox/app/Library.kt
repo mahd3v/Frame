@@ -45,10 +45,9 @@ object Library {
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::movieFrom) }
     }
     fun isFavorite(c: Context, m: Movie) =
-        Account.isLoggedIn(c) && favorites(c).any { it.id == m.id && it.isTv == m.isTv }
-    /** علاقه‌مندی مخصوص کاربر ثبت‌نام‌شده است؛ بدون ورود چیزی ذخیره نمی‌شود. */
+        favorites(c).any { it.id == m.id && it.isTv == m.isTv }
+    /** علاقه‌مندی برای همه است و محلی ذخیره می‌شود؛ ورود فقط برای همگام‌سازی است. */
     fun toggleFavorite(c: Context, m: Movie): Boolean {
-        if (!Account.isLoggedIn(c)) return false
         val cur = favorites(c).toMutableList()
         val exists = cur.any { it.id == m.id && it.isTv == m.isTv }
         if (exists) cur.removeAll { it.id == m.id && it.isTv == m.isTv } else cur.add(0, m)

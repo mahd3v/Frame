@@ -132,16 +132,26 @@ object Account {
         }
     }
 
-    /** ثبت نظر کاربر واردشده؛ null یعنی موفق، وگرنه پیام خطای فارسی. */
+    /**
+     * ثبت نظر برای همه؛ مهمان با نام دلخواه (پیش‌فرض «کاربر فریم») می‌فرستد.
+     * اگر سرور نظرات هنوز نظر مهمان را قبول نکند، پیام فارسی واضح برمی‌گردد
+     * و برنامه قفل نمی‌شود. null یعنی موفق.
+     */
     fun postComment(c: Context, tmdbId: Int, mediaType: String,
-                    body: String, spoiler: Boolean): String? {
-        if (!isLoggedIn(c)) return "برای نظر دادن اول وارد حسابت شو"
+                    body: String, spoiler: Boolean, guestName: String = ""): String? {
+        val logged = isLoggedIn(c)
         val payload = JSONObject()
             .put("tmdb_id", tmdbId).put("media_type", mediaType)
-            .put("user_id", uid(c)).put("username", username(c).ifBlank { name(c) })
+            .put("username", if (logged) username(c).ifBlank { name(c) }
+                 else guestName.trim().ifBlank { "کاربر فریم" })
             .put("body", body.trim()).put("spoiler", spoiler)
-        val r = request(c, "POST", "/rest/v1/comments", payload, auth = true)
-        return if (r.ok) null else errorOf(r)
+        if (logged) payload.put("user_id", uid(c))
+        else payload.put("user_id", JSONObject.NULL)
+        val r = request(c, "POST", "/rest/v1/comments", payload, auth = logged)
+        if (r.ok) return null
+        if (!logged) return "نظر مهمان هنوز روی سرور فعال نشده؛ نظرت ثبت نشد، " +
+            "ولی بقیه برنامه بدون ورود کار می‌کند."
+        return errorOf(r)
     }
 
     /** ارسال لینک بازیابی رمز به ایمیل واقعی حساب. */
@@ -633,7 +643,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("مهمان فریم", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Text("برای علاقه‌مندی و همگام‌سازی وارد شو", color = Color(0xFF9A9AA3),
+                    Text("ورود فقط برای همگام‌سازی بین دستگاه‌هاست", color = Color(0xFF9A9AA3),
                         fontFamily = Vazir, fontSize = 12.sp)
                 }
                 Icon(Icons.Filled.ChevronLeft, null, tint = Color(0xFF8E8E96),
