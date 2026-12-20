@@ -72,7 +72,14 @@ object CCloud {
                         else -> 0
                     })
                 }
-                if (score == 0) continue
+                if (score == 0) {
+                    // عنوان فارسی فریم ممکن است فقط در توضیحات منبع باشد (مثل «عشق ممنوع»)
+                    val desc = normTitle(item.optString("description"))
+                    if (wantedTitles.any { it.isNotBlank() && desc.contains(it) }) score = 3
+                    // جستجو با نام اصلی دقیق برگشته و نوع/سال می‌خورد: همان است
+                    else if (query == movie.originalTitle.trim()) score = 3
+                    else continue
+                }
                 val year = item.optInt("year")
                 if (movie.year > 0 && year > 0) {
                     val diff = kotlin.math.abs(year - movie.year)
