@@ -103,7 +103,7 @@ object CCloud {
             out += Source(
                 name = name, quality = qualityLabel(src.optString("quality"), fallbackQuality),
                 size = "", seeds = 0, peers = 0, magnet = "",
-                provider = "پخش مستقیم", url = url,
+                provider = "منبع ۲", url = url,
             )
         }
         return out

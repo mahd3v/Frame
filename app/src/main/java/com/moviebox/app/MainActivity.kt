@@ -1362,10 +1362,10 @@ fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             // فقط کیفیت واقعی، حجم و نوع منبع؛ نام خام فایل نشان داده نمی‌شود
-            Text(listOf(src.quality, src.size, src.provider)
+            Text(listOf(src.quality, src.size)
                     .filter { it.isNotBlank() }.joinToString("  •  "),
                 color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-            Text(if (src.isDirect) "لینک مستقیم • بدون تورنت" else "سیدر: ${src.seeds}   پیر: ${src.peers}",
+            Text(if (src.isDirect) src.provider else "سیدر: ${src.seeds}   پیر: ${src.peers}",
                 color = if (src.isDirect) Color(0xFF8FE388) else Silver, fontFamily = Vazir, fontSize = 13.sp)
         }
         if (playOnly) {
