@@ -200,21 +200,38 @@ fun previousEpisode(season: Int, episode: Int, prevSeasonLastEpisode: Int = 0): 
 }
 
 /**
- * فیلتر سخت نتیجه‌ها: وقتی کاربر انیمه خواسته، فقط انیمیشن ژاپنی می‌ماند
- * (پیشنهادهای TMDB گاهی سریال لایواکشن یا انیمهٔ عاشقانه می‌دهند) و هر
- * ژانر خواسته‌شده باید واقعاً روی عنوان باشد.
+ * فیلتر سخت همهٔ نتیجه‌ها برای هر نوع درخواست: نوع، انیمه‌بودن، همهٔ
+ * ژانرهای خواسته‌شده، زبان، امتیاز و بازهٔ سال باید واقعاً روی عنوان باشد؛
+ * پیشنهاد خام TMDB به‌تنهایی قابل اعتماد نیست.
  */
-fun matchesSmartIntent(genreIds: List<Int>, originalLanguage: String, isTv: Boolean, intent: SmartIntent): Boolean {
+fun matchesSmartIntent(movie: Movie, intent: SmartIntent): Boolean {
     if (intent.type == SmartType.ANIME) {
-        if (16 !in genreIds) return false
-        if (originalLanguage.isNotBlank() && originalLanguage != "ja") return false
+        if (16 !in movie.genreIds) return false
+        if (movie.originalLanguage.isNotBlank() && movie.originalLanguage != "ja") return false
     }
-    if (intent.type == SmartType.MOVIE && isTv) return false
-    if (intent.type == SmartType.TV && !isTv) return false
+    if (intent.type == SmartType.MOVIE && movie.isTv) return false
+    if (intent.type == SmartType.TV && !movie.isTv) return false
     for (g in intent.genres) {
         val ids = SMART_GENRES[g] ?: continue
-        val wanted = if (isTv) ids.second else ids.first
-        if (genreIds.isNotEmpty() && wanted !in genreIds) return false
+        val wanted = if (movie.isTv) ids.second else ids.first
+        if (movie.genreIds.isNotEmpty() && wanted !in movie.genreIds) return false
     }
+    if (intent.language.isNotBlank() && movie.originalLanguage.isNotBlank() &&
+        movie.originalLanguage != intent.language) return false
+    if (intent.minRating > 0 && movie.rating in 0.1..intent.minRating - 0.5) return false
+    if (intent.yearFrom > 0 && movie.year in 1 until intent.yearFrom) return false
+    if (intent.yearTo > 0 && movie.year > intent.yearTo) return false
     return true
+}
+
+/** امتیاز ربط برای مرتب‌سازی: پیشنهاد چندبذری و ژانر مشترک بالاتر از محبوبیت خام. */
+fun smartRelevance(movie: Movie, intent: SmartIntent, votes: Int): Double {
+    var score = votes * 10.0 + movie.rating
+    for (g in intent.genres) {
+        val ids = SMART_GENRES[g] ?: continue
+        val wanted = if (movie.isTv) ids.second else ids.first
+        if (wanted in movie.genreIds) score += 3.0
+    }
+    if (intent.type == SmartType.ANIME && 16 in movie.genreIds) score += 5.0
+    return score
 }

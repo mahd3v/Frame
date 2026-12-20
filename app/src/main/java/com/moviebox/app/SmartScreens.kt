@@ -75,7 +75,7 @@ private fun enhanceIntentWithAi(aiKey: String, query: String, local: SmartIntent
 
 private fun discoverParams(intent: SmartIntent, isTv: Boolean): String {
     val sb = StringBuilder()
-    val genreIds = intent.genres.take(2).mapNotNull { g ->
+    val genreIds = intent.genres.mapNotNull { g ->
         SMART_GENRES[g]?.let { if (isTv) it.second else it.first }
     }.distinct()
     if (genreIds.isNotEmpty()) sb.append("&with_genres=").append(genreIds.joinToString(","))
@@ -89,7 +89,7 @@ private fun discoverParams(intent: SmartIntent, isTv: Boolean): String {
 
 /** اجرای کامل جستجوی هوشمند؛ در شبکهٔ خراب لیست خالی برمی‌گردد، نه کرش. */
 fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartIntent, List<SmartResult>> {
-    val intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
+    var intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
     val picks = mutableListOf<Pair<Movie, String>>()
 
     if (intent.similarTo.isNotBlank()) {
@@ -102,6 +102,11 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
             }
         } ?: candidates.firstOrNull()
         if (seed != null) {
+            if (16 in seed.genreIds && seed.originalLanguage == "ja" && intent.type == SmartType.ANY) {
+                // «مثل فلان انیمه» بدون گفتن کلمهٔ انیمه هم باید انیمه برگرداند
+                intent = intent.copy(type = SmartType.ANIME,
+                    genres = (listOf("انیمیشن") + intent.genres).distinct(), language = "ja")
+            }
             Api.tmdbRecommendations(tmdbKey, seed).forEach {
                 picks += it to "شبیه «${seed.title}»"
             }
@@ -132,13 +137,12 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
     }
 
     val filtered = picks.filter { (movie, _) ->
-        matchesSmartIntent(movie.genreIds, movie.originalLanguage, movie.isTv, intent)
+        matchesSmartIntent(movie, intent)
     }
     val deduped = dedupeRecommendations(filtered, keyOf = { "${it.isTv}:${it.id}" }, limit = 30)
     val sorted = deduped.sortedWith(
-        compareByDescending<SmartPick<Movie>> { it.votes }
-            .thenByDescending { it.item.popularity }
-            .thenByDescending { it.item.rating })
+        compareByDescending<SmartPick<Movie>> { smartRelevance(it.item, intent, it.votes) }
+            .thenByDescending { it.item.popularity })
     return intent to sorted.mapIndexed { i, p ->
         SmartResult(p.item, p.reason, smartMatchPercent(i, p.item.rating))
     }
