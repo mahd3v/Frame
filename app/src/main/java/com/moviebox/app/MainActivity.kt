@@ -2159,77 +2159,109 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
             0 -> if (list.isEmpty()) DownloadsEmptyState(
                     Icons.Filled.CloudDownload, "هیچ دانلودی یافت نشد",
                     "از صفحه هر فیلم یا سریال، باکس «دانلود» را بزن تا اینجا بیاید.")
-                else LazyColumn(Modifier.fillMaxSize(),
+                else LazyVerticalGrid(columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(list, key = { it.magnet }) { e ->
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(list, key = { it.magnet }) { e ->
                         val isActive = TorrentStream.activeMagnet == e.magnet && !e.done
                         val file = File(e.filePath)
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
-                            .padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            NetImage(e.poster, Modifier.width(54.dp).height(80.dp)
-                                .clip(RoundedCornerShape(8.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(e.title, color = Color.White, fontFamily = Vazir,
-                                    fontWeight = FontWeight.Bold, maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis)
-                                Spacer(Modifier.height(4.dp))
-                                Text(when {
-                                    e.done -> "تمام شد • ${if (file.exists()) Api.humanSize(file.length()) else ""}"
-                                    isActive -> "در حال دانلود: ${(activeProgress * 100).toInt()}٪ • ${Api.humanSize(activeRate)}/s"
-                                    e.filePath.isNotBlank() && file.exists() ->
-                                        "ناتمام • ${Api.humanSize(file.length())} گرفته شده"
-                                    else -> "در صف / متوقف"
-                                }, color = if (e.done) Color(0xFF7BD88A) else Silver,
-                                    fontFamily = Vazir, fontSize = 12.sp)
-                                if (isActive) LinearProgressIndicator(progress = { activeProgress },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Red,
-                                    trackColor = Color(0xFF2A2A2A))
-                            }
-                            if (e.filePath.isNotBlank() && file.exists() && file.length() > 1024 * 1024)
-                                IconButton(onClick = { playLocal(e) }) {
-                                    Icon(Icons.Filled.PlayCircle, "پخش", tint = Red,
-                                        modifier = Modifier.size(34.dp))
+                        val pct = (activeProgress * 100).toInt()
+                        Column(Modifier.clickable {
+                            if (e.filePath.isNotBlank() && file.exists() &&
+                                file.length() > 1024 * 1024) playLocal(e)
+                        }) {
+                            Box {
+                                NetImage(e.poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(10.dp)))
+                                // علامت وضعیت روی پوستر
+                                Row(Modifier.align(Alignment.TopStart).padding(4.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(when {
+                                        e.done -> Color(0xFF22C55E)
+                                        isActive -> Red
+                                        else -> Color(0xFF555555)
+                                    }).padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(when {
+                                        e.done -> Icons.Filled.Download
+                                        isActive -> Icons.Filled.Download
+                                        else -> Icons.Filled.Schedule
+                                    }, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    if (isActive) {
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("$pct٪", color = Color.White, fontFamily = Vazir,
+                                            fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    }
                                 }
-                            IconButton(onClick = {
-                                if (TorrentStream.activeMagnet == e.magnet) TorrentStream.stop()
-                                runCatching { file.delete() }
-                                Library.removeDownload(ctx, e)
-                                list = Library.downloads(ctx)
-                            }) { Icon(Icons.Filled.Delete, "حذف", tint = Color(0xFFFF8A8A)) }
+                                IconButton(onClick = {
+                                    if (TorrentStream.activeMagnet == e.magnet) TorrentStream.stop()
+                                    runCatching { file.delete() }
+                                    Library.removeDownload(ctx, e)
+                                    list = Library.downloads(ctx)
+                                }, modifier = Modifier.align(Alignment.BottomStart).size(32.dp)) {
+                                    Icon(Icons.Filled.Delete, "حذف", tint = Color.White,
+                                        modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(e.title, color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(when {
+                                e.done -> "دانلود کامل شد" +
+                                    if (file.exists()) " • ${Api.humanSize(file.length())}" else ""
+                                isActive -> "در حال دانلود • $pct٪"
+                                e.filePath.isNotBlank() && file.exists() ->
+                                    "ناتمام • ${Api.humanSize(file.length())}"
+                                else -> "در صف / متوقف"
+                            }, color = if (e.done) Color(0xFF22C55E) else Silver,
+                                fontFamily = Vazir, fontSize = 12.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             1 -> if (continueList.isEmpty()) DownloadsEmptyState(
                     Icons.Filled.History, "هنوز چیزی تماشا نکردی",
                     "فیلم و سریال‌هایی که ببینی اینجا می‌آیند تا از همان‌جا ادامه بدهی.")
-                else LazyColumn(Modifier.fillMaxSize(),
+                else LazyVerticalGrid(columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(continueList, key = { it.movie.id + it.epLabel }) { e ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
-                            .clickable { resume(e) }.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            NetImage(e.movie.poster, Modifier.width(54.dp).height(80.dp)
-                                .clip(RoundedCornerShape(8.dp)))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(e.movie.title + if (e.epLabel.isNotBlank()) " • ${e.epLabel}" else "",
-                                    color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (e.durationMs > 0) {
-                                    Spacer(Modifier.height(8.dp))
-                                    LinearProgressIndicator(
-                                        progress = { (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(), color = Red,
-                                        trackColor = Color(0xFF2A2A2A))
-                                    Text("${(e.positionMs * 100 / e.durationMs)}٪ دیده شده",
-                                        color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    gridItems(continueList, key = { it.movie.id + it.epLabel }) { e ->
+                        val frac = if (e.durationMs > 0)
+                            (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f
+                        val watchedFull = frac >= 0.90f
+                        Column(Modifier.clickable { resume(e) }) {
+                            Box {
+                                NetImage(e.movie.poster, Modifier.fillMaxWidth()
+                                    .aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
+                                // علامت چشم روی پوستر
+                                Box(Modifier.align(Alignment.TopStart).padding(4.dp)
+                                    .size(28.dp).clip(CircleShape)
+                                    .background(Color(0xCC000000)),
+                                    contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Visibility, null,
+                                        tint = if (watchedFull) Color(0xFF22C55E)
+                                               else Color(0xFF9E9E9E),
+                                        modifier = Modifier.size(17.dp))
                                 }
                             }
-                            Icon(Icons.Filled.PlayCircle, "ادامه", tint = Red,
-                                modifier = Modifier.size(34.dp))
+                            Spacer(Modifier.height(5.dp))
+                            Text(e.movie.title, color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(listOf(e.epLabel,
+                                e.movie.genres.firstOrNull() ?: "",
+                                if (e.movie.year > 0) e.movie.year.toString() else "")
+                                .filter { it.isNotBlank() }.joinToString(" • "),
+                                color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (watchedFull) "کامل دیده‌ای" else "نصفه دیده‌ای",
+                                color = if (watchedFull) Color(0xFF22C55E) else Silver,
+                                fontFamily = Vazir, fontSize = 12.sp)
                         }
                     }
                 }
@@ -2269,7 +2301,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                                 favorites = Library.favorites(ctx)
                             }, modifier = Modifier.align(Alignment.TopStart)) {
                                 Icon(Icons.Filled.Bookmark, "حذف از علاقه‌مندی‌ها",
-                                    tint = Color.White)
+                                    tint = Red)
                             }
                         }
                     }
