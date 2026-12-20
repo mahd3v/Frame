@@ -289,4 +289,89 @@ object CCloud {
         }
         numbers.map { Episode(season, it, "", "", show.backdrop, 0.0) }
     }.getOrDefault(emptyList())
+
+    /**
+     * عناوین مرتبط در حالت بدون فیلترشکن، از کاتالوگ همین منبع:
+     * اول قسمت‌های دیگر همان مجموعه (جستجوی هم‌نام پایه، مرتب سال)،
+     * بعد هم‌ژانرها با اولویت هم‌کشور بودن؛ پوستر و لینک‌ها از همین منبع‌اند.
+     */
+    fun relatedTitles(movie: Movie): List<Movie> = runCatching {
+        val out = LinkedHashMap<String, Movie>()
+        fun baseOf(t: String) = t.trim()
+            .replace(Regex("[\\s:\\-–—]*[0-9\\u06F0-\\u06F9\\u0660-\\u0669]+$"), "").trim()
+        val bases = listOf(movie.title, movie.originalTitle).map(::baseOf)
+            .filter { it.length >= 3 }.distinct()
+        val baseNorms = bases.map(::normTitle).filter { it.isNotBlank() }.distinct()
+        val selfNorms = listOf(movie.title, movie.originalTitle).map(::normTitle)
+            .filter { it.isNotBlank() }.distinct()
+        fun isSelf(m: Movie): Boolean {
+            if (m.id == movie.id) return true
+            val names = listOf(m.title, m.originalTitle).map(::normTitle)
+            return names.any { it in selfNorms } &&
+                (movie.year <= 0 || m.year <= 0 || m.year == movie.year)
+        }
+        // ۱) قسمت‌های دیگر همان مجموعه
+        val found = LinkedHashMap<String, Movie>()
+        for (base in bases) catalogSearch(base).forEach { found.putIfAbsent(it.id, it) }
+        found.values
+            .filter { it.isTv == movie.isTv && it.poster.isNotBlank() && !isSelf(it) }
+            .filter { candidate ->
+                val names = listOf(candidate.title, candidate.originalTitle)
+                    .map(::normTitle).filter { it.isNotBlank() }
+                names.any { name -> baseNorms.any { b -> name == b || name.startsWith("$b ") } }
+            }
+            .sortedBy { it.year }
+            .forEach { out.putIfAbsent(it.id, it) }
+        // ۲) هم‌ژانر/هم‌کشور از کاتالوگ: ژانر و کشور خود عنوان از نتیجه جستجوی منبع
+        if (out.size < 12) {
+            val selfRaw = search(movie)
+            val pseudo = setOf(16, 18, 22, 25)
+            val genreIds = mutableListOf<Int>()
+            selfRaw?.optJSONArray("genres")?.let { a ->
+                for (i in 0 until a.length()) {
+                    val g = a.optJSONObject(i) ?: continue
+                    val gid = g.optInt("id")
+                    if (gid > 0 && gid !in pseudo) genreIds += gid
+                }
+            }
+            val countryIds = mutableSetOf<Int>()
+            selfRaw?.optJSONArray("country")?.let { a ->
+                for (i in 0 until a.length()) a.optJSONObject(i)?.optInt("id")
+                    ?.takeIf { it > 0 }?.let { countryIds += it }
+            }
+            val type = if (movie.isTv) "serie" else "movie"
+            val paths = genreIds.take(2).map { "/api/$type/by/filtres/$it/imdb/0/$KEY" } +
+                listOf("/api/$type/by/filtres/0/imdb/0/$KEY")
+            for (path in paths.distinct()) {
+                if (out.size >= 12) break
+                val body = get(path) ?: continue
+                val arr = runCatching { JSONArray(body) }.getOrNull() ?: continue
+                val candidates = mutableListOf<Pair<Int, Movie>>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val m = parseItem(item) ?: continue
+                    if (m.isTv != movie.isTv || m.poster.isBlank() || isSelf(m)) continue
+                    var score = 0
+                    item.optJSONArray("genres")?.let { a ->
+                        for (j in 0 until a.length()) {
+                            val gid = a.optJSONObject(j)?.optInt("id") ?: 0
+                            if (gid in genreIds) score += 2
+                        }
+                    }
+                    item.optJSONArray("country")?.let { a ->
+                        for (j in 0 until a.length()) {
+                            val cid = a.optJSONObject(j)?.optInt("id") ?: 0
+                            if (cid in countryIds) score += 3
+                        }
+                    }
+                    if (movie.genres.isNotEmpty() && m.genres.any { it in movie.genres }) score += 2
+                    candidates += score to m
+                }
+                candidates.sortedWith(compareByDescending<Pair<Int, Movie>> { it.first }
+                    .thenByDescending { it.second.rating })
+                    .forEach { out.putIfAbsent(it.second.id, it.second) }
+            }
+        }
+        out.values.take(12)
+    }.getOrDefault(emptyList())
 }

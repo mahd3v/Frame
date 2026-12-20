@@ -233,7 +233,11 @@ fun RelatedSection(movie: Movie, open: (Movie) -> Unit) {
     LaunchedEffect(movie.id) {
         loading = true
         related = withContext(Dispatchers.IO) {
-            runCatching { Api.relatedTitles(Prefs.tmdbKey(ctx), movie) }.getOrDefault(emptyList())
+            runCatching {
+                // قانون محمد: فقط بدون فیلترشکن از کاتالوگ دوم؛ با فیلترشکن از TMDB خودمان.
+                if (Api.iranMode) CCloud.relatedTitles(movie)
+                else Api.relatedTitles(Prefs.tmdbKey(ctx), movie)
+            }.getOrDefault(emptyList())
         }
         loading = false
     }
