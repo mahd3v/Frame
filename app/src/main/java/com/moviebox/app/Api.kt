@@ -41,6 +41,9 @@ object Prefs {
     /** زیرنویس پیش‌فرض: fa/en/off */
     fun defaultSubtitle(c: Context) = get(c, "def_subtitle").ifBlank { "fa" }
     fun wifiOnlyDownload(c: Context) = get(c, "wifi_only") == "1"
+    /** منابع تورنت پیش‌فرض خاموش‌اند؛ فقط منابع ایرانی مستقیم نمایش داده می‌شوند
+     *  مگر کاربر در تنظیمات روشنشان کند. */
+    fun torrentEnabled(c: Context) = get(c, "torrent_enabled") == "1"
     /** کلید اختیاری هوش مصنوعی (Groq) که خود کاربر در تنظیمات وارد می‌کند؛
      *  هیچ کلید هوش مصنوعی داخل اپ نیست و قابلیت‌های هوشمند بدون آن هم کار می‌کنند. */
     fun aiKey(c: Context): String = get(c, "ai_key").trim()
@@ -752,12 +755,15 @@ object Api {
         return out
     }
 
-    fun builtInStreams(imdb: String, isTv: Boolean, season: Int = 0, episode: Int = 0): List<Source> {
+    fun builtInStreams(imdb: String, isTv: Boolean, season: Int = 0, episode: Int = 0,
+                       includeTorrent: Boolean = true): List<Source> {
         if (imdb.isBlank()) return emptyList()
         val id = if (isTv) "$imdb:$season:$episode" else imdb
         val type = if (isTv) "series" else "movie"
         val out = mutableListOf<Source>()
-        for ((index, base) in Prefs.builtInSources.withIndex()) {
+        // تورنت خاموش: فقط دو منبع مستقیم ایرانی پرسیده می‌شوند (سرعت + بدون تورنت)
+        val bases = if (includeTorrent) Prefs.builtInSources else Prefs.builtInSources.take(2)
+        for ((index, base) in bases.withIndex()) {
             // منبع اول (پخش مستقیم فارسی) گاهی با پاسخ موفق ولی stream خالی برمی‌گردد و
             // تلاش دوباره معمولاً جواب می‌دهد؛ پس فقط برای همان منبع تا ۳ بار تلاش می‌کنیم
             // و به محض پیدا شدن منبع مستقیم می‌ایستیم. بقیه منبع‌ها یک بار پرسیده می‌شوند.
@@ -777,15 +783,19 @@ object Api {
             out += best
         }
         // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر؛ تکراری‌ها حذف می‌شوند
-        return cleanSources(out)
+        return cleanSources(if (includeTorrent) out else out.filter { it.isDirect })
     }
 
-    fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> {
+    fun episodeSources(show: Movie, season: Int, episode: Int,
+                       includeTorrent: Boolean = true): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
         // منبع ایرانی دوبله/زیرنویس اول؛ اگر نبود، بقیه منبع‌ها مثل قبل کار می‌کنند
         val iranian = CCloud.episodeSources(show, season, episode)
-        val addon = builtInStreams(show.imdb, true, season, episode)
-        val all = iranian + addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
+        val addon = builtInStreams(show.imdb, true, season, episode, includeTorrent)
+        // تورنت خاموش: EZTV/Apibay اصلاً پرسیده نمی‌شوند
+        val all = if (includeTorrent)
+            iranian + addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
+        else iranian + addon
         return cleanSources(all).take(60)
     }
 

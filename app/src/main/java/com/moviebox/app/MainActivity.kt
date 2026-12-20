@@ -259,7 +259,8 @@ fun App() {
             Toast.makeText(ctx, "در حال پیدا کردن قسمت بعدی…", Toast.LENGTH_LONG).show()
             val candidates = listOf(req.season to req.episode + 1, req.season + 1 to 1)
             for ((s, e) in candidates) {
-                val sources = withContext(Dispatchers.IO) { Api.episodeSources(show, s, e) }
+                val sources = withContext(Dispatchers.IO) {
+                    Api.episodeSources(show, s, e, Prefs.torrentEnabled(ctx)) }
                 val prefQ = Prefs.defaultQuality(ctx)
                 val best = sources.filter { it.isDirect }.minByOrNull { src ->
                     val q = Regex("(2160|1440|1080|720|576|480|360)").find(src.quality)?.value?.toIntOrNull() ?: 0
@@ -1353,9 +1354,10 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
     }
 }
 
-/** ردیف منبع: یا فقط پخش (باکس پخش آنلاین) یا فقط دانلود (باکس دانلود) */
+/** ردیف منبع: پخش‌فقط، دانلود‌فقط، یا هر دو دکمه (باکس «لینک دانلود و پخش») */
 @Composable
-fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
+fun SourceRow(src: Source, playOnly: Boolean,
+              onDownloadAction: (() -> Unit)? = null, onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
         .clip(RoundedCornerShape(12.dp)).background(Card)
         .clickable { onAction() }.padding(12.dp),
@@ -1368,7 +1370,20 @@ fun SourceRow(src: Source, playOnly: Boolean, onAction: () -> Unit) {
             Text(if (src.isDirect) src.provider else "سیدر: ${src.seeds}   پیر: ${src.peers}",
                 color = if (src.isDirect) Color(0xFF8FE388) else Silver, fontFamily = Vazir, fontSize = 13.sp)
         }
-        if (playOnly) {
+        if (onDownloadAction != null) {
+            // هر دو دکمه: پخش و دانلود روی همان لینک مستقیم
+            Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
+                Text("پخش", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = onDownloadAction,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A))) {
+                Icon(Icons.Filled.Download, null, tint = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text("دانلود", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+            }
+        } else if (playOnly) {
             Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
                 Text("پخش", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
@@ -1449,8 +1464,11 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         val q = Regex("(2160|1440|1080|720|576|480|360)").find(src.quality)?.value?.toIntOrNull() ?: 0
         return if (prefQ == "auto") -q else kotlin.math.abs(q - (prefQ.toIntOrNull() ?: 1080))
     }
+    val torrentEnabled = Prefs.torrentEnabled(ctx)
     val direct = sources.filter { it.isDirect }.sortedBy { qRank(it) }
-    val torrent = sources.filter { !it.isDirect }.sortedBy { qRank(it) }
+    // تورنت خاموش (پیش‌فرض): هیچ ردیف/باکس تورنتی دیده نمی‌شود، حتی از کش قدیمی
+    val torrent = if (torrentEnabled) sources.filter { !it.isDirect }.sortedBy { qRank(it) }
+        else emptyList()
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (only == null || only == "play") {
         // باکس ۱: پخش آنلاین (فقط پخش)
@@ -1464,7 +1482,8 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                     Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text(if (loading) "در حال بررسی لینک‌ها…"
-                        else "بخش ایران و تورنت • ${direct.size + torrent.size} منبع",
+                        else if (torrentEnabled) "لینک دانلود و پخش و تورنت • ${direct.size + torrent.size} منبع"
+                        else "لینک دانلود و پخش • ${direct.size} منبع",
                         color = Color.White.copy(alpha = 0.85f), fontFamily = Vazir, fontSize = 13.sp)
                 }
                 Icon(if (openPlay) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
@@ -1479,7 +1498,7 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                     Icon(Icons.Filled.PlayArrow, null, tint = Color(0xFF8FE388), modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("بخش ایران", color = Color.White, fontFamily = Vazir,
+                        Text("لینک دانلود و پخش", color = Color.White, fontFamily = Vazir,
                             fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text("${direct.size} کیفیت • دوبله و زیرنویس فارسی", color = Silver,
                             fontFamily = Vazir, fontSize = 12.sp)
@@ -1491,10 +1510,13 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
             if (openPlayDirect) {
                 if (direct.isEmpty() && !loading)
                     Text("لینک پخش مستقیمی پیدا نشد.", color = Silver, fontFamily = Vazir)
-                direct.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
+                direct.forEach { src ->
+                    SourceRow(src, playOnly = true,
+                        onDownloadAction = { onDownload(src) }) { onPlay(src) }
+                }
             }
-            // زیرباکس: تورنت (پخش آنلاین تورنت، بدون دانلود)
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
+            // زیرباکس: تورنت (پخش آنلاین تورنت، بدون دانلود) — فقط وقتی در تنظیمات روشن است
+            if (torrentEnabled) Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF262626))
                 .clickable { openPlayTorrent = !openPlayTorrent }.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1510,7 +1532,7 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                         null, tint = Color.White)
                 }
             }
-            if (openPlayTorrent) {
+            if (torrentEnabled && openPlayTorrent) {
                 if (torrent.isEmpty() && !loading)
                     Text("منبع تورنتی پیدا نشد.", color = Silver, fontFamily = Vazir)
                 torrent.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
@@ -1529,7 +1551,8 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                     Text("دانلود", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 20.sp)
                     Text(if (loading) "در حال بررسی لینک‌ها…"
-                        else "لینک مستقیم و تورنت • ${direct.size + torrent.size} لینک",
+                        else if (torrentEnabled) "لینک مستقیم و تورنت • ${direct.size + torrent.size} لینک"
+                        else "لینک مستقیم • ${direct.size} لینک",
                         color = Silver, fontFamily = Vazir, fontSize = 13.sp)
                 }
                 Icon(if (openDownload) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
@@ -1558,8 +1581,8 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                     Text("لینک مستقیمی برای دانلود پیدا نشد.", color = Silver, fontFamily = Vazir)
                 direct.forEach { src -> SourceRow(src, playOnly = false) { onDownload(src) } }
             }
-            // زیرباکس: دانلود با تورنت
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
+            // زیرباکس: دانلود با تورنت — فقط وقتی در تنظیمات روشن است
+            if (torrentEnabled) Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF262626))
                 .clickable { openDlTorrent = !openDlTorrent }.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1575,7 +1598,7 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                         null, tint = Color.White)
                 }
             }
-            if (openDlTorrent) {
+            if (torrentEnabled && openDlTorrent) {
                 if (torrent.isEmpty() && !loading)
                     Text("منبع تورنتی پیدا نشد.", color = Silver, fontFamily = Vazir)
                 torrent.forEach { src -> SourceRow(src, playOnly = false) { onDownload(src) } }
@@ -1696,14 +1719,16 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 movie = full
                 if (!detailFresh) FrameCache.saveDetail(ctx, full, emptyList())
                 if (!sourcesFresh) {
-                    // منبع مستقیم و Apibay موازی
+                    // منبع‌های مستقیم ایرانی موازی؛ تورنت (Apibay/YTS) فقط اگر در تنظیمات روشن است
+                    val torrentOn = Prefs.torrentEnabled(ctx)
                     val (iranian, addon, apibay) = coroutineScope {
                         val c = async { CCloud.movieSources(full) }
-                        val a = async { Api.builtInStreams(full.imdb, false) }
-                        val b = async { Api.apibay("${full.title} ${full.year}") }
+                        val a = async { Api.builtInStreams(full.imdb, false, includeTorrent = torrentOn) }
+                        val b = async { if (torrentOn) Api.apibay("${full.title} ${full.year}") else emptyList() }
                         Triple(c.await(), a.await(), b.await())
                     }
-                    val fresh = Api.cleanSources(iranian + addon + full.torrents + apibay)
+                    val fresh = Api.cleanSources(
+                        iranian + addon + (if (torrentOn) full.torrents else emptyList()) + apibay)
                     if (fresh.isNotEmpty()) {
                         sources = fresh
                         FrameCache.saveSources("movie:${movie0.id}", fresh)
@@ -1734,7 +1759,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         if (cached != null) { epSources = cached; epLoading = false; return }
         epSources = emptyList(); epLoading = true
         scope.launch {
-            val fresh = withContext(Dispatchers.IO) { Api.episodeSources(movie, ep.season, ep.number) }
+            val fresh = withContext(Dispatchers.IO) {
+                Api.episodeSources(movie, ep.season, ep.number, Prefs.torrentEnabled(ctx)) }
             epSources = fresh
             FrameCache.saveSources(key, fresh)
             epLoading = false

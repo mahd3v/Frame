@@ -499,6 +499,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var defQuality by remember { mutableStateOf(Prefs.defaultQuality(ctx)) }
     var defSub by remember { mutableStateOf(Prefs.defaultSubtitle(ctx)) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
+    var torrentOn by remember { mutableStateOf(Prefs.torrentEnabled(ctx)) }
     var notifFav by remember { mutableStateOf(FavNotify.enabled(ctx)) }
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
@@ -674,6 +675,16 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                     uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
             })
 
+        Spacer(Modifier.height(10.dp))
+        SettingsRow(Icons.Filled.CloudDownload, "منابع تورنت",
+            "در حالت عادی فقط منابع ایرانی مستقیم نمایش داده می‌شوند",
+            trailing = {
+                Switch(checked = torrentOn, onCheckedChange = {
+                    torrentOn = it; Prefs.set(ctx, "torrent_enabled", if (it) "1" else "0")
+                }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                    checkedTrackColor = Red, uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
+            })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Notifications, "اعلان علاقه‌مندی‌ها",
             "قسمت جدید یا کیفیت بهتر علاقه‌مندی‌هایت را خبر می‌دهد",
