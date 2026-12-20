@@ -276,6 +276,9 @@ fun App() {
         }
     }
 
+    // آنبوردینگ اولین اجرا قبل از اسپلش؛ flag جدید است پس برای نصب فعلی محمد هم یک بار می‌آید.
+    var showOnboarding by remember { mutableStateOf(!Prefs.onboardingDone(ctx)) }
+    if (showOnboarding) { OnboardingScreen { showOnboarding = false }; return }
     var showSplash by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) { delay(2100); showSplash = false }
     if (showSplash) { SplashScreen(); return }
@@ -907,8 +910,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
         // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
         if (chipIdx == 0) item {
-            AiRecommendationsRow(open, favorites, continueList,
-                fallback = rows.flatMap { it.second })
+            AiRecommendationsRow(open, favorites, continueList)
         }
         // چیدمان ثابت: انیمه در «همه» و «سریال‌ها» همیشه هست؛ اگر خالی باشد
         // عنوانش با دکمه تلاش دوباره می‌ماند و بی‌صدا حذف نمی‌شود.

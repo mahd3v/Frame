@@ -44,6 +44,23 @@ object Prefs {
     /** کلید اختیاری هوش مصنوعی (Groq) که خود کاربر در تنظیمات وارد می‌کند؛
      *  هیچ کلید هوش مصنوعی داخل اپ نیست و قابلیت‌های هوشمند بدون آن هم کار می‌کنند. */
     fun aiKey(c: Context): String = get(c, "ai_key").trim()
+
+    // ---------- آنبوردینگ و سلیقه هوش مصنوعی ----------
+    fun onboardingDone(c: Context) = get(c, "onboarding_done") == "1"
+    fun aiEnabled(c: Context) = get(c, "ai_enabled") == "1"
+    private fun csv(c: Context, k: String) =
+        get(c, k).split(",").map { it.trim() }.filter { it.isNotBlank() }
+    fun taste(c: Context) = TasteProfile(
+        genres = csv(c, "taste_genres"), types = csv(c, "taste_types"),
+        languages = csv(c, "taste_languages"), moods = csv(c, "taste_moods"),
+        freshness = get(c, "taste_freshness"))
+    fun saveTaste(c: Context, t: TasteProfile) {
+        set(c, "taste_genres", t.genres.joinToString(","))
+        set(c, "taste_types", t.types.joinToString(","))
+        set(c, "taste_languages", t.languages.joinToString(","))
+        set(c, "taste_moods", t.moods.joinToString(","))
+        set(c, "taste_freshness", t.freshness)
+    }
     fun onWifi(c: Context): Boolean = runCatching {
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

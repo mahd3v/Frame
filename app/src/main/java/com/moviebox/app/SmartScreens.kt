@@ -331,53 +331,81 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
 
 // ---------- ردیف پیشنهاد شخصی‌سازی‌شده خانه ----------
 
+/** پارامتر discover سلیقه‌ای: ژانرها با «یا» تا انتخاب چند ژانر نتیجه را خفه نکند. */
+private fun tasteDiscoverParams(intent: SmartIntent, isTv: Boolean): String {
+    val sb = StringBuilder()
+    val genreIds = intent.genres.mapNotNull { g ->
+        SMART_GENRES[g]?.let { if (isTv) it.second else it.first }
+    }.distinct()
+    if (genreIds.isNotEmpty()) sb.append("&with_genres=").append(genreIds.joinToString("|"))
+    if (intent.language.isNotBlank()) sb.append("&with_original_language=").append(intent.language)
+    val dateField = if (isTv) "first_air_date" else "primary_release_date"
+    if (intent.yearFrom > 0) sb.append("&$dateField.gte=${intent.yearFrom}-01-01")
+    if (intent.yearTo > 0) sb.append("&$dateField.lte=${intent.yearTo}-12-31")
+    return sb.toString()
+}
+
+/**
+ * پیشنهاد واقعی بر اساس سلیقه ذخیره‌شده کاربر + بذرهای علاقه‌مندی/ادامه تماشا.
+ * دیگر fallback ترند هفته نیست: اگر هوش مصنوعی خاموش است ردیف نمی‌آید و اگر
+ * سلیقه و بذری نیست، صادقانه گفته می‌شود سلیقه را مشخص کن.
+ */
 @Composable
 fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
-                         continueList: List<ContinueEntry>, fallback: List<Movie>) {
+                         continueList: List<ContinueEntry>) {
     val ctx = LocalContext.current
+    if (!Prefs.aiEnabled(ctx)) return
+    val taste = remember { Prefs.taste(ctx) }
     var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
-    var personalized by remember { mutableStateOf(false) }
-    val seedKey = (favorites.map { it.id } + continueList.map { it.movie.id }).joinToString(",")
+    var loading by remember { mutableStateOf(true) }
+    val seedKey = (favorites.map { it.id } + continueList.map { it.movie.id }).joinToString(",") +
+        "|" + taste.toString()
 
     LaunchedEffect(seedKey) {
+        loading = true
         val seeds = (favorites.map { it to "چون «${it.title}» رو دوست داشتی" } +
             continueList.map { it.movie to "چون «${it.movie.title}» رو می‌بینی" })
             .distinctBy { "${it.first.isTv}:${it.first.id}" }
             .filter { it.first.id.startsWith("tmdb") }
             .take(4)
-        if (seeds.isEmpty()) {
-            personalized = false
-            picks = fallback.distinctBy { "${it.isTv}:${it.id}" }.take(14)
-                .map { SmartPick(it, "محبوب این روزها", 1) }
-            return@LaunchedEffect
-        }
+        val intents = tasteIntents(taste)
         val found = withContext(Dispatchers.IO) {
             runCatching {
                 coroutineScope {
-                    seeds.map { (seed, reason) ->
+                    val fromTaste = intents.map { intent ->
+                        async {
+                            val isTv = intent.type != SmartType.MOVIE
+                            Api.tmdbDiscoverParams(Prefs.tmdbKey(ctx), isTv,
+                                tasteDiscoverParams(intent, isTv))
+                                .filter { matchesTasteIntent(it, intent) }
+                                .map { it to tasteReason(it, taste) }
+                        }
+                    }
+                    val fromSeeds = seeds.map { (seed, reason) ->
                         async {
                             Api.tmdbRecommendations(Prefs.tmdbKey(ctx), seed)
+                                .filter { m -> intents.isEmpty() ||
+                                    intents.any { matchesTasteIntent(m, it) } }
                                 .map { it to reason }
                         }
-                    }.awaitAll().flatten()
+                    }
+                    (fromTaste + fromSeeds).awaitAll().flatten()
                 }
             }.getOrDefault(emptyList())
         }
         val exclude = (favorites + continueList.map { it.movie })
             .map { "${it.isTv}:${it.id}" }.toSet()
         val deduped = dedupeRecommendations(found, keyOf = { "${it.isTv}:${it.id}" },
-            excludeKeys = exclude, limit = 18)
-        if (deduped.isNotEmpty()) {
-            personalized = true
-            picks = deduped
-        } else {
-            personalized = false
-            picks = fallback.distinctBy { "${it.isTv}:${it.id}" }.take(14)
-                .map { SmartPick(it, "محبوب این روزها", 1) }
-        }
+            excludeKeys = exclude, limit = 30)
+        picks = deduped.sortedWith(
+            compareByDescending<SmartPick<Movie>> { pick ->
+                val best = intents.maxOfOrNull { smartRelevance(pick.item, it, pick.votes) }
+                    ?: (pick.votes * 10.0 + pick.item.rating)
+                best
+            }.thenByDescending { it.item.popularity }).take(18)
+        loading = false
     }
 
-    if (picks.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.AutoAwesome, null, tint = Red, modifier = Modifier.size(20.dp))
@@ -385,10 +413,14 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
         Column {
             Text("پیشنهاد هوش مصنوعی برای تو", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(if (personalized) "بر اساس سلیقه‌ات" else "فعلاً بر اساس محبوب‌ها؛ علاقه‌مندی اضافه کن تا شخصی شود",
-                color = Silver, fontFamily = Vazir, fontSize = 11.sp)
+            Text(when {
+                loading -> "دارم بر اساس سلیقه‌ات می‌گردم…"
+                picks.isNotEmpty() -> "بر اساس سلیقه خودت"
+                else -> "سلیقه‌ات را در تنظیمات > سلیقه و هوش مصنوعی مشخص کن"
+            }, color = Silver, fontFamily = Vazir, fontSize = 11.sp)
         }
     }
+    if (picks.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(horizontal = 16.dp)) {
         items(picks) { pick ->

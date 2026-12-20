@@ -235,3 +235,101 @@ fun smartRelevance(movie: Movie, intent: SmartIntent, votes: Int): Double {
     if (intent.type == SmartType.ANIME && 16 in movie.genreIds) score += 5.0
     return score
 }
+
+// ---------- پروفایل سلیقه کاربر (آنبوردینگ) ----------
+
+/** سلیقه‌ای که کاربر در آنبوردینگ/تنظیمات انتخاب کرده؛ مبنای پیشنهاد شخصی خانه. */
+data class TasteProfile(
+    val genres: List<String> = emptyList(),
+    val types: List<String> = emptyList(),      // فیلم / سریال / انیمه
+    val languages: List<String> = emptyList(),  // کد زبان: fa tr ko ja en
+    val moods: List<String> = emptyList(),
+    val freshness: String = "",                 // new / classic / any
+) {
+    val isEmpty get() = genres.isEmpty() && types.isEmpty() &&
+        languages.isEmpty() && moods.isEmpty()
+}
+
+/** حال‌وهوا -> ژانرهای معادل در SMART_GENRES */
+val TASTE_MOOD_GENRES: Map<String, List<String>> = linkedMapOf(
+    "پرهیجان" to listOf("اکشن", "هیجانی"),
+    "خنده‌دار" to listOf("کمدی"),
+    "احساسی" to listOf("درام", "عاشقانه"),
+    "تاریک و سنگین" to listOf("درام", "جنایی", "معمایی"),
+    "خانوادگی" to listOf("خانوادگی"),
+)
+
+/** همه ژانرهای مؤثر سلیقه: انتخاب مستقیم + ژانرهای حال‌وهوا، بدون تکرار. */
+fun tasteGenres(taste: TasteProfile): List<String> =
+    (taste.genres + taste.moods.flatMap { TASTE_MOOD_GENRES[it].orEmpty() }).distinct()
+
+/**
+ * تبدیل سلیقه به چند نیت discover: هر نوع انتخابی × هر زبان انتخابی
+ * (سقف ۶ نیت تا درخواست‌ها زیاد نشود). انیمه همیشه ژاپنی و انیمیشن است.
+ */
+fun tasteIntents(taste: TasteProfile, currentYear: Int = 2026): List<SmartIntent> {
+    val genres = tasteGenres(taste)
+    val types = taste.types.ifEmpty { listOf("فیلم", "سریال") }
+    val yearFrom = if (taste.freshness == "new") currentYear - 3 else 0
+    val yearTo = if (taste.freshness == "classic") 2000 else 0
+    val out = mutableListOf<SmartIntent>()
+    for (t in types) {
+        val type = when (t) {
+            "فیلم" -> SmartType.MOVIE
+            "سریال" -> SmartType.TV
+            "انیمه" -> SmartType.ANIME
+            else -> SmartType.ANY
+        }
+        val langs = when {
+            type == SmartType.ANIME -> listOf("ja")
+            taste.languages.isNotEmpty() -> taste.languages
+            else -> listOf("")
+        }
+        for (lang in langs) {
+            val g = if (type == SmartType.ANIME)
+                (listOf("انیمیشن") + genres).distinct() else genres
+            out += SmartIntent(type = type, genres = g, language = lang,
+                yearFrom = yearFrom, yearTo = yearTo, summary = "سلیقه تو")
+        }
+    }
+    return out.take(6)
+}
+
+/**
+ * فیلتر سلیقه‌ای: نوع/انیمه/زبان/سال سخت، ولی ژانر «حداقل یکی» است
+ * (کاربر چند ژانر دوست دارد؛ لازم نیست همه روی یک عنوان باشد).
+ */
+fun matchesTasteIntent(movie: Movie, intent: SmartIntent): Boolean {
+    if (intent.type == SmartType.ANIME) {
+        if (16 !in movie.genreIds) return false
+        if (movie.originalLanguage.isNotBlank() && movie.originalLanguage != "ja") return false
+    }
+    if (intent.type == SmartType.MOVIE && movie.isTv) return false
+    if (intent.type == SmartType.TV && !movie.isTv) return false
+    if (intent.language.isNotBlank() && movie.originalLanguage.isNotBlank() &&
+        movie.originalLanguage != intent.language) return false
+    if (intent.yearFrom > 0 && movie.year in 1 until intent.yearFrom) return false
+    if (intent.yearTo > 0 && movie.year > intent.yearTo) return false
+    val wanted = intent.genres.filter { it != "انیمیشن" }
+    if (wanted.isNotEmpty() && movie.genreIds.isNotEmpty()) {
+        val hit = wanted.any { g ->
+            val ids = SMART_GENRES[g] ?: return@any false
+            (if (movie.isTv) ids.second else ids.first) in movie.genreIds
+        }
+        if (!hit) return false
+    }
+    return true
+}
+
+/** دلیل مشخص هر کارت پیشنهاد بر اساس ژانر مشترک با سلیقه کاربر. */
+fun tasteReason(movie: Movie, taste: TasteProfile): String {
+    val shared = tasteGenres(taste).filter { g ->
+        val ids = SMART_GENRES[g] ?: return@filter false
+        (if (movie.isTv) ids.second else ids.first) in movie.genreIds
+    }
+    return when {
+        shared.isNotEmpty() -> "چون ${shared.take(2).joinToString(" و ")} دوست داری"
+        taste.moods.isNotEmpty() -> "مطابق حال‌وهوای ${taste.moods.first()}"
+        else -> "بر اساس سلیقه‌ات"
+    }
+}

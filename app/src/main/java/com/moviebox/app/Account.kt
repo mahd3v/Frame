@@ -511,6 +511,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var showEditName by remember { mutableStateOf(false) }
     var showTvPair by remember { mutableStateOf(false) }
     var showAiKey by remember { mutableStateOf(false) }
+    var showTaste by remember { mutableStateOf(false) }
     var aiKeyInput by remember { mutableStateOf(Prefs.aiKey(ctx)) }
     var tvCode by remember { mutableStateOf("") }
 
@@ -688,6 +689,14 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             })
 
         SettingsSection("هوش مصنوعی")
+        SettingsRow(Icons.Filled.Favorite, "سلیقه و هوش مصنوعی",
+            if (Prefs.aiEnabled(ctx))
+                "روشن است؛ پیشنهادهای خانه بر اساس سلیقه‌ات چیده می‌شود"
+            else "خاموش است؛ روشنش کن تا پیشنهاد شخصی بگیری",
+            value = if (Prefs.aiEnabled(ctx)) "روشن" else "خاموش",
+            valueRed = Prefs.aiEnabled(ctx),
+            onClick = { showTaste = true })
+        Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.AutoAwesome, "کلید هوش مصنوعی (اختیاری)",
             if (Prefs.aiKey(ctx).isBlank())
                 "بدون کلید هم جستجوی هوشمند و پیشنهادها کار می‌کنند؛ کلید Groq فهم درخواست و خلاصه را بهتر می‌کند"
@@ -743,6 +752,8 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         defSub, onDismiss = { showSubDialog = false }) {
         defSub = it; Prefs.set(ctx, "def_subtitle", it)
     }
+
+    if (showTaste) { TasteSettingsScreen { showTaste = false }; return }
 
     if (showAiKey) {
         AlertDialog(onDismissRequest = { showAiKey = false },
