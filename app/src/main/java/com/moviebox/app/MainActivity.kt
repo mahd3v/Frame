@@ -105,14 +105,20 @@ class MainActivity : ComponentActivity() {
                 ?.substringAfter("=")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
             if (!token.isNullOrBlank()) Prefs.set(this, "pending_reset_token", token)
         }
-        // لینک اشتراک‌گذاری اثر: frame://title/{id}?type=movie|tv&name=...
+        // لینک کوتاه اشتراک‌گذاری: frame://t/{id} (لینک قدیمی title هم کار می‌کند)
         runCatching {
             val data = intent?.data
-            if (data?.scheme == "frame" && data.host == "title") {
-                val id = data.pathSegments.firstOrNull().orEmpty()
+            if (data?.scheme == "frame" && (data.host == "t" || data.host == "title")) {
+                var id = data.pathSegments.firstOrNull().orEmpty()
+                var type = data.getQueryParameter("type") ?: "movie"
+                // شناسه کوتاه: s=سریال، m=فیلم + شماره TMDB
+                if (id.length > 1 && (id[0] == 's' || id[0] == 'm') && id.drop(1).all { it.isDigit() }) {
+                    type = if (id[0] == 's') "tv" else "movie"
+                    id = "tmdb" + id.drop(1)
+                }
                 if (id.isNotBlank()) {
                     Prefs.set(this, "pending_title_id", id)
-                    Prefs.set(this, "pending_title_type", data.getQueryParameter("type") ?: "movie")
+                    Prefs.set(this, "pending_title_type", type)
                     Prefs.set(this, "pending_title_name", data.getQueryParameter("name") ?: "")
                 }
             }
@@ -1561,12 +1567,12 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         if (only == null || only == "play") {
             // باکس ۱: پخش آنلاین — لیست لینک‌ها مستقیم زیر خودش باز می‌شود
             // طرح ۶ تأییدشده محمد: دکمه قرصی قرمز براق، آیکون سمت راست
-            Box(Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(50))
+            Box(Modifier.fillMaxWidth().height(76.dp).shadow(10.dp, RoundedCornerShape(50))
                 .clip(RoundedCornerShape(50))
                 .background(Brush.verticalGradient(listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
                 .clickable { openPlay = !openPlay }
-                .padding(horizontal = 22.dp, vertical = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1588,12 +1594,12 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         if (only == null || only == "download") {
             // باکس ۲: دانلود مستقیم — همان لینک‌ها با دکمه دانلود
             // طرح ۶: دکمه قرصی تیره مات زیر دکمه پخش
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+            Box(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(50))
                 .background(Color(0xFF232323))
                 .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
                 .clickable { openDownload = !openDownload }
-                .padding(horizontal = 22.dp, vertical = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1614,12 +1620,12 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         }
         if (torrentEnabled) {
             // باکس جدا: تورنت — فقط وقتی در تنظیمات فعال شده باشد
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+            Box(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(50))
                 .background(Color(0xFF1A1A1A))
                 .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(50))
                 .clickable { openTorrent = !openTorrent }
-                .padding(horizontal = 22.dp, vertical = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.PlayArrow, null, tint = Silver, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -1686,6 +1692,68 @@ fun episodeLabel(ep: Episode, withSeason: Boolean): String {
     return if (name.isBlank()) base else "$base - $name"
 }
 
+
+/** قرص تریلر: دقیقاً هم‌شکل و هم‌اندازه قرص‌های پخش آنلاین و دانلود مستقیم (ارتفاع ۷۶) */
+@Composable
+fun TrailerPill(onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(76.dp).shadow(10.dp, RoundedCornerShape(50))
+        .clip(RoundedCornerShape(50))
+        .background(Brush.verticalGradient(listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
+        .clickable { onClick() }
+        .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("تریلر", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Text("تریلر رسمی", color = Color.White.copy(alpha = 0.85f),
+                    fontFamily = Vazir, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** امتیاز و نظرها: دقیقاً هم‌اندازه (هر دو weight یکسان و ارتفاع ۶۴) */
+@Composable
+fun RatingCommentsRow(voteCount: Int?, myVote: Boolean, voteBusy: Boolean,
+                      onVote: () -> Unit, onComments: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(50))
+            .background(Color(0xFF1F1F1F))
+            .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
+            .clickable { onVote() }, contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Star, null,
+                    tint = if (myVote) Color(0xFFF5C518) else Color.White,
+                    modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text("امتیاز", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(when {
+                        voteBusy -> "در حال ثبت…"
+                        voteCount != null -> "${faDigits(voteCount)} رأی"
+                        else -> "رأی بده"
+                    }, color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                }
+            }
+        }
+        Box(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(50))
+            .background(Color(0xFF1F1F1F))
+            .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
+            .clickable { onComments() }, contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.ChatBubble, null, tint = Color.White,
+                    modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("نظرها", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
 @Composable
 fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                  onBack: () -> Unit, requireLogin: () -> Unit,
@@ -1745,9 +1813,10 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         }
     }
     fun shareTitle() {
-        val type = if (movie.isTv) "tv" else "movie"
-        val name = java.net.URLEncoder.encode(movie.title, "UTF-8")
-        val deepLink = "frame://title/${movie.id}?type=$type&name=$name"
+        val numeric = movie.id.removePrefix("tmdb")
+        val shortId = if (movie.id.startsWith("tmdb") && numeric.all { it.isDigit() })
+            (if (movie.isTv) "s" else "m") + numeric else movie.id
+        val deepLink = "frame://t/$shortId"
         val text = buildString {
             append(movie.title)
             if (movie.year > 0) append(" (${movie.year})")
@@ -1981,25 +2050,19 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
-                // مدل ۳: بالا سمت چپ روی بک‌دراپ، دو دکمه گرد شیشه‌ای
-                Row(Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(44.dp).clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                        .clickable { shareTitle() },
+                // بالا سمت چپ روی بک‌دراپ: روبان و اشتراک‌گذاری سفید، بدون دایره
+                Row(Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(48.dp).clickable { shareTitle() },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.IosShare, "اشتراک‌گذاری", tint = Color.White,
-                            modifier = Modifier.size(22.dp))
+                            modifier = Modifier.size(29.dp))
                     }
-                    Box(Modifier.size(44.dp).clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                        .clickable { toggleFav() },
+                    Box(Modifier.size(48.dp).clickable { toggleFav() },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Bookmark, "لیست من",
                             tint = if (isFav) Red else Color.White,
-                            modifier = Modifier.size(22.dp))
+                            modifier = Modifier.size(29.dp))
                     }
                 }
                 Row(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
@@ -2053,67 +2116,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     Text("ژانر", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
                     Text(movie.genres.firstOrNull() ?: "—", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-            }
-            // مدل ۳: دکمه پهن قرمز تریلر، زیرش امتیاز و نظرها
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(Brush.verticalGradient(
-                        listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
-                    .clickable { playTrailer() }
-                    .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
-                            modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("تریلر", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1F1F1F))
-                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
-                        .clickable { toggleVote() }
-                        .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Star, null,
-                                tint = if (myVote) Color(0xFFF5C518) else Color.White,
-                                modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text("امتیاز", color = Color.White, fontFamily = Vazir,
-                                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(when {
-                                    voteBusy -> "در حال ثبت…"
-                                    voteCount != null -> "${faDigits(voteCount!!)} رأی"
-                                    else -> "رأی بده"
-                                }, color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1F1F1F))
-                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
-                        .clickable {
-                            scope.launch {
-                                val total = detailListState.layoutInfo.totalItemsCount
-                                if (total > 3) detailListState.animateScrollToItem(total - 3)
-                            }
-                        }
-                        .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.ChatBubble, null, tint = Color.White,
-                                modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("نظرها", color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                    }
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp), color = Red)
@@ -2190,26 +2192,50 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             }
                         }
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { epBoxMode = if (epBoxMode == "play") null else "play" },
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(19.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
-                                    fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                        // سه قرص زیر هم، هم‌شکل و هم‌اندازه: تریلر، پخش آنلاین، دانلود مستقیم
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TrailerPill { playTrailer() }
+                            Box(Modifier.fillMaxWidth().height(76.dp).shadow(10.dp, RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(50))
+                                .background(Brush.verticalGradient(
+                                    listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
+                                .clickable { epBoxMode = if (epBoxMode == "play") null else "play" }
+                                .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
+                                        modifier = Modifier.size(34.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
+                                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                        Text(if (epLoading) "در حال بررسی لینک‌ها…"
+                                            else "${epSources.count { it.isDirect }} لینک • دوبله و زیرنویس فارسی",
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontFamily = Vazir, fontSize = 13.sp)
+                                    }
+                                    Icon(if (epBoxMode == "play") Icons.Filled.ExpandLess
+                                        else Icons.Filled.ExpandMore, null, tint = Color.White)
+                                }
                             }
-                            Button(onClick = { epBoxMode = if (epBoxMode == "download") null else "download" },
-                                modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF232323))) {
-                                Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(19.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
-                                    fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                            Box(Modifier.fillMaxWidth().height(76.dp).clip(RoundedCornerShape(50))
+                                .background(Color(0xFF232323))
+                                .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
+                                .clickable { epBoxMode = if (epBoxMode == "download") null else "download" }
+                                .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Download, null, tint = Color.White,
+                                        modifier = Modifier.size(26.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
+                                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                        Text(if (epLoading) "در حال بررسی لینک‌ها…"
+                                            else "${epSources.count { it.isDirect }} لینک • دوبله و زیرنویس فارسی",
+                                            color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                                    }
+                                    Icon(if (epBoxMode == "download") Icons.Filled.ExpandLess
+                                        else Icons.Filled.ExpandMore, null, tint = Color.White)
+                                }
                             }
                         }
                         if (ep.number > 1 || ep.season > 1) {
@@ -2236,6 +2262,15 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             onDownload = { src -> startOfflineDownload(ctx,
                                 "${movie.title} فصل ${ep.season} قسمت ${ep.number}", src, scope, movie.poster) },
                             only = epBoxMode)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.padding(horizontal = 14.dp)) {
+                        RatingCommentsRow(voteCount, myVote, voteBusy, { toggleVote() }) {
+                            scope.launch {
+                                val total = detailListState.layoutInfo.totalItemsCount
+                                if (total > 3) detailListState.animateScrollToItem(total - 3)
+                            }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                 }
@@ -2302,9 +2337,21 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         } else {
             item {
                 Spacer(Modifier.height(8.dp))
+                // سه قرص زیر هم: تریلر، پخش آنلاین، دانلود مستقیم؛ زیرشان امتیاز و نظرها
+                Box(Modifier.padding(horizontal = 16.dp)) { TrailerPill { playTrailer() } }
+                Spacer(Modifier.height(12.dp))
                 SourceBoxes(sources, loading, movie.trailer,
                     onPlay = { src -> play(PlayReq(movie, src, null, null, sources = sources)) },
                     onDownload = { src -> startOfflineDownload(ctx, movie.title, src, scope, movie.poster) })
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    RatingCommentsRow(voteCount, myVote, voteBusy, { toggleVote() }) {
+                        scope.launch {
+                            val total = detailListState.layoutInfo.totalItemsCount
+                            if (total > 3) detailListState.animateScrollToItem(total - 3)
+                        }
+                    }
+                }
             }
         }
 

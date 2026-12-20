@@ -22,6 +22,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="frame" android:host="t" />
                 <data android:scheme="frame" android:host="title" />
             </intent-filter>
         </activity>
