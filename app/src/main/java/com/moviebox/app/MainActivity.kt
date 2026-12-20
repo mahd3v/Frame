@@ -133,6 +133,7 @@ sealed class Screen {
     data class SeeAll(val spec: RowSpec, val initial: List<Movie>,
                       val continueEntries: List<ContinueEntry> = emptyList()) : Screen()
     object Search : Screen()
+    object SmartSearch : Screen()
     object Downloads : Screen()
     object Settings : Screen()
     object Notifications : Screen()
@@ -230,7 +231,7 @@ fun App() {
                         Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     return@launch
                 }
-                val uri = FileProvider.getUriForFile(ctx, "com.moviebox.app.files", dest)
+                val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", dest)
                 ctx.startActivity(Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -239,23 +240,10 @@ fun App() {
         }
     }
     fun checkUpdate(manual: Boolean) {
-        if (updateRunning) { if (manual) updateInfoDialog = "دانلود به‌روزرسانی در حال انجام است…"; return }
-        scope.launch {
-            val rel = withContext(Dispatchers.IO) { Api.latestRelease("mohamadzavare/Frame") }
-            if (rel == null) {
-                if (manual) updateInfoDialog = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
-                return@launch
-            }
-            if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
-                if (manual) updateInfoDialog = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
-                return@launch
-            }
-            // پاپ‌آپ تنها کافی نیست: همان لحظه ورودی مرکز اعلان + نوتیف سیستم هم ساخته شود
-            // (فقط یک بار برای هر نسخه؛ Worker بعداً تکراری نمی‌سازد).
-            FavNotify.notifyUpdate(ctx, rel.version)
-            updateMsg = "نسخه ${rel.version} آمده است"
-            updateDialog = rel
-        }
+        // بتا جدا از فریم اصلی نصب می‌شود؛ بررسی به‌روزرسانی خاموش است تا
+        // APK پکیج اصلی روی بتا نصب نشود.
+        if (manual) updateInfoDialog =
+            "این نسخه بتای جداگانه است (${BuildConfig.VERSION_NAME})؛ به‌روزرسانی خودکار در بتا خاموش است."
     }
     LaunchedEffect(Unit) {
         checkUpdate(false)
@@ -374,7 +362,7 @@ fun App() {
     // برگشت از تب‌های جستجو/دانلودها/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
-        screen is Screen.Settings || screen is Screen.Detail ||
+        screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
         screen is Screen.Notifications) {
         homeRefresh++; screen = Screen.Home
     }
@@ -386,6 +374,7 @@ fun App() {
                     seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
                     requireLogin = { screen = Screen.Settings },
                     openNotifications = { screen = Screen.Notifications },
+                    openSmartSearch = { screen = Screen.SmartSearch },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
                             Source(entry.sourceName, "", "", 0, 0,
@@ -406,7 +395,11 @@ fun App() {
                             entry.positionMs))
                         else screen = Screen.Detail(m)
                     })
-                is Screen.Search -> SearchScreen { screen = Screen.Detail(it) }
+                is Screen.Search -> SearchScreen(open = { screen = Screen.Detail(it) },
+                    openSmartSearch = { screen = Screen.SmartSearch })
+                is Screen.SmartSearch -> SmartSearchScreen(
+                    open = { screen = Screen.Detail(it) },
+                    onBack = { screen = Screen.Home })
                 is Screen.Downloads -> DownloadsScreen(
                     playLocal = { entry ->
                         screen = Screen.Player(PlayReq(
@@ -684,7 +677,7 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
 @Composable
 fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                seeAll: (RowSpec, List<Movie>, List<ContinueEntry>) -> Unit, requireLogin: () -> Unit,
-               openNotifications: () -> Unit,
+               openNotifications: () -> Unit, openSmartSearch: () -> Unit,
                resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
     // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
@@ -795,6 +788,12 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 Spacer(Modifier.width(8.dp))
                 Text("خانه", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Red)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)) {
+                    Text("BETA", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.clickable { openNotifications() }) {
                     Icon(Icons.Filled.Notifications, "اعلان‌ها", tint = Color.White)
@@ -819,6 +818,14 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                             containerColor = Color(0xFF1F1F1F), labelColor = Color.White),
                         border = null)
                 }
+                Spacer(Modifier.width(9.dp))
+                FilterChip(selected = false, onClick = openSmartSearch,
+                    label = { Text("جستجوی هوشمند", fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null,
+                        tint = Color(0xFFFF3B47), modifier = Modifier.size(17.dp)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color(0xFF2A0D10), labelColor = Color.White),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6E1A22)))
             }
         }
         if (continueList.isNotEmpty()) item {
@@ -900,6 +907,12 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     }
                 }
             }
+        }
+        // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
+        // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
+        if (chipIdx == 0) item {
+            AiRecommendationsRow(open, favorites, continueList,
+                fallback = rows.flatMap { it.second })
         }
         // چیدمان ثابت: انیمه در «همه» و «سریال‌ها» همیشه هست؛ اگر خالی باشد
         // عنوانش با دکمه تلاش دوباره می‌ماند و بی‌صدا حذف نمی‌شود.
@@ -1040,7 +1053,7 @@ fun GenreCardView(g: GenreCard, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-fun SearchScreen(open: (Movie) -> Unit) {
+fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
     val ctx = LocalContext.current
     // آخرین جستجو بین تب‌ها حفظ می‌شود تا برگشت به جستجو از صفر شروع نشود
     var q by remember { mutableStateOf(FrameCache.searchQuery) }
@@ -1252,6 +1265,16 @@ fun SearchScreen(open: (Movie) -> Unit) {
                 Icon(Icons.Filled.Tune, null, tint = Color.Black)
                 Spacer(Modifier.width(8.dp))
                 Text("جستجوی پیشرفته", color = Color.Black, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = openSmartSearch,
+                Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A0D10)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6E1A22))) {
+                Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47))
+                Spacer(Modifier.width(8.dp))
+                Text("جستجوی هوشمند با هوش مصنوعی", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
             if (advanced) {
@@ -1642,6 +1665,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var showAllEpisodes by remember { mutableStateOf(true) }
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var epLoading by remember { mutableStateOf(false) }
+    var showRecap by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val detailListState = rememberLazyListState()
 
@@ -1737,6 +1761,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         scope.launch { detailListState.animateScrollToItem(1) }
     }
 
+    if (showRecap && selectedEp != null) RecapDialog(movie, selectedEp!!) { showRecap = false }
     if (showLoginPrompt) AlertDialog(
         onDismissRequest = { showLoginPrompt = false },
         containerColor = Card,
@@ -1942,6 +1967,21 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                                 Spacer(Modifier.width(4.dp))
                                 Text("دانلود", color = Color.White, fontFamily = Vazir,
                                     fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                            }
+                        }
+                        if (ep.number > 1 || ep.season > 1) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { showRecap = true },
+                                modifier = Modifier.fillMaxWidth().height(40.dp),
+                                shape = RoundedCornerShape(7.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF6E1A22)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color(0xFF2A0D10))) {
+                                Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47),
+                                    modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("خلاصه قسمت قبل", color = Color.White, fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
                     }

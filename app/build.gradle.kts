@@ -7,12 +7,12 @@ android {
     namespace = "com.moviebox.app"
     compileSdk = 34
     defaultConfig {
-        applicationId = "com.moviebox.app"
+        applicationId = "com.moviebox.app.beta"
         minSdk = 26
         targetSdk = 34
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 42
-        versionName = "5.1"
+        versionCode = 43
+        versionName = "5.2-beta.1"
     }
     signingConfigs {
         create("moviebox") {

@@ -40,6 +40,9 @@ object Prefs {
     /** زیرنویس پیش‌فرض: fa/en/off */
     fun defaultSubtitle(c: Context) = get(c, "def_subtitle").ifBlank { "fa" }
     fun wifiOnlyDownload(c: Context) = get(c, "wifi_only") == "1"
+    /** کلید اختیاری هوش مصنوعی (Groq) که خود کاربر در تنظیمات وارد می‌کند؛
+     *  هیچ کلید هوش مصنوعی داخل اپ نیست و قابلیت‌های هوشمند بدون آن هم کار می‌کنند. */
+    fun aiKey(c: Context): String = get(c, "ai_key").trim()
     fun onWifi(c: Context): Boolean = runCatching {
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
@@ -83,7 +86,7 @@ object Api {
     }
 
     private fun get(url: String, headers: Map<String, String> = emptyMap()): String? = try {
-        val b = Request.Builder().url(url).header("User-Agent", "Frame/5.1 Android")
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
@@ -281,7 +284,7 @@ object Api {
             val body = JSONObject().put("file_id", sub.fileId).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("https://api.opensubtitles.com/api/v1/download")
-                .header("Api-Key", apiKey).header("User-Agent", "Frame/5.1 Android")
+                .header("Api-Key", apiKey).header("User-Agent", "Frame/5.2 Android")
                 .header("Accept", "application/json").post(body).build()
             val link = http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) return null
@@ -467,6 +470,70 @@ object Api {
             }
         }
     }
+    /** پیشنهادها و مشابه‌های TMDB برای یک عنوان (جستجوی هوشمند و ردیف پیشنهاد) */
+    fun tmdbRecommendations(key: String, movie: Movie): List<Movie> {
+        if (key.isBlank() || !movie.id.startsWith("tmdb")) return emptyList()
+        val tid = movie.id.removePrefix("tmdb")
+        val type = if (movie.isTv) "tv" else "movie"
+        val out = LinkedHashMap<String, Movie>()
+        for (path in listOf("recommendations", "similar")) {
+            val s = get("https://api.themoviedb.org/3/$type/$tid/$path?api_key=$key&language=fa-IR")
+                ?: continue
+            val arr = runCatching { JSONObject(s).optJSONArray("results") }.getOrNull() ?: continue
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i)?.let { parseTmdb(it, movie.isTv) } ?: continue
+                if (m.id != movie.id) out.putIfAbsent(m.id, m)
+            }
+            if (out.size >= 20) break
+        }
+        return out.values.toList()
+    }
+
+    /** یک قسمت مشخص سریال با زبان دلخواه؛ برای خلاصه قسمت قبل (fa و در نبودش en) */
+    fun tmdbEpisode(key: String, show: Movie, season: Int, episode: Int, lang: String): Episode? {
+        if (key.isBlank() || !show.id.startsWith("tmdb")) return null
+        val tid = show.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season/episode/$episode?api_key=$key&language=$lang")
+            ?: return null
+        val e = runCatching { JSONObject(s) }.getOrNull() ?: return null
+        if (e.optInt("episode_number") <= 0) return null
+        return Episode(season, e.optInt("episode_number"), e.optString("name"),
+            e.optString("overview"),
+            e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+            e.optDouble("vote_average"))
+    }
+
+    /**
+     * چت Groq با کلید خود کاربر (اختیاری)؛ در هر خطا/اتمام سهمیه null برمی‌گردد
+     * تا مسیر بدون کلید ادامه پیدا کند. هیچ کلیدی داخل اپ ذخیره نشده است.
+     */
+    fun groqChat(userKey: String, system: String, user: String): String? {
+        if (userKey.isBlank()) return null
+        return try {
+            val body = JSONObject().apply {
+                put("model", "openai/gpt-oss-120b")
+                put("temperature", 0.2)
+                put("messages", JSONArray().apply {
+                    put(JSONObject().put("role", "system").put("content", system))
+                    put(JSONObject().put("role", "user").put("content", user))
+                })
+            }
+            val req = Request.Builder()
+                .url("https://api.groq.com/openai/v1/chat/completions")
+                .header("Authorization", "Bearer $userKey")
+                .header("User-Agent", "Frame/5.2 Android")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) return null
+                val text = r.body?.string() ?: return null
+                JSONObject(text).optJSONArray("choices")?.optJSONObject(0)
+                    ?.optJSONObject("message")?.optString("content")
+                    ?.trim()?.ifBlank { null }
+            }
+        } catch (e: Exception) { null }
+    }
+
     data class DiscoverPage(val movies: List<Movie>, val totalPages: Int)
     /**
      * فیلتر کشف TMDB برای جستجوی پیشرفته: نوع/ژانر/بازه سال/حداقل امتیاز/مرتب‌سازی/زبان اصلی/صفحه.
@@ -768,7 +835,7 @@ object Api {
                 val have = if (part.exists()) part.length() else 0L
                 if (expectedSize > 0 && have == expectedSize) break
                 val b = Request.Builder().url(url)
-                    .header("User-Agent", "Frame/5.1 Android")
+                    .header("User-Agent", "Frame/5.2 Android")
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")

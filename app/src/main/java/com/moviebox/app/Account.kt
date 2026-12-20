@@ -129,7 +129,7 @@ object Account {
         return try {
             val b = Request.Builder().url(url(c) + path)
                 .header("apikey", key)
-                .header("User-Agent", "Frame/5.1 Android")
+                .header("User-Agent", "Frame/5.2 Android")
                 .header("Accept", "application/json")
             when {
                 auth && token(c).isNotBlank() -> b.header("Authorization", "Bearer ${token(c)}")
@@ -510,6 +510,8 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var showAboutDialog by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
     var showTvPair by remember { mutableStateOf(false) }
+    var showAiKey by remember { mutableStateOf(false) }
+    var aiKeyInput by remember { mutableStateOf(Prefs.aiKey(ctx)) }
     var tvCode by remember { mutableStateOf("") }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -685,6 +687,15 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                     uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
             })
 
+        SettingsSection("هوش مصنوعی")
+        SettingsRow(Icons.Filled.AutoAwesome, "کلید هوش مصنوعی (اختیاری)",
+            if (Prefs.aiKey(ctx).isBlank())
+                "بدون کلید هم جستجوی هوشمند و پیشنهادها کار می‌کنند؛ کلید Groq فهم درخواست و خلاصه را بهتر می‌کند"
+            else "کلید ذخیره شده است؛ برای تغییر یا حذف بزن",
+            value = if (Prefs.aiKey(ctx).isBlank()) "ندارد" else "فعال",
+            valueRed = Prefs.aiKey(ctx).isNotBlank(),
+            onClick = { aiKeyInput = Prefs.aiKey(ctx); showAiKey = true })
+
         SettingsSection("حافظه")
         SettingsRow(Icons.Filled.Download, "پاک کردن کش",
             "پوسترها و داده‌های موقت دوباره گرفته می‌شوند",
@@ -697,11 +708,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ۵٫۰",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه بتا ${BuildConfig.VERSION_NAME}",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
-            updateMsg ?: "آخرین بررسی: امروز",
+            "در نسخه بتا خاموش است",
             trailing = {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(Red))
                 Spacer(Modifier.width(7.dp))
@@ -731,6 +742,36 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         listOf("fa" to "فارسی", "en" to "انگلیسی", "off" to "خاموش"),
         defSub, onDismiss = { showSubDialog = false }) {
         defSub = it; Prefs.set(ctx, "def_subtitle", it)
+    }
+
+    if (showAiKey) {
+        AlertDialog(onDismissRequest = { showAiKey = false },
+            containerColor = Color(0xFF141418),
+            title = { Text("کلید هوش مصنوعی (اختیاری)", color = Color.White,
+                fontFamily = Vazir, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text("کلید Groq خودت را وارد کن؛ فقط روی همین گوشی ذخیره می‌شود. " +
+                        "بدون کلید هم قابلیت‌های هوشمند با داده TMDB کار می‌کنند.",
+                        color = Silver, fontFamily = Vazir, fontSize = 14.sp, lineHeight = 23.sp)
+                    Spacer(Modifier.height(12.dp))
+                    AccountField(aiKeyInput, { aiKeyInput = it }, "کلید Groq", password = true)
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    Prefs.set(ctx, "ai_key", aiKeyInput.trim())
+                    showAiKey = false
+                    msg = if (aiKeyInput.isBlank()) "کلید هوش مصنوعی حذف شد" else "کلید هوش مصنوعی ذخیره شد"
+                }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("ذخیره", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiKey = false }) {
+                    Text("لغو", color = Silver, fontFamily = Vazir)
+                }
+            })
     }
 
     if (showTvPair) {

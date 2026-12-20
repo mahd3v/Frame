@@ -1,0 +1,508 @@
+package com.moviebox.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+// ---------- اجرای جستجوی هوشمند (بدون کلید؛ کلید اختیاری فقط فهم درخواست را بهتر می‌کند) ----------
+
+data class SmartResult(val movie: Movie, val reason: String, val match: Int)
+
+/** اگر کاربر کلید Groq وارد کرده باشد، نیت درخواست دقیق‌تر خوانده می‌شود؛ هر خطا = نیت محلی. */
+private fun enhanceIntentWithAi(aiKey: String, query: String, local: SmartIntent): SmartIntent {
+    if (aiKey.isBlank()) return local
+    val system = "You extract a movie/TV search intent from a Persian request. " +
+        "Reply with ONLY a JSON object: {\"type\":\"movie|tv|anime|any\",\"genres\":[Persian genre names],\"similarTo\":\"title or empty\",\"keywords\":\"plot keywords or empty\",\"yearFrom\":0,\"minRating\":0,\"language\":\"ISO code or empty\"}. " +
+        "Genres must be from: ${SMART_GENRES.keys.joinToString(", ")}."
+    val reply = Api.groqChat(aiKey, system, query) ?: return local
+    return runCatching {
+        val jsonText = reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)
+        val j = JSONObject(jsonText)
+        val type = when (j.optString("type")) {
+            "movie" -> SmartType.MOVIE
+            "tv" -> SmartType.TV
+            "anime" -> SmartType.ANIME
+            else -> local.type
+        }
+        val genres = mutableListOf<String>()
+        val ga = j.optJSONArray("genres")
+        if (ga != null) for (i in 0 until ga.length()) {
+            val g = ga.optString(i)
+            if (g in SMART_GENRES && g !in genres) genres += g
+        }
+        local.copy(
+            type = type,
+            genres = genres.ifEmpty { local.genres },
+            similarTo = j.optString("similarTo").ifBlank { local.similarTo },
+            keywords = j.optString("keywords").ifBlank { local.keywords },
+            yearFrom = j.optInt("yearFrom").takeIf { it > 0 } ?: local.yearFrom,
+            minRating = j.optDouble("minRating").takeIf { it > 0 } ?: local.minRating,
+            language = j.optString("language").ifBlank { local.language },
+        )
+    }.getOrDefault(local)
+}
+
+private fun discoverParams(intent: SmartIntent, isTv: Boolean): String {
+    val sb = StringBuilder()
+    val genreIds = intent.genres.take(2).mapNotNull { g ->
+        SMART_GENRES[g]?.let { if (isTv) it.second else it.first }
+    }.distinct()
+    if (genreIds.isNotEmpty()) sb.append("&with_genres=").append(genreIds.joinToString(","))
+    if (intent.language.isNotBlank()) sb.append("&with_original_language=").append(intent.language)
+    val dateField = if (isTv) "first_air_date" else "primary_release_date"
+    if (intent.yearFrom > 0) sb.append("&$dateField.gte=${intent.yearFrom}-01-01")
+    if (intent.yearTo > 0) sb.append("&$dateField.lte=${intent.yearTo}-12-31")
+    if (intent.minRating > 0) sb.append("&vote_average.gte=${intent.minRating}")
+    return sb.toString()
+}
+
+/** اجرای کامل جستجوی هوشمند؛ در شبکهٔ خراب لیست خالی برمی‌گردد، نه کرش. */
+fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartIntent, List<SmartResult>> {
+    val intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
+    val picks = mutableListOf<Pair<Movie, String>>()
+
+    if (intent.similarTo.isNotBlank()) {
+        val candidates = Api.tmdbSearchAll(tmdbKey, intent.similarTo)
+        val seed = candidates.firstOrNull {
+            when (intent.type) {
+                SmartType.MOVIE -> !it.isTv
+                SmartType.TV, SmartType.ANIME -> it.isTv
+                SmartType.ANY -> true
+            }
+        } ?: candidates.firstOrNull()
+        if (seed != null) {
+            Api.tmdbRecommendations(tmdbKey, seed).forEach {
+                picks += it to "شبیه «${seed.title}»"
+            }
+        }
+    }
+
+    if (picks.size < 8) {
+        val types = when (intent.type) {
+            SmartType.MOVIE -> listOf(false)
+            SmartType.TV, SmartType.ANIME -> listOf(true)
+            SmartType.ANY -> listOf(false, true)
+        }
+        val reason = buildString {
+            append(intent.genres.joinToString(" و ").ifBlank { "بر اساس درخواستت" })
+            if (intent.minRating > 0) append(" • امتیاز بالا")
+        }
+        for (isTv in types) {
+            Api.tmdbDiscoverParams(tmdbKey, isTv, discoverParams(intent, isTv))
+                .forEach { picks += it to reason }
+        }
+    }
+
+    if (intent.keywords.isNotBlank() && intent.similarTo.isBlank()) {
+        val kw = Api.tmdbSearchAll(tmdbKey, intent.keywords)
+        // نتیجهٔ داستانی جلوتر می‌نشیند، ولی کشف ژانری هم می‌ماند
+        val kwPicks = kw.map { it to "نزدیک به داستانی که گفتی" }
+        picks.addAll(0, kwPicks)
+    }
+
+    val deduped = dedupeRecommendations(picks, keyOf = { "${it.isTv}:${it.id}" }, limit = 30)
+    val sorted = deduped.sortedWith(
+        compareByDescending<SmartPick<Movie>> { it.votes }
+            .thenByDescending { it.item.popularity }
+            .thenByDescending { it.item.rating })
+    return intent to sorted.mapIndexed { i, p ->
+        SmartResult(p.item, p.reason, smartMatchPercent(i, p.item.rating))
+    }
+}
+
+// ---------- صفحه جستجوی هوشمند ----------
+
+@Composable
+fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var asked by remember { mutableStateOf("") }
+    var intentSummary by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<SmartResult>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var gen by remember { mutableStateOf(0) }
+
+    fun ask(text: String) {
+        val q = text.trim()
+        if (q.isBlank() || loading) return
+        asked = q; searched = true; loading = true; results = emptyList()
+        val myGen = ++gen
+        scope.launch {
+            val (intent, found) = withContext(Dispatchers.IO) {
+                runCatching { runSmartSearch(Prefs.tmdbKey(ctx), Prefs.aiKey(ctx), q) }
+                    .getOrDefault(parseSmartIntent(q) to emptyList())
+            }
+            if (myGen != gen) return@launch
+            intentSummary = intent.summary
+            results = found
+            loading = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("جستجوی هوشمند", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 21.sp)
+                Text("بگو چی می‌خوای ببینی؛ خودم پیداش می‌کنم", color = Silver,
+                    fontFamily = Vazir, fontSize = 12.sp)
+            }
+            Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFF2A0D10))
+                .border(1.dp, Color(0xFF6E1A22), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47),
+                        modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("هوش مصنوعی", color = Color(0xFFFF3B47), fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!searched) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    Text("مثلاً بپرس:", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    listOf(
+                        "یه انیمه مثل حمله به تایتان می‌خوام اکشنش زیاد باشه",
+                        "فیلم ترسناک جدید با امتیاز بالا",
+                        "سریال جنایی تاریک و سنگین",
+                        "یه فیلم عاشقانه ایرانی",
+                    ).forEach { example ->
+                        Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Card)
+                            .border(1.dp, Color(0xFF26262E), RoundedCornerShape(14.dp))
+                            .clickable { query = example; ask(example) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Text(example, color = Color.White, fontFamily = Vazir, fontSize = 14.sp)
+                        }
+                    }
+                }
+            } else {
+                item {
+                    // حباب درخواست کاربر
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                        Box(Modifier.fillMaxWidth(0.85f).clip(
+                            RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp,
+                                bottomStart = 18.dp, bottomEnd = 4.dp))
+                            .background(Red).padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Text(asked, color = Color.White, fontFamily = Vazir, fontSize = 15.sp,
+                                lineHeight = 24.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.Top) {
+                        Box(Modifier.size(34.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(
+                                listOf(Color(0xFFFF2B35), Color(0xFF8F0E16)))),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = Color.White,
+                                modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Box(Modifier.weight(1f).clip(
+                            RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp,
+                                bottomStart = 18.dp, bottomEnd = 18.dp))
+                            .background(Card).padding(horizontal = 14.dp, vertical = 11.dp)) {
+                            Text(when {
+                                loading -> "دارم برات می‌گردم…"
+                                results.isEmpty() ->
+                                    "چیزی پیدا نکردم؛ اینترنت را چک کن یا درخواستت را جور دیگری بگو."
+                                else -> "این‌ها نزدیک‌ترین‌ها به درخواستت هستن" +
+                                    if (intentSummary.isNotBlank()) " ($intentSummary):" else ":"
+                            }, color = Color.White, fontFamily = Vazir, fontSize = 14.sp,
+                                lineHeight = 23.sp)
+                        }
+                    }
+                    if (loading) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
+                    }
+                }
+                items(results) { r ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
+                        .border(1.dp, Color(0xFF26262E), RoundedCornerShape(14.dp))
+                        .clickable { open(r.movie) }.padding(10.dp)) {
+                        NetImage(r.movie.poster,
+                            Modifier.width(64.dp).height(92.dp).clip(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.movie.title, color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${if (r.movie.isTv) "سریال • " else ""}${faDigits(r.movie.year)}  ★ ${String.format("%.1f", r.movie.rating)}",
+                                color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                            Spacer(Modifier.height(5.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.clip(RoundedCornerShape(50))
+                                    .background(Color(0xFF2A0D10))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text("تطابق ${faDigits(r.match)}٪",
+                                        color = Color(0xFFFF3B47), fontFamily = Vazir,
+                                        fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                                Spacer(Modifier.width(7.dp))
+                                Text(r.reason, color = Color.Gray, fontFamily = Vazir,
+                                    fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(8.dp)) }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = false,
+                maxLines = 2,
+                placeholder = { Text("بپرس، جستجو کن…", color = Color.Gray, fontFamily = Vazir) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSearch = { ask(query) }),
+                shape = RoundedCornerShape(26.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                    focusedBorderColor = Red, unfocusedBorderColor = Color(0xFF3A3C44),
+                    focusedContainerColor = Color(0xFF141519),
+                    unfocusedContainerColor = Color(0xFF141519)))
+            Spacer(Modifier.width(9.dp))
+            Box(Modifier.size(52.dp).clip(CircleShape).background(Red)
+                .clickable(enabled = !loading) { ask(query) },
+                contentAlignment = Alignment.Center) {
+                if (loading) CircularProgressIndicator(
+                    Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                else Icon(Icons.Filled.Send, "بپرس", tint = Color.White,
+                    modifier = Modifier.size(23.dp))
+            }
+        }
+    }
+}
+
+// ---------- ردیف پیشنهاد شخصی‌سازی‌شده خانه ----------
+
+@Composable
+fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
+                         continueList: List<ContinueEntry>, fallback: List<Movie>) {
+    val ctx = LocalContext.current
+    var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
+    var personalized by remember { mutableStateOf(false) }
+    val seedKey = (favorites.map { it.id } + continueList.map { it.movie.id }).joinToString(",")
+
+    LaunchedEffect(seedKey) {
+        val seeds = (favorites.map { it to "چون «${it.title}» رو دوست داشتی" } +
+            continueList.map { it.movie to "چون «${it.movie.title}» رو می‌بینی" })
+            .distinctBy { "${it.first.isTv}:${it.first.id}" }
+            .filter { it.first.id.startsWith("tmdb") }
+            .take(4)
+        if (seeds.isEmpty()) {
+            personalized = false
+            picks = fallback.distinctBy { "${it.isTv}:${it.id}" }.take(14)
+                .map { SmartPick(it, "محبوب این روزها", 1) }
+            return@LaunchedEffect
+        }
+        val found = withContext(Dispatchers.IO) {
+            runCatching {
+                coroutineScope {
+                    seeds.map { (seed, reason) ->
+                        async {
+                            Api.tmdbRecommendations(Prefs.tmdbKey(ctx), seed)
+                                .map { it to reason }
+                        }
+                    }.awaitAll().flatten()
+                }
+            }.getOrDefault(emptyList())
+        }
+        val exclude = (favorites + continueList.map { it.movie })
+            .map { "${it.isTv}:${it.id}" }.toSet()
+        val deduped = dedupeRecommendations(found, keyOf = { "${it.isTv}:${it.id}" },
+            excludeKeys = exclude, limit = 18)
+        if (deduped.isNotEmpty()) {
+            personalized = true
+            picks = deduped
+        } else {
+            personalized = false
+            picks = fallback.distinctBy { "${it.isTv}:${it.id}" }.take(14)
+                .map { SmartPick(it, "محبوب این روزها", 1) }
+        }
+    }
+
+    if (picks.isEmpty()) return
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.AutoAwesome, null, tint = Red, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(7.dp))
+        Column {
+            Text("پیشنهاد هوش مصنوعی برای تو", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(if (personalized) "بر اساس سلیقه‌ات" else "فعلاً بر اساس محبوب‌ها؛ علاقه‌مندی اضافه کن تا شخصی شود",
+                color = Silver, fontFamily = Vazir, fontSize = 11.sp)
+        }
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp)) {
+        items(picks) { pick ->
+            Column(Modifier.width(132.dp).clickable { open(pick.item) }) {
+                NetImage(pick.item.poster,
+                    Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
+                Spacer(Modifier.height(5.dp))
+                Text(pick.item.title, color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text(pick.reason, color = Color(0xFFFF5A76), fontFamily = Vazir,
+                    fontSize = 11.sp, lineHeight = 16.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+// ---------- خلاصه قسمت قبل ----------
+
+@Composable
+fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    var loading by remember { mutableStateOf(true) }
+    var prev by remember { mutableStateOf<Episode?>(null) }
+    var text by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    LaunchedEffect(movie.id, selected.season, selected.number) {
+        loading = true
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val key = Prefs.tmdbKey(ctx)
+                var target = previousEpisode(selected.season, selected.number)
+                if (target != null && target.second == -1) {
+                    val prevSeasonEps = Api.tmdbEpisodes(key, movie, target.first)
+                    val last = prevSeasonEps.maxOfOrNull { it.number } ?: 0
+                    target = if (last > 0) target.first to last else null
+                }
+                if (target == null) return@runCatching Triple<Episode?, String, String>(
+                    null, "", "این قسمت اول سریال است؛ قسمت قبلی ندارد.")
+                var ep = Api.tmdbEpisode(key, movie, target.first, target.second, "fa-IR")
+                var overview = ep?.overview.orEmpty()
+                var langNote = ""
+                if (overview.isBlank()) {
+                    val en = Api.tmdbEpisode(key, movie, target.first, target.second, "en-US")
+                    if (ep == null) ep = en
+                    overview = en?.overview.orEmpty()
+                    if (overview.isNotBlank()) langNote = "خلاصه فارسی این قسمت در TMDB نیست؛ متن اصلی آمده است."
+                }
+                if (overview.isBlank()) return@runCatching Triple(ep, "",
+                    "برای قسمت قبل خلاصه‌ای پیدا نشد.")
+                // کلید اختیاری کاربر: خلاصه کوتاه فارسی؛ در هر خطا متن TMDB می‌ماند.
+                val aiKey = Prefs.aiKey(ctx)
+                val summarized = if (aiKey.isNotBlank()) Api.groqChat(aiKey,
+                    "You write a short Persian recap of ONLY the given episode overview. " +
+                        "3-4 short Persian sentences, no spoilers beyond this episode, no introduction.",
+                    overview) else null
+                Triple(ep, summarized ?: overview, langNote)
+            }.getOrDefault(Triple(null, "", "خلاصه نیامد؛ اینترنت را چک کن و دوباره بزن."))
+        }
+        prev = result.first
+        text = result.second
+        note = result.third
+        loading = false
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF141418))
+            .border(1.dp, Color(0xFF26262E), RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState())) {
+            Box(Modifier.fillMaxWidth().height(180.dp)) {
+                NetImage(prev?.still?.ifBlank { movie.backdrop } ?: movie.backdrop,
+                    Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color.Transparent, Color(0xFF141418)))))
+                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47),
+                            modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("خلاصه قسمت قبل", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                    }
+                    val p = prev
+                    if (p != null) Text(
+                        "فصل ${faDigits(p.season)} قسمت ${faDigits(p.number)}" +
+                            cleanEpisodeName(p).let { if (it.isBlank()) "" else " - $it" },
+                        color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                }
+                IconButton(onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    Icon(Icons.Filled.Close, "بستن", tint = Color.White)
+                }
+            }
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                if (loading) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = Red, modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp)
+                        Spacer(Modifier.width(9.dp))
+                        Text("در حال آوردن خلاصه…", color = Silver, fontFamily = Vazir)
+                    }
+                } else {
+                    if (text.isNotBlank()) Text(text, color = Color(0xFFE6E6EA),
+                        fontFamily = Vazir, fontSize = 15.sp, lineHeight = 27.sp)
+                    if (note.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(note, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                            lineHeight = 20.sp)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = onDismiss, Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                    Text("فهمیدم، بریم قسمت جدید", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
