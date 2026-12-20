@@ -46,32 +46,41 @@ object CCloud {
     private fun normTitle(t: String): String = t.lowercase()
         .replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
 
-    /** جستجو و انتخاب تطابق عنوان+نوع+سال؛ عنوان اصلی انگلیسی اولویت دارد. */
+    /** جستجو با هر دو عنوان (انگلیسی و اصلی) و انتخاب تطابق عنوان+نوع؛ اختلاف سال تا ۳ سال رد نمی‌شود. */
     private fun search(movie: Movie): JSONObject? {
-        val query = movie.originalTitle.ifBlank { movie.title }.trim()
-        if (query.isBlank()) return null
-        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-        val s = get("/api/search/$encoded/$KEY/") ?: return null
-        val posters = runCatching { JSONObject(s).optJSONArray("posters") }.getOrNull() ?: return null
+        val queries = listOf(movie.title, movie.originalTitle).map { it.trim() }
+            .filter { it.isNotBlank() }.distinct()
+        if (queries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
-        val wanted = normTitle(query)
+        val wantedTitles = queries.map { normTitle(it) }
         var best: JSONObject? = null
         var bestScore = -1
-        for (i in 0 until posters.length()) {
-            val p = posters.optJSONObject(i) ?: continue
-            if (p.optString("type") != wantedType) continue
-            val title = normTitle(p.optString("title"))
-            var score = when {
-                title == wanted -> 4
-                title.startsWith(wanted) || wanted.startsWith(title) -> 2
-                title.contains(wanted) || wanted.contains(title) -> 1
-                else -> 0
+        for (query in queries) {
+            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+            val body = get("/api/search/$encoded/$KEY/") ?: continue
+            val posters = runCatching { JSONObject(body).optJSONArray("posters") }.getOrNull() ?: continue
+            for (i in 0 until posters.length()) {
+                val item = posters.optJSONObject(i) ?: continue
+                if (item.optString("type") != wantedType) continue
+                val title = normTitle(item.optString("title"))
+                var score = 0
+                for (wanted in wantedTitles) {
+                    score = maxOf(score, when {
+                        title == wanted -> 4
+                        title.startsWith(wanted) || wanted.startsWith(title) -> 2
+                        title.contains(wanted) || wanted.contains(title) -> 1
+                        else -> 0
+                    })
+                }
+                if (score == 0) continue
+                val year = item.optInt("year")
+                if (movie.year > 0 && year > 0) {
+                    val diff = kotlin.math.abs(year - movie.year)
+                    if (diff == 0) score += 3 else if (diff > 3) continue
+                }
+                if (score > bestScore) { bestScore = score; best = item }
             }
-            if (score == 0) continue
-            if (movie.year > 0 && p.optInt("year") == movie.year) score += 3
-            else if (movie.year > 0 && p.optInt("year") > 0 &&
-                kotlin.math.abs(p.optInt("year") - movie.year) > 1) continue
-            if (score > bestScore) { bestScore = score; best = p }
+            if (bestScore >= 4) break
         }
         return best
     }
