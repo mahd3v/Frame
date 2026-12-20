@@ -1631,6 +1631,19 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     val detailListState = rememberLazyListState()
 
     LaunchedEffect(movie0.id) {
+        // پیش‌fetch لینک قسمت از همان لحظه باز شدن صفحه، موازی با لود جزئیات
+        if (movie0.isTv) {
+            val pSeason = if (initialSeason > 0) initialSeason else season
+            val pEpisode = if (initialEpisode > 0) initialEpisode else 1
+            val pKey = "episode:${movie0.id}:$pSeason:$pEpisode"
+            if (FrameCache.loadSources(pKey) == null) scope.launch(Dispatchers.IO) {
+                val pre = Api.episodeSources(cachedDetail?.first ?: movie0, pSeason, pEpisode,
+                    Prefs.torrentEnabled(ctx)) { partial ->
+                    if (partial.isNotEmpty()) FrameCache.saveSources(pKey, partial)
+                }
+                if (pre.isNotEmpty()) FrameCache.saveSources(pKey, pre)
+            }
+        }
         val detailFresh = FrameCache.detailAge(ctx, movie0) < FrameCache.DETAIL_FRESH_MS
         if (movie0.isTv) {
             if (detailFresh && episodes.isNotEmpty()) { loading = false; return@LaunchedEffect }
@@ -1654,26 +1667,43 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (detailFresh && sourcesFresh) { loading = false; return@LaunchedEffect }
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
-                val full = if (detailFresh && cachedDetail != null) cachedDetail.first
+                val torrentOn = Prefs.torrentEnabled(ctx)
+                // لینک‌ها از همان لحظه باز شدن صفحه و موازی با جزئیات گرفته می‌شوند؛
+                // نتیجه هر منبع به محض رسیدن در UI می‌نشیند (partial)
+                val acc = java.util.Collections.synchronizedList(mutableListOf<Source>())
+                fun pushPartial(part: List<Source>) {
+                    if (part.isEmpty()) return
+                    synchronized(acc) { acc += part }
+                    val merged = Api.cleanSources(acc.toList())
+                    scope.launch { sources = merged; loading = false }
+                    FrameCache.saveSources("movie:${movie0.id}", merged)
+                }
+                val detailJob = async {
+                    if (detailFresh && cachedDetail != null) cachedDetail.first
                     else Api.tmdbDetail(key, movie0)
+                }
+                val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
+                if (!sourcesFresh) {
+                    jobs += async { pushPartial(CCloud.movieSources(cachedDetail?.first ?: movie0)) }
+                    jobs += async {
+                        val imdb = (cachedDetail?.first ?: movie0).imdb
+                        if (imdb.isNotBlank()) pushPartial(
+                            Api.builtInStreams(imdb, false, includeTorrent = torrentOn))
+                    }
+                    if (torrentOn) jobs += async {
+                        pushPartial(Api.apibay("${movie0.title} ${movie0.year}")) }
+                }
+                val full = detailJob.await()
                 movie = full
                 if (!detailFresh) FrameCache.saveDetail(ctx, full, emptyList())
-                if (!sourcesFresh) {
-                    // منبع‌های مستقیم ایرانی موازی؛ تورنت (Apibay/YTS) فقط اگر در تنظیمات روشن است
-                    val torrentOn = Prefs.torrentEnabled(ctx)
-                    val (iranian, addon, apibay) = coroutineScope {
-                        val c = async { CCloud.movieSources(full) }
-                        val a = async { Api.builtInStreams(full.imdb, false, includeTorrent = torrentOn) }
-                        val b = async { if (torrentOn) Api.apibay("${full.title} ${full.year}") else emptyList() }
-                        Triple(c.await(), a.await(), b.await())
-                    }
-                    val fresh = Api.cleanSources(
-                        iranian + addon + (if (torrentOn) full.torrents else emptyList()) + apibay)
-                    if (fresh.isNotEmpty()) {
-                        sources = fresh
-                        FrameCache.saveSources("movie:${movie0.id}", fresh)
-                    }
+                // اگر imdb تازه از جزئیات آمد و منبع داخلی هنوز پرسیده نشده، همان موقع بپرس
+                if (!sourcesFresh && (cachedDetail?.first ?: movie0).imdb.isBlank() &&
+                    full.imdb.isNotBlank()) {
+                    jobs += async { pushPartial(
+                        Api.builtInStreams(full.imdb, false, includeTorrent = torrentOn)) }
                 }
+                if (torrentOn && full.torrents.isNotEmpty()) pushPartial(full.torrents)
+                jobs.forEach { runCatching { it.await() } }
                 loading = false
             }
         }
@@ -1700,7 +1730,13 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         epSources = emptyList(); epLoading = true
         scope.launch {
             val fresh = withContext(Dispatchers.IO) {
-                Api.episodeSources(movie, ep.season, ep.number, Prefs.torrentEnabled(ctx)) }
+                Api.episodeSources(movie, ep.season, ep.number, Prefs.torrentEnabled(ctx)) { partial ->
+                    // نتیجه هر منبع به محض رسیدن نشان داده شود
+                    scope.launch {
+                        if (selectedEp?.season == ep.season && selectedEp?.number == ep.number &&
+                            partial.isNotEmpty()) { epSources = partial; epLoading = false }
+                    }
+                } }
             if (selectedEp?.season == ep.season && selectedEp?.number == ep.number) {
                 epSources = fresh; epLoading = false
             }

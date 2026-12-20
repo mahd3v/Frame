@@ -21,10 +21,14 @@ object CCloud {
     )
     private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .build()
+
+    // کش جلسه: آیدی/نتیجه جستجو و فصل‌ها تا قسمت بعدی دوباره جستجو نشود
+    private val searchCache = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+    private val seasonsCache = java.util.concurrent.ConcurrentHashMap<Int, JSONArray>()
 
     /** درخواست با failover: سرور اصلی، بعد دو پشتیبان (جایگزینی هاست مثل CCloud). */
     private fun get(path: String): String? {
@@ -46,18 +50,27 @@ object CCloud {
     private fun normTitle(t: String): String = t.lowercase()
         .replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
 
-    /** جستجو با هر دو عنوان (انگلیسی و اصلی) و انتخاب تطابق عنوان+نوع؛ اختلاف سال تا ۳ سال رد نمی‌شود. */
+    /** جستجو با هر دو عنوان به‌صورت موازی؛ نتیجه کش می‌شود. */
     private fun search(movie: Movie): JSONObject? {
+        val cacheKey = "${movie.id}|${movie.isTv}|${movie.title}|${movie.originalTitle}"
+        searchCache[cacheKey]?.let { return it }
         val queries = listOf(movie.title, movie.originalTitle).map { it.trim() }
             .filter { it.isNotBlank() }.distinct()
         if (queries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
         val wantedTitles = queries.map { normTitle(it) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(queries.size)
+        val bodies = try {
+            queries.map { query -> pool.submit<String?> {
+                val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+                get("/api/search/$encoded/$KEY/")
+            } }.map { runCatching { it.get() }.getOrNull() }
+        } finally { pool.shutdown() }
         var best: JSONObject? = null
         var bestScore = -1
-        for (query in queries) {
-            val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-            val body = get("/api/search/$encoded/$KEY/") ?: continue
+        for ((qi, body) in bodies.withIndex()) {
+            if (body == null) continue
+            val query = queries[qi]
             val posters = runCatching { JSONObject(body).optJSONArray("posters") }.getOrNull() ?: continue
             for (i in 0 until posters.length()) {
                 val item = posters.optJSONObject(i) ?: continue
@@ -73,10 +86,8 @@ object CCloud {
                     })
                 }
                 if (score == 0) {
-                    // عنوان فارسی فریم ممکن است فقط در توضیحات منبع باشد (مثل «عشق ممنوع»)
                     val desc = normTitle(item.optString("description"))
                     if (wantedTitles.any { it.isNotBlank() && desc.contains(it) }) score = 3
-                    // جستجو با نام اصلی دقیق برگشته و نوع/سال می‌خورد: همان است
                     else if (query == movie.originalTitle.trim()) score = 3
                     else continue
                 }
@@ -87,8 +98,8 @@ object CCloud {
                 }
                 if (score > bestScore) { bestScore = score; best = item }
             }
-            if (bestScore >= 4) break
         }
+        if (best != null) searchCache[cacheKey] = best
         return best
     }
 
@@ -145,8 +156,11 @@ object CCloud {
         val hit = search(show) ?: return emptyList()
         val id = hit.optInt("id")
         if (id <= 0) return emptyList()
-        val s = get("/api/season/by/serie/$id/$KEY/") ?: return emptyList()
-        val seasons = runCatching { JSONArray(s) }.getOrNull() ?: return emptyList()
+        val seasons = seasonsCache[id] ?: run {
+            val body = get("/api/season/by/serie/$id/$KEY/") ?: return emptyList()
+            val parsed = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+            seasonsCache[id] = parsed; parsed
+        }
         val out = mutableListOf<Source>()
         // هر کیفیت/دوبله یک «فصل» جداست؛ قسمت را از همهٔ نسخه‌های همان فصل جمع می‌کنیم
         for (i in 0 until seasons.length()) {

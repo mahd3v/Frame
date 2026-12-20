@@ -92,6 +92,9 @@ object Prefs {
 object Api {
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS).build()
+    // کلاینت سریع فقط برای پیدا کردن لینک: منبع کند نباید کاربر را یک دقیقه نگه دارد
+    private val fastHttp = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
     // yts.mx از بعضی شبکه‌ها جواب نمی‌دهد؛ دامنه جدید رسمی API همین است
     private val ytsBases = listOf("https://movies-api.accel.li/api/v2", "https://yts.am/api/v2", "https://yts.mx/api/v2")
     private val trackers = listOf(
@@ -110,6 +113,11 @@ object Api {
         val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
         http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+    } catch (e: Exception) { null }
+
+    private fun getFast(url: String): String? = try {
+        val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
+        fastHttp.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
     } catch (e: Exception) { null }
 
     // ---------- YTS (بدون کلید، پیش‌فرض) ----------
@@ -249,7 +257,7 @@ object Api {
 
     // ---------- Apibay (تورنت بیشتر) ----------
     fun apibay(query: String): List<Source> {
-        val s = get("https://apibay.org/q.php?q=" + URLEncoder.encode(query, "UTF-8") + "&cat=200") ?: return emptyList()
+        val s = getFast("https://apibay.org/q.php?q=" + URLEncoder.encode(query, "UTF-8") + "&cat=200") ?: return emptyList()
         val arr = runCatching { JSONArray(s) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<Source>()
         for (i in 0 until arr.length()) {
@@ -611,7 +619,7 @@ object Api {
         if (numeric.isBlank()) return emptyList()
         val out = mutableListOf<Source>()
         for (page in 1..3) {
-            val s = get("https://eztvx.to/api/get-torrents?imdb_id=$numeric&limit=100&page=$page") ?: break
+            val s = getFast("https://eztvx.to/api/get-torrents?imdb_id=$numeric&limit=100&page=$page") ?: break
             val arr = runCatching { JSONObject(s).optJSONArray("torrents") }.getOrNull() ?: break
             if (arr.length() == 0) break
             for (i in 0 until arr.length()) {
@@ -705,7 +713,7 @@ object Api {
     /** یک بار پرسیدن یک منبع داخلی و تبدیل streamهایش به Source. */
     private fun fetchBuiltInSource(base: String, type: String, id: String): List<Source> {
         val out = mutableListOf<Source>()
-        val s = get("$base/stream/$type/$id.json") ?: return emptyList()
+        val s = getFast("$base/stream/$type/$id.json") ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("streams") }.getOrNull() ?: return emptyList()
         var taken = 0
         for (i in 0 until arr.length()) {
@@ -756,57 +764,57 @@ object Api {
     }
 
     fun builtInStreams(imdb: String, isTv: Boolean, season: Int = 0, episode: Int = 0,
-                       includeTorrent: Boolean = true): List<Source> {
+                       includeTorrent: Boolean = true,
+                       onPartial: ((List<Source>) -> Unit)? = null): List<Source> {
         if (imdb.isBlank()) return emptyList()
         val id = if (isTv) "$imdb:$season:$episode" else imdb
         val type = if (isTv) "series" else "movie"
-        val out = mutableListOf<Source>()
-        // تورنت خاموش: فقط دو منبع مستقیم ایرانی پرسیده می‌شوند (سرعت + بدون تورنت)
+        // تورنت خاموش: فقط دو منبع مستقیم ایرانی؛ همه موازی و بدون retry تا کندترین منبع گلوگاه نشود
         val bases = if (includeTorrent) Prefs.builtInSources else Prefs.builtInSources.take(2)
-        for ((index, base) in bases.withIndex()) {
-            // منبع اول (پخش مستقیم فارسی) گاهی با پاسخ موفق ولی stream خالی برمی‌گردد و
-            // تلاش دوباره معمولاً جواب می‌دهد؛ پس فقط برای همان منبع تا ۳ بار تلاش می‌کنیم
-            // و به محض پیدا شدن منبع مستقیم می‌ایستیم. بقیه منبع‌ها یک بار پرسیده می‌شوند.
-            val maxAttempts = if (index == 0) 3 else 1
-            var best: List<Source> = emptyList()
-            for (attempt in 1..maxAttempts) {
-                val fetched = fetchBuiltInSource(base, type, id)
-                if (fetched.any { it.isDirect }) { best = fetched; break }
-                // اگر هیچ تلاشی مستقیم نداد، کامل‌ترین پاسخ (مثلاً تورنتی) نگه داشته می‌شود
-                if (fetched.size > best.size) best = fetched
-                if (attempt < maxAttempts) {
-                    try { Thread.sleep(700) } catch (e: InterruptedException) {
-                        Thread.currentThread().interrupt(); break
-                    }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(bases.size.coerceAtLeast(1))
+        val completion = java.util.concurrent.ExecutorCompletionService<List<Source>>(pool)
+        val acc = mutableListOf<Source>()
+        try {
+            bases.forEach { base -> completion.submit { fetchBuiltInSource(base, type, id) } }
+            repeat(bases.size) {
+                val part = runCatching { completion.take().get() }.getOrDefault(emptyList())
+                if (part.isNotEmpty()) {
+                    acc += part
+                    onPartial?.invoke(cleanSources(
+                        if (includeTorrent) acc else acc.filter { it.isDirect }))
                 }
             }
-            out += best
-        }
-        // مستقیم‌ها اول (بدون تورنت و سیدر)، بعد تورنتی‌ها با سیدر بیشتر؛ تکراری‌ها حذف می‌شوند
-        return cleanSources(if (includeTorrent) out else out.filter { it.isDirect })
+        } finally { pool.shutdown() }
+        return cleanSources(if (includeTorrent) acc else acc.filter { it.isDirect })
     }
 
     fun episodeSources(show: Movie, season: Int, episode: Int,
-                       includeTorrent: Boolean = true): List<Source> {
+                       includeTorrent: Boolean = true,
+                       onPartial: ((List<Source>) -> Unit)? = null): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
-        // منبع ایرانی دوبله/زیرنویس اول؛ اگر نبود، بقیه منبع‌ها مثل قبل کار می‌کنند
-        // همه منبع‌ها موازی پرسیده می‌شوند تا لینک‌ها زودتر آماده شوند
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
-        val all = try {
-            val fIranian = pool.submit<List<Source>> { CCloud.episodeSources(show, season, episode) }
-            val fAddon = pool.submit<List<Source>> {
-                builtInStreams(show.imdb, true, season, episode, includeTorrent) }
-            // تورنت خاموش: EZTV/Apibay اصلاً پرسیده نمی‌شوند
-            val fEztv = if (includeTorrent) pool.submit<List<Source>> {
-                eztv(show.imdb, season, episode) } else null
-            val fApibay = if (includeTorrent) pool.submit<List<Source>> {
-                apibay("${show.title} $tag") } else null
-            fun <T> get(f: java.util.concurrent.Future<T>?): List<Source> =
-                if (f == null) emptyList()
-                else runCatching { f.get() as List<Source> }.getOrDefault(emptyList())
-            get(fIranian) + get(fAddon) + get(fEztv) + get(fApibay)
+        // همه منبع‌ها موازی؛ نتیجه هر منبع به محض رسیدن به UI داده می‌شود (partial)
+        val jobs = mutableListOf<() -> List<Source>>(
+            { CCloud.episodeSources(show, season, episode) },
+            { builtInStreams(show.imdb, true, season, episode, includeTorrent) },
+        )
+        if (includeTorrent) {
+            jobs += { eztv(show.imdb, season, episode) }
+            jobs += { apibay("${show.title} $tag") }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(jobs.size)
+        val completion = java.util.concurrent.ExecutorCompletionService<List<Source>>(pool)
+        val acc = mutableListOf<Source>()
+        try {
+            jobs.forEach { job -> completion.submit(job) }
+            repeat(jobs.size) {
+                val part = runCatching { completion.take().get() }.getOrDefault(emptyList())
+                if (part.isNotEmpty()) {
+                    acc += part
+                    onPartial?.invoke(cleanSources(acc).take(60))
+                }
+            }
         } finally { pool.shutdown() }
-        return cleanSources(all).take(60)
+        return cleanSources(acc).take(60)
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
