@@ -1354,7 +1354,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
     }
 }
 
-/** ردیف منبع: پخش‌فقط، دانلود‌فقط، یا هر دو دکمه (باکس «لینک دانلود و پخش») */
+/** ردیف منبع: پخش‌فقط، دانلود‌فقط، یا هر دو دکمه (باکس تورنت) */
 @Composable
 fun SourceRow(src: Source, playOnly: Boolean,
               onDownloadAction: (() -> Unit)? = null, onAction: () -> Unit) {
@@ -1442,11 +1442,10 @@ fun startOfflineDownload(ctx: android.content.Context, title: String, src: Sourc
 
 
 /**
- * دو باکس بزرگ منبع:
- * ۱) «پخش آنلاین» — فقط پخش؛ دو زیرباکس «بخش ایران» (مستقیم دوبله/زیرنویس) و «تورنت» (پخش آنلاین تورنت)
- *    دارد و هر کدام لیست کیفیت خودش را باز می‌کند، بدون هیچ دکمه دانلودی.
- * ۲) «دانلود» — فقط دانلود؛ دو زیرباکس «دانلود با لینک مستقیم» و «دانلود با تورنت» دارد
- *    و هر کدام لیست کیفیت/لینک خودش را باز می‌کند، بدون دکمه پخش.
+ * دو باکس اصلی منبع، بدون هیچ زیرباکس تو در تو:
+ * ۱) «پخش آنلاین» — با باز کردنش مستقیم لیست لینک‌های مستقیم ایرانی می‌آید، هر ردیف دکمه «پخش».
+ * ۲) «دانلود مستقیم» — همان لینک‌ها با دکمه «دانلود».
+ * تورنت فقط وقتی سوییچ تنظیمات روشن است به‌صورت یک باکس جدا اضافه می‌شود.
  */
 @Composable
 fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
@@ -1454,11 +1453,8 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                 only: String? = null) {
     val ctx = LocalContext.current
     var openPlay by remember(sources) { mutableStateOf(false) }
-    var openPlayDirect by remember(sources) { mutableStateOf(false) }
-    var openPlayTorrent by remember(sources) { mutableStateOf(false) }
     var openDownload by remember(sources) { mutableStateOf(false) }
-    var openDlDirect by remember(sources) { mutableStateOf(false) }
-    var openDlTorrent by remember(sources) { mutableStateOf(false) }
+    var openTorrent by remember(sources) { mutableStateOf(false) }
     val prefQ = Prefs.defaultQuality(ctx)
     fun qRank(src: Source): Int {
         val q = Regex("(2160|1440|1080|720|576|480|360)").find(src.quality)?.value?.toIntOrNull() ?: 0
@@ -1471,139 +1467,83 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         else emptyList()
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (only == null || only == "play") {
-        // باکس ۱: پخش آنلاین (فقط پخش)
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Brush.horizontalGradient(listOf(Red, Color(0xFF8B0008))))
-            .clickable { openPlay = !openPlay }.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(if (loading) "در حال بررسی لینک‌ها…"
-                        else if (torrentEnabled) "لینک دانلود و پخش و تورنت • ${direct.size + torrent.size} منبع"
-                        else "لینک دانلود و پخش • ${direct.size} منبع",
-                        color = Color.White.copy(alpha = 0.85f), fontFamily = Vazir, fontSize = 13.sp)
-                }
-                Icon(if (openPlay) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
-            }
-        }
-        if (openPlay) {
-            // زیرباکس: بخش ایران (پخش مستقیم دوبله/زیرنویس، بدون دانلود)
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF262626))
-                .clickable { openPlayDirect = !openPlayDirect }.padding(14.dp)) {
+            // باکس ۱: پخش آنلاین — لیست لینک‌ها مستقیم زیر خودش باز می‌شود
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Brush.horizontalGradient(listOf(Red, Color(0xFF8B0008))))
+                .clickable { openPlay = !openPlay }.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PlayArrow, null, tint = Color(0xFF8FE388), modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("لینک دانلود و پخش", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${direct.size} کیفیت • دوبله و زیرنویس فارسی", color = Silver,
-                            fontFamily = Vazir, fontSize = 12.sp)
+                        Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text(if (loading) "در حال بررسی لینک‌ها…"
+                            else "${direct.size} لینک • دوبله و زیرنویس فارسی",
+                            color = Color.White.copy(alpha = 0.85f), fontFamily = Vazir, fontSize = 13.sp)
                     }
-                    Icon(if (openPlayDirect) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        null, tint = Color.White)
+                    Icon(if (openPlay) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
                 }
             }
-            if (openPlayDirect) {
+            if (openPlay) {
                 if (direct.isEmpty() && !loading)
                     Text("لینک پخش مستقیمی پیدا نشد.", color = Silver, fontFamily = Vazir)
-                direct.forEach { src ->
-                    SourceRow(src, playOnly = true,
-                        onDownloadAction = { onDownload(src) }) { onPlay(src) }
-                }
+                direct.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
             }
-            // زیرباکس: تورنت (پخش آنلاین تورنت، بدون دانلود) — فقط وقتی در تنظیمات روشن است
-            if (torrentEnabled) Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF262626))
-                .clickable { openPlayTorrent = !openPlayTorrent }.padding(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PlayArrow, null, tint = Silver, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("تورنت", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${torrent.size} منبع • پخش آنلاین تورنت", color = Silver,
-                            fontFamily = Vazir, fontSize = 12.sp)
-                    }
-                    Icon(if (openPlayTorrent) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        null, tint = Color.White)
-                }
-            }
-            if (torrentEnabled && openPlayTorrent) {
-                if (torrent.isEmpty() && !loading)
-                    Text("منبع تورنتی پیدا نشد.", color = Silver, fontFamily = Vazir)
-                torrent.forEach { src -> SourceRow(src, playOnly = true) { onPlay(src) } }
-            }
-        }
         }
         if (only == null || only == "download") {
-        // باکس ۲: دانلود (فقط دانلود) با دو زیرباکس
-        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF1F1F1F))
-            .clickable { openDownload = !openDownload }.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("دانلود", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(if (loading) "در حال بررسی لینک‌ها…"
-                        else if (torrentEnabled) "لینک مستقیم و تورنت • ${direct.size + torrent.size} لینک"
-                        else "لینک مستقیم • ${direct.size} لینک",
-                        color = Silver, fontFamily = Vazir, fontSize = 13.sp)
-                }
-                Icon(if (openDownload) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
-            }
-        }
-        if (openDownload) {
-            // زیرباکس: دانلود با لینک مستقیم
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF262626))
-                .clickable { openDlDirect = !openDlDirect }.padding(14.dp)) {
+            // باکس ۲: دانلود مستقیم — همان لینک‌ها با دکمه دانلود
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF1F1F1F))
+                .clickable { openDownload = !openDownload }.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Download, null, tint = Color(0xFF8FE388), modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("دانلود با لینک مستقیم", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${direct.size} کیفیت • دوبله و زیرنویس فارسی", color = Silver,
-                            fontFamily = Vazir, fontSize = 12.sp)
+                        Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text(if (loading) "در حال بررسی لینک‌ها…"
+                            else "${direct.size} لینک • دوبله و زیرنویس فارسی",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp)
                     }
-                    Icon(if (openDlDirect) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        null, tint = Color.White)
+                    Icon(if (openDownload) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
                 }
             }
-            if (openDlDirect) {
+            if (openDownload) {
                 if (direct.isEmpty() && !loading)
                     Text("لینک مستقیمی برای دانلود پیدا نشد.", color = Silver, fontFamily = Vazir)
                 direct.forEach { src -> SourceRow(src, playOnly = false) { onDownload(src) } }
             }
-            // زیرباکس: دانلود با تورنت — فقط وقتی در تنظیمات روشن است
-            if (torrentEnabled) Box(Modifier.fillMaxWidth().padding(start = 12.dp).clip(RoundedCornerShape(12.dp))
+        }
+        if (torrentEnabled) {
+            // باکس جدا: تورنت — فقط وقتی در تنظیمات فعال شده باشد
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF262626))
-                .clickable { openDlTorrent = !openDlTorrent }.padding(14.dp)) {
+                .clickable { openTorrent = !openTorrent }.padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Download, null, tint = Silver, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(10.dp))
+                    Icon(Icons.Filled.PlayArrow, null, tint = Silver, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("دانلود با تورنت", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${torrent.size} منبع • کیفیت‌های مختلف", color = Silver,
-                            fontFamily = Vazir, fontSize = 12.sp)
+                        Text("تورنت", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text(if (loading) "در حال بررسی لینک‌ها…"
+                            else "${torrent.size} منبع • کیفیت‌های مختلف",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp)
                     }
-                    Icon(if (openDlTorrent) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        null, tint = Color.White)
+                    Icon(if (openTorrent) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Color.White)
                 }
             }
-            if (torrentEnabled && openDlTorrent) {
+            if (openTorrent) {
                 if (torrent.isEmpty() && !loading)
                     Text("منبع تورنتی پیدا نشد.", color = Silver, fontFamily = Vazir)
-                torrent.forEach { src -> SourceRow(src, playOnly = false) { onDownload(src) } }
+                torrent.forEach { src ->
+                    when (only) {
+                        "play" -> SourceRow(src, playOnly = true) { onPlay(src) }
+                        "download" -> SourceRow(src, playOnly = false) { onDownload(src) }
+                        else -> SourceRow(src, playOnly = true,
+                            onDownloadAction = { onDownload(src) }) { onPlay(src) }
+                    }
+                }
             }
-        }
         }
         if (trailerKey.isNotBlank()) {
             OutlinedButton(onClick = {
@@ -1990,7 +1930,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B2B2B))) {
                                 Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("دانلود", color = Color.White, fontFamily = Vazir,
+                                Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
                                     fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
                             }
                         }

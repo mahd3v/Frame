@@ -30,7 +30,7 @@ private data class FeaturePage(val icon: ImageVector, val title: String, val bod
 
 private val FEATURE_PAGES = listOf(
     FeaturePage(Icons.Filled.PlayCircle, "پخش آنلاین و دانلود",
-        "فیلم و سریال را همان لحظه آنلاین ببین یا دانلود کن و آفلاین تماشا کن؛ لینک دانلود و پخش داخل خود برنامه است."),
+        "فیلم و سریال را همان لحظه آنلاین ببین یا دانلود کن و آفلاین تماشا کن؛ پخش آنلاین و دانلود مستقیم داخل خود برنامه است."),
     FeaturePage(Icons.Filled.Subtitles, "زیرنویس فارسی",
         "زیرنویس فارسی داخل پلیر آماده است؛ بدون گشتن دنبال فایل زیرنویس، همان‌جا انتخابش کن."),
     FeaturePage(Icons.Filled.AutoAwesome, "جستجوی هوشمند",
