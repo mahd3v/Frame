@@ -428,7 +428,8 @@ fun App() {
                     open = { screen = Screen.Detail(it) })
                 is Screen.Detail -> DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
                     onBack = { screen = Screen.Home },
-                    requireLogin = { screen = Screen.Settings }) { req ->
+                    requireLogin = { screen = Screen.Settings },
+                    open = { screen = Screen.Detail(it) }) { req ->
                     screen = Screen.Player(req)
                 }
                 is Screen.Player -> PlayerScreen(s.req,
@@ -1468,9 +1469,12 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (only == null || only == "play") {
             // باکس ۱: پخش آنلاین — لیست لینک‌ها مستقیم زیر خودش باز می‌شود
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Brush.horizontalGradient(listOf(Red, Color(0xFF8B0008))))
-                .clickable { openPlay = !openPlay }.padding(18.dp)) {
+            // طرح ۶ تأییدشده محمد: دکمه قرصی قرمز براق، آیکون سمت راست
+            Box(Modifier.fillMaxWidth().shadow(10.dp, RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50))
+                .background(Brush.verticalGradient(listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
+                .clickable { openPlay = !openPlay }
+                .padding(horizontal = 22.dp, vertical = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp))
                     Spacer(Modifier.width(12.dp))
@@ -1492,9 +1496,12 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         }
         if (only == null || only == "download") {
             // باکس ۲: دانلود مستقیم — همان لینک‌ها با دکمه دانلود
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF1F1F1F))
-                .clickable { openDownload = !openDownload }.padding(18.dp)) {
+            // طرح ۶: دکمه قرصی تیره مات زیر دکمه پخش
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                .background(Color(0xFF232323))
+                .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
+                .clickable { openDownload = !openDownload }
+                .padding(horizontal = 22.dp, vertical = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(12.dp))
@@ -1516,9 +1523,11 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
         }
         if (torrentEnabled) {
             // باکس جدا: تورنت — فقط وقتی در تنظیمات فعال شده باشد
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF262626))
-                .clickable { openTorrent = !openTorrent }.padding(18.dp)) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
+                .background(Color(0xFF1A1A1A))
+                .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(50))
+                .clickable { openTorrent = !openTorrent }
+                .padding(horizontal = 22.dp, vertical = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.PlayArrow, null, tint = Silver, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(12.dp))
@@ -1599,7 +1608,8 @@ fun episodeLabel(ep: Episode, withSeason: Boolean): String {
 
 @Composable
 fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
-                 onBack: () -> Unit, requireLogin: () -> Unit, play: (PlayReq) -> Unit) {
+                 onBack: () -> Unit, requireLogin: () -> Unit,
+                 open: (Movie) -> Unit = {}, play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
     // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
     // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
@@ -1961,7 +1971,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { epBoxMode = if (epBoxMode == "play") null else "play" },
                                 modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(7.dp),
+                                shape = RoundedCornerShape(50),
                                 contentPadding = PaddingValues(horizontal = 6.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Red)) {
                                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(19.dp))
@@ -1971,9 +1981,9 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             }
                             Button(onClick = { epBoxMode = if (epBoxMode == "download") null else "download" },
                                 modifier = Modifier.weight(1f).height(40.dp),
-                                shape = RoundedCornerShape(7.dp),
+                                shape = RoundedCornerShape(50),
                                 contentPadding = PaddingValues(horizontal = 6.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2B2B2B))) {
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF232323))) {
                                 Icon(Icons.Filled.Download, null, tint = Color.White, modifier = Modifier.size(19.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
@@ -2076,6 +2086,9 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             }
         }
 
+        // نظرات کاربران و عناوین مرتبط، پایین باکس دانلود مستقیم
+        item { CommentsSection(movie, requireLogin) }
+        item { RelatedSection(movie, open) }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }

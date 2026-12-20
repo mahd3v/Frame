@@ -102,6 +102,38 @@ object Account {
             "account_username", "account_name", "account_avatar")
             .forEach { Prefs.set(c, it, "") }
     }
+
+    // ---------- نظرات کاربران (جدول comments؛ SQL در frame-comments.sql) ----------
+    data class Comment(val username: String, val body: String, val spoiler: Boolean,
+                       val createdAt: String)
+
+    /** نظرات یک عنوان؛ null یعنی جدول هنوز ساخته نشده یا خطای شبکه (UI پیام فارسی نشان می‌دهد). */
+    fun fetchComments(c: Context, tmdbId: Int, mediaType: String): List<Comment>? {
+        val r = request(c, "GET",
+            "/rest/v1/comments?tmdb_id=eq.$tmdbId&media_type=eq.$mediaType" +
+                "&select=username,body,spoiler,created_at&order=created_at.desc&limit=100")
+        if (!r.ok) return null
+        val arr = r.arr ?: return null
+        return (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let {
+                Comment(str(it, "username"), str(it, "body"),
+                    it.optBoolean("spoiler"), str(it, "created_at"))
+            }
+        }
+    }
+
+    /** ثبت نظر کاربر واردشده؛ null یعنی موفق، وگرنه پیام خطای فارسی. */
+    fun postComment(c: Context, tmdbId: Int, mediaType: String,
+                    body: String, spoiler: Boolean): String? {
+        if (!isLoggedIn(c)) return "برای نظر دادن اول وارد حسابت شو"
+        val payload = JSONObject()
+            .put("tmdb_id", tmdbId).put("media_type", mediaType)
+            .put("user_id", uid(c)).put("username", username(c).ifBlank { name(c) })
+            .put("body", body.trim()).put("spoiler", spoiler)
+        val r = request(c, "POST", "/rest/v1/comments", payload, auth = true)
+        return if (r.ok) null else errorOf(r)
+    }
+
     fun logout(c: Context) {
         val app = c.applicationContext
         val tok = token(c); val key = anonKey(c); val base = url(c)

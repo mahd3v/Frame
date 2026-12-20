@@ -520,6 +520,29 @@ object Api {
         return out.values.toList()
     }
 
+
+    /**
+     * عناوین مرتبط: پیشنهادها/مشابه‌های TMDB + قسمت‌های دیگر همان مجموعه
+     * (جستجوی هم‌نام پایه، مثل «Recep Ivedik» برای قسمت‌های رجب ایودیک)؛
+     * قسمت‌های مجموعه اول می‌آیند.
+     */
+    fun relatedTitles(key: String, movie: Movie): List<Movie> {
+        if (key.isBlank()) return emptyList()
+        val out = LinkedHashMap<String, Movie>()
+        val base = (movie.originalTitle.ifBlank { movie.title })
+            .replace(Regex("[\\s:：\\-–]*\\d+$"), "").trim()
+        if (base.length >= 3) {
+            val found = if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
+            val baseNorm = base.lowercase()
+            found.filter { it.id != movie.id }
+                .filter { (it.originalTitle.ifBlank { it.title }).lowercase().startsWith(baseNorm) }
+                .sortedBy { it.year }
+                .forEach { out.putIfAbsent(it.id, it) }
+        }
+        tmdbRecommendations(key, movie).forEach { out.putIfAbsent(it.id, it) }
+        return out.values.filter { it.poster.isNotBlank() }.take(20)
+    }
+
     /** یک قسمت مشخص سریال با زبان دلخواه؛ برای خلاصه قسمت قبل (fa و در نبودش en) */
     fun tmdbEpisode(key: String, show: Movie, season: Int, episode: Int, lang: String): Episode? {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return null
