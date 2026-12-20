@@ -154,6 +154,63 @@ object Account {
         return errorOf(r)
     }
 
+    // ---------- امتیاز کاربران (جدول ratings؛ SQL در frame-ratings.sql) ----------
+    data class RatingState(val count: Int, val mine: Boolean, val error: String? = null)
+
+    /** شناسه ثابت همین دستگاه برای «هر دستگاه یک رأی»؛ ورود لازم نیست. */
+    fun deviceId(c: Context): String {
+        var id = Prefs.get(c, "device_id")
+        if (id.isBlank()) {
+            id = java.util.UUID.randomUUID().toString()
+            Prefs.set(c, "device_id", id)
+        }
+        return id
+    }
+
+    private fun ratingKey(movie: Movie) =
+        (if (movie.isTv) "tv:" else "movie:") + movie.id
+
+    private fun ratingError(r: Resp): String {
+        val raw = r.text.lowercase()
+        return if (r.code == 404 || "pgrst205" in raw || "could not find the table" in raw ||
+            "permission denied" in raw)
+            "بخش امتیاز هنوز روی سرور فعال نشده؛ فایل frame-ratings.sql را در Supabase اجرا کن"
+        else errorOf(r)
+    }
+
+    /** تعداد رأی‌های یک عنوان و اینکه این دستگاه رأی داده یا نه. */
+    fun fetchRating(c: Context, movie: Movie): RatingState {
+        val key = java.net.URLEncoder.encode(ratingKey(movie), "UTF-8")
+        val r = request(c, "GET",
+            "/rest/v1/ratings?title_key=eq.$key&select=device_id&limit=10000", auth = true)
+        if (!r.ok) return RatingState(0, false, ratingError(r))
+        val arr = r.arr ?: return RatingState(0, false, ratingError(r))
+        val me = deviceId(c)
+        var mine = false
+        for (i in 0 until arr.length())
+            if (str(arr.optJSONObject(i), "device_id") == me) mine = true
+        return RatingState(arr.length(), mine)
+    }
+
+    /** رأی دادن؛ رأی دوباره یعنی برداشتن رأی. خروجی وضعیت تازه است. */
+    fun toggleRating(c: Context, movie: Movie, currentlyMine: Boolean): RatingState {
+        val key = ratingKey(movie); val me = deviceId(c)
+        val r = if (currentlyMine) {
+            val ek = java.net.URLEncoder.encode(key, "UTF-8")
+            val ed = java.net.URLEncoder.encode(me, "UTF-8")
+            request(c, "DELETE", "/rest/v1/ratings?title_key=eq.$ek&device_id=eq.$ed", auth = true)
+        } else {
+            request(c, "POST", "/rest/v1/ratings",
+                JSONObject().put("title_key", key).put("device_id", me), auth = true)
+        }
+        // رأی تکراری (کلید یکتا) یعنی رأی از قبل هست؛ وضعیت را از سرور بخوان
+        if (!r.ok && r.code != 409) {
+            val cur = fetchRating(c, movie)
+            return cur.copy(error = ratingError(r))
+        }
+        return fetchRating(c, movie)
+    }
+
     /** ارسال لینک بازیابی رمز به ایمیل واقعی حساب. */
     fun recoverPassword(c: Context, email: String): String? {
         val e = email.trim().lowercase()
@@ -228,6 +285,7 @@ object Account {
                 "POST" -> b.post((body ?: JSONObject()).toString().toRequestBody(jsonType))
                 "PATCH" -> b.patch((body ?: JSONObject()).toString().toRequestBody(jsonType))
                 "PUT" -> b.put((body ?: JSONObject()).toString().toRequestBody(jsonType))
+                "DELETE" -> b.delete()
             }
             http.newCall(b.build()).execute().use { r ->
                 val resp = Resp(r.code, r.body?.string().orEmpty())

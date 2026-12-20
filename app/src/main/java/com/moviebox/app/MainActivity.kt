@@ -5,6 +5,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -100,6 +105,18 @@ class MainActivity : ComponentActivity() {
                 ?.substringAfter("=")?.let { java.net.URLDecoder.decode(it, "UTF-8") }
             if (!token.isNullOrBlank()) Prefs.set(this, "pending_reset_token", token)
         }
+        // لینک اشتراک‌گذاری اثر: frame://title/{id}?type=movie|tv&name=...
+        runCatching {
+            val data = intent?.data
+            if (data?.scheme == "frame" && data.host == "title") {
+                val id = data.pathSegments.firstOrNull().orEmpty()
+                if (id.isNotBlank()) {
+                    Prefs.set(this, "pending_title_id", id)
+                    Prefs.set(this, "pending_title_type", data.getQueryParameter("type") ?: "movie")
+                    Prefs.set(this, "pending_title_name", data.getQueryParameter("name") ?: "")
+                }
+            }
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Card)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -179,6 +196,24 @@ fun App() {
         if (!FavNotify.hasPermission(ctx) &&
             android.os.Build.VERSION.SDK_INT >= 33)
             notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    // باز کردن مستقیم عنوان از لینک اشتراک‌گذاری frame://title/...
+    LaunchedEffect(Unit) {
+        val pendingId = Prefs.get(ctx, "pending_title_id")
+        if (pendingId.isNotBlank()) {
+            val pendingTv = Prefs.get(ctx, "pending_title_type") == "tv"
+            val pendingName = Prefs.get(ctx, "pending_title_name")
+            Prefs.set(ctx, "pending_title_id", "")
+            val found = withContext(Dispatchers.IO) {
+                if (pendingId.startsWith("tmdb"))
+                    Api.tmdbById(Prefs.tmdbKey(ctx), pendingId, pendingTv)
+                else CCloud.catalogSearch(pendingName)
+                    .firstOrNull { it.id == pendingId }
+                    ?: CCloud.catalogSearch(pendingName).firstOrNull()
+            }
+            if (found != null) screen = Screen.Detail(found)
+            else Toast.makeText(ctx, "این عنوان پیدا نشد", Toast.LENGTH_SHORT).show()
+        }
     }
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var homeRefresh by remember { mutableStateOf(0) }
@@ -1610,17 +1645,6 @@ fun SourceBoxes(sources: List<Source>, loading: Boolean, trailerKey: String,
                 }
             }
         }
-        if (trailerKey.isNotBlank()) {
-            OutlinedButton(onClick = {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW,
-                    Uri.parse("https://www.youtube.com/watch?v=" + trailerKey)))
-            }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp)) {
-                Icon(Icons.Filled.Movie, null, tint = Color.White)
-                Spacer(Modifier.width(8.dp))
-                Text("پخش تریلر", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            }
-        }
     }
 }
 
@@ -1667,6 +1691,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                  onBack: () -> Unit, requireLogin: () -> Unit,
                  open: (Movie) -> Unit = {}, play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
     // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
     val cachedDetail = remember { FrameCache.loadDetail(ctx, movie0) }
@@ -1678,6 +1703,102 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
     fun toggleFav() {
         isFav = Library.toggleFavorite(ctx, movie)
+    }
+    // امتیاز کاربران: هر دستگاه یک رأی، رأی دوباره یعنی برداشتن رأی
+    var voteCount by remember { mutableStateOf<Int?>(null) }
+    var myVote by remember { mutableStateOf(false) }
+    var voteBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(movie0.id) {
+        val st = withContext(Dispatchers.IO) { Account.fetchRating(ctx, movie0) }
+        if (st.error == null) { voteCount = st.count; myVote = st.mine }
+    }
+    fun toggleVote() {
+        if (voteBusy) return
+        voteBusy = true
+        scope.launch {
+            val st = withContext(Dispatchers.IO) { Account.toggleRating(ctx, movie, myVote) }
+            voteBusy = false
+            if (st.error != null) Toast.makeText(ctx, st.error, Toast.LENGTH_LONG).show()
+            else {
+                voteCount = st.count; myVote = st.mine
+                Toast.makeText(ctx,
+                    if (st.mine) "رأی تو ثبت شد" else "رأیت برداشته شد",
+                    Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    // تریلر یوتیوب داخل برنامه
+    var trailerKeyToPlay by remember { mutableStateOf<String?>(null) }
+    fun playTrailer() {
+        val key = movie.trailer
+        if (key.isBlank()) {
+            Toast.makeText(ctx,
+                if (loading) "در حال پیدا کردن تریلر…" else "تریلری یافت نشد",
+                Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { Api.youtubeReachable() }
+            if (ok) trailerKeyToPlay = key
+            else Toast.makeText(ctx, "برای دیدن تریلر فیلترشکن را روشن کن",
+                Toast.LENGTH_LONG).show()
+        }
+    }
+    fun shareTitle() {
+        val type = if (movie.isTv) "tv" else "movie"
+        val name = java.net.URLEncoder.encode(movie.title, "UTF-8")
+        val deepLink = "frame://title/${movie.id}?type=$type&name=$name"
+        val text = buildString {
+            append(movie.title)
+            if (movie.year > 0) append(" (${movie.year})")
+            append("\n")
+            if (movie.rating > 0) append("امتیاز: " + String.format("%.1f", movie.rating) + "/10\n")
+            append("تماشا در فریم: ").append(deepLink).append("\n")
+            append("برای دریافت اپ فریم از لینک زیر استفاده نمایید:\n")
+            append("https://github.com/mohamadzavare/Frame/releases/latest")
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            this.type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        ctx.startActivity(Intent.createChooser(send, "اشتراک‌گذاری"))
+    }
+    trailerKeyToPlay?.let { tKey ->
+        Dialog(onDismissRequest = { trailerKeyToPlay = null }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(Card).padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("تریلر", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                        modifier = Modifier.weight(1f))
+                    IconButton(onClick = { trailerKeyToPlay = null }) {
+                        Icon(Icons.Filled.Close, "بستن", tint = Color.White)
+                    }
+                }
+                AndroidView(factory = { c ->
+                    WebView(c).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        webChromeClient = WebChromeClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun onReceivedError(view: WebView?,
+                                request: WebResourceRequest?, error: WebResourceError?) {
+                                if (request?.isForMainFrame == true) {
+                                    trailerKeyToPlay = null
+                                    Toast.makeText(ctx,
+                                        "برای دیدن تریلر فیلترشکن را روشن کن",
+                                        Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                        loadUrl("https://www.youtube-nocookie.com/embed/" + tKey +
+                            "?autoplay=1&rel=0&playsinline=1")
+                    }
+                }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(12.dp)))
+            }
+        }
     }
     // سریال
     var seasons by remember { mutableStateOf(cachedDetail?.second ?: emptyList()) }
@@ -1691,7 +1812,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var epLoading by remember { mutableStateOf(false) }
     var showRecap by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val detailListState = rememberLazyListState()
 
     LaunchedEffect(movie0.id) {
@@ -1861,6 +1981,27 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
+                // مدل ۳: بالا سمت چپ روی بک‌دراپ، دو دکمه گرد شیشه‌ای
+                Row(Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(44.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        .clickable { shareTitle() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.IosShare, "اشتراک‌گذاری", tint = Color.White,
+                            modifier = Modifier.size(22.dp))
+                    }
+                    Box(Modifier.size(44.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                        .clickable { toggleFav() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Bookmark, "لیست من",
+                            tint = if (isFav) Red else Color.White,
+                            modifier = Modifier.size(22.dp))
+                    }
+                }
                 Row(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
                     NetImage(movie.poster, Modifier.width(96.dp).height(140.dp).clip(RoundedCornerShape(10.dp)))
                     Spacer(Modifier.width(12.dp))
@@ -1914,32 +2055,65 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceAround) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable { toggleFav() }
-                        .padding(8.dp)) {
-                    Icon(Icons.Filled.Bookmark, null,
-                        tint = if (isFav) Red else Color.White)
-                    Text("لیست من", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+            // مدل ۳: دکمه پهن قرمز تریلر، زیرش امتیاز و نظرها
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Brush.verticalGradient(
+                        listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
+                    .clickable { playTrailer() }
+                    .padding(vertical = 14.dp),
+                    contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
+                            modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("تریلر", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable {
-                        Toast.makeText(ctx, "امتیاز تو ثبت شد", Toast.LENGTH_SHORT).show()
-                    }.padding(8.dp)) {
-                    Icon(Icons.Filled.ThumbUp, null, tint = Color.White)
-                    Text("امتیاز", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.clickable {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, movie.title + " (" + movie.year + ")")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1F1F1F))
+                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
+                        .clickable { toggleVote() }
+                        .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Star, null,
+                                tint = if (myVote) Color(0xFFF5C518) else Color.White,
+                                modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text("امتیاز", color = Color.White, fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(when {
+                                    voteBusy -> "در حال ثبت…"
+                                    voteCount != null -> "${faDigits(voteCount!!)} رأی"
+                                    else -> "رأی بده"
+                                }, color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                            }
                         }
-                        ctx.startActivity(Intent.createChooser(send, "اشتراک‌گذاری"))
-                    }.padding(8.dp)) {
-                    Icon(Icons.Filled.Share, null, tint = Color.White)
-                    Text("اشتراک‌گذاری", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                    }
+                    Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1F1F1F))
+                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(14.dp))
+                        .clickable {
+                            scope.launch {
+                                val total = detailListState.layoutInfo.totalItemsCount
+                                if (total > 3) detailListState.animateScrollToItem(total - 3)
+                            }
+                        }
+                        .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.ChatBubble, null, tint = Color.White,
+                                modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("نظرها", color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp), color = Red)

@@ -317,6 +317,26 @@ object Api {
         return fallback
     }
 
+    /** عنوان از روی شناسه برای لینک اشتراک‌گذاری frame://title/... */
+    fun tmdbById(key: String, rawId: String, isTv: Boolean): Movie? {
+        val tid = rawId.removePrefix("tmdb").toIntOrNull() ?: return null
+        if (key.isBlank()) return null
+        val kind = if (isTv) "tv" else "movie"
+        val s = get("https://api.themoviedb.org/3/$kind/$tid?api_key=" + key +
+            "&language=fa-IR&append_to_response=credits,external_ids,videos") ?: return null
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
+        if (j.optInt("id") <= 0) return null
+        val stub = parseTmdb(j, isTv)
+        return if (isTv) tmdbTvDetail(key, stub).first else tmdbDetail(key, stub)
+    }
+
+    /** یوتیوب باز می‌شود؟ برای پیام «فیلترشکن را روشن کن» در تریلر. */
+    fun youtubeReachable(): Boolean = try {
+        val req = Request.Builder().url("https://www.youtube.com/generate_204")
+            .header("User-Agent", "Frame/5.2 Android").head().build()
+        fastHttp.newCall(req).execute().use { it.code in 200..399 }
+    } catch (e: Exception) { false }
+
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
