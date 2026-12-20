@@ -47,8 +47,15 @@ object CCloud {
         return null
     }
 
-    private fun normTitle(t: String): String = t.lowercase()
-        .replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
+    private fun normTitle(t: String): String {
+        // حروف ترکی/لهجه‌دار به لاتین ساده برگردند تا «Recep İvedik» با «Recep Ivedik» یکی شود
+        val folded = t.lowercase()
+            .replace('ı', 'i').replace('ş', 's').replace('ğ', 'g')
+            .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+            .replace('â', 'a').replace('î', 'i').replace('û', 'u')
+            .replace('é', 'e').replace('è', 'e').replace('á', 'a').replace('à', 'a')
+        return folded.replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
+    }
 
     /** جستجو با هر دو عنوان به‌صورت موازی؛ نتیجه کش می‌شود. */
     private fun search(movie: Movie): JSONObject? {
