@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فریم</title>
+<style>
+  body { margin:0; background:#000; color:#fff; font-family:Tahoma, Arial, sans-serif;
+         display:flex; flex-direction:column; align-items:center; justify-content:center;
+         min-height:100vh; text-align:center; padding:24px; box-sizing:border-box; }
+  .logo { font-size:44px; font-weight:bold; color:#e50914; letter-spacing:2px; }
+  p { color:#b3b3b3; font-size:16px; line-height:1.9; }
+  a.btn { display:block; width:100%; max-width:320px; margin:10px auto; padding:16px;
+          border-radius:999px; text-decoration:none; font-size:17px; font-weight:bold; }
+  .open { background:#e50914; color:#fff; }
+  .dl { background:#1c1c1c; color:#fff; border:1px solid #333; }
+</style>
+</head>
+<body>
+  <div class="logo">FRAME</div>
+  <p id="msg">در حال باز کردن فریم…</p>
+  <a class="btn open" id="openBtn" href="#">باز کردن در فریم</a>
+  <a class="btn dl" href="https://github.com/mohamadzavare/Frame/releases/latest">دانلود فریم</a>
+<script>
+  var id = new URLSearchParams(location.search).get('t') || '';
+  var deep = 'frame://t/' + encodeURIComponent(id);
+  document.getElementById('openBtn').href = deep;
+  if (id) {
+    var opened = false;
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) opened = true;
+    });
+    location.href = deep;
+    setTimeout(function () {
+      if (!opened && !document.hidden) {
+        document.getElementById('msg').textContent =
+          'اگر فریم روی گوشی‌ات نیست، اول دانلودش کن:';
+        location.href = 'https://github.com/mohamadzavare/Frame/releases/latest';
+      }
+    }, 3000);
+  }
+</script>
+</body>
+</html>
