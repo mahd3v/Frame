@@ -448,6 +448,18 @@ private fun isPersianText(t: String): Boolean {
     return fa > 10 && fa > en
 }
 
+/** ترجمه قابل قبول است؟ فارسی روان و قابل فهم، بدون هشدار سهمیه و بدون لاتین زیاد.
+ *  اگر بد بود false تا همان پیام صادقانه «موجود نیست» بماند (شرط محمد). */
+private fun isAcceptableTranslation(t: String): Boolean {
+    if (!isPersianText(t)) return false
+    val lower = t.lowercase()
+    if ("mymemory" in lower || "quota" in lower || "warning" in lower ||
+        "invalid" in lower || "error" in lower) return false
+    val fa = t.count { it in '\u0600'..'\u06FF' }
+    val en = t.count { it in 'a'..'z' || it in 'A'..'Z' }
+    return en * 4 < fa // لاتین حداکثر یک‌چهارم فارسی (اسم‌های خاص مجازند)
+}
+
 @Composable
 fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
@@ -508,10 +520,18 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                     if (summarized != null && !isPersianText(summarized)) summarized = null
                     if (summarized != null) langNote = ""
                 }
+                // بدون کلید هم خلاصه فارسی می‌آید: ترجمه رایگان متن اصلی
+                var translated: String? = null
+                if (summarized == null && !isPersianText(overview)) {
+                    translated = Api.translateToPersian(overview)
+                        ?.takeIf { isAcceptableTranslation(it) }
+                    if (translated != null) langNote = ""
+                }
                 // متن ترکی/انگلیسی خام هرگز نشان داده نمی‌شود
                 val finalText = when {
                     summarized != null -> summarized
                     isPersianText(overview) -> overview
+                    translated != null -> translated
                     else -> ""
                 }
                 if (finalText.isBlank())

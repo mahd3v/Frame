@@ -535,6 +535,59 @@ object Api {
     }
 
     /**
+     * ترجمه رایگان بدون کلید به فارسی (برای خلاصه قسمت قبل وقتی TMDB فارسی ندارد).
+     * اول سرویس ترجمه گوگل (gtx، زبان مبدأ خودکار: انگلیسی/ترکی/...) و اگر نشد MyMemory.
+     * متن بلند تکه‌تکه ترجمه می‌شود؛ در شکست کامل null.
+     */
+    fun translateToPersian(text: String): String? {
+        val clean = text.trim()
+        if (clean.isBlank()) return null
+        // تکه‌بندی روی جمله‌ها تا سقف حدود ۴۵۰ نویسه برای هر درخواست
+        val chunks = mutableListOf<String>()
+        var cur = StringBuilder()
+        for (part in clean.split(Regex("(?<=[.!?؟])\\s+"))) {
+            if (cur.length + part.length > 450 && cur.isNotEmpty()) {
+                chunks += cur.toString(); cur = StringBuilder()
+            }
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(part)
+        }
+        if (cur.isNotEmpty()) chunks += cur.toString()
+        val out = StringBuilder()
+        for (chunk in chunks) {
+            val translated = translateChunkGtx(chunk) ?: translateChunkMyMemory(chunk)
+                ?: return null
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(translated.trim())
+        }
+        return out.toString().trim().ifBlank { null }
+    }
+
+    private fun translateChunkGtx(chunk: String): String? = try {
+        val q = URLEncoder.encode(chunk, "UTF-8")
+        val body = getFast(
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fa&dt=t&q=$q")
+        if (body == null) null else {
+            val segments = JSONArray(body).optJSONArray(0)
+            if (segments == null) null else {
+                val sb = StringBuilder()
+                for (i in 0 until segments.length())
+                    sb.append(segments.optJSONArray(i)?.optString(0).orEmpty())
+                sb.toString().trim().ifBlank { null }
+            }
+        }
+    } catch (e: Exception) { null }
+
+    private fun translateChunkMyMemory(chunk: String): String? = try {
+        val q = URLEncoder.encode(chunk, "UTF-8")
+        val body = getFast(
+            "https://api.mymemory.translated.net/get?q=$q&langpair=autodetect|fa")
+        if (body == null) null else
+            JSONObject(body).optJSONObject("responseData")
+                ?.optString("translatedText")?.trim()?.ifBlank { null }
+    } catch (e: Exception) { null }
+
+    /**
      * چت Groq با کلید خود کاربر (اختیاری)؛ در هر خطا/اتمام سهمیه null برمی‌گردد
      * تا مسیر بدون کلید ادامه پیدا کند. هیچ کلیدی داخل اپ ذخیره نشده است.
      */
