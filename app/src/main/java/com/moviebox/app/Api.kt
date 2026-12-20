@@ -729,7 +729,7 @@ object Api {
             val text = "$hintFile $title $description $name $decodedUrl"
             val lang = when {
                 text.contains("دوبله") || text.contains("Dubbed", true) || text.contains("/DUB/") -> " • دوبله"
-                text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس"
+                text.contains("زیرنویس") || text.contains("Farsi.Sub", true) || text.contains("/SUB/") -> " • زیرنویس چسبیده"
                 else -> ""
             }
             val quality = baseQuality + lang
@@ -782,8 +782,10 @@ object Api {
 
     fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
+        // منبع ایرانی دوبله/زیرنویس اول؛ اگر نبود، بقیه منبع‌ها مثل قبل کار می‌کنند
+        val iranian = CCloud.episodeSources(show, season, episode)
         val addon = builtInStreams(show.imdb, true, season, episode)
-        val all = addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
+        val all = iranian + addon + eztv(show.imdb, season, episode) + apibay("${show.title} $tag")
         return cleanSources(all).take(60)
     }
 

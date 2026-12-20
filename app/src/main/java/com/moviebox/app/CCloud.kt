@@ -1,0 +1,151 @@
+package com.moviebox.app
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * منبع مستقیم ایرانی (بر پایهٔ پروژهٔ آزاد CCloud با لایسنس MIT):
+ * سه سرور دارد و مثل خودش اگر یکی جواب نداد، به‌ترتیب روی بعدی سوییچ می‌شود
+ * تا شانس پیدا شدن لینک دوبله/زیرنویس فارسی بیشتر شود. برای کاربر نامرئی است؛
+ * خروجی‌اش فقط Sourceهای «بخش ایران» است و در هر خطا بی‌سروصدا خالی برمی‌گردد.
+ */
+object CCloud {
+    private val hosts = listOf(
+        "https://server-hi-speed-iran.info",
+        "https://hostinnegar.com",
+        "https://windowsdiba.info",
+    )
+    private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    /** درخواست با failover: سرور اصلی، بعد دو پشتیبان (جایگزینی هاست مثل CCloud). */
+    private fun get(path: String): String? {
+        for (host in hosts) {
+            try {
+                val req = Request.Builder().url(host + path)
+                    .header("User-Agent", "Frame/5.2 Android").build()
+                http.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) {
+                        val body = r.body?.string()
+                        if (!body.isNullOrBlank()) return body
+                    }
+                }
+            } catch (e: Exception) { /* سرور بعدی */ }
+        }
+        return null
+    }
+
+    private fun normTitle(t: String): String = t.lowercase()
+        .replace(Regex("[^a-z0-9\u0600-\u06FF]+"), " ").trim()
+
+    /** جستجو و انتخاب تطابق عنوان+نوع+سال؛ عنوان اصلی انگلیسی اولویت دارد. */
+    private fun search(movie: Movie): JSONObject? {
+        val query = movie.originalTitle.ifBlank { movie.title }.trim()
+        if (query.isBlank()) return null
+        val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+        val s = get("/api/search/$encoded/$KEY/") ?: return null
+        val posters = runCatching { JSONObject(s).optJSONArray("posters") }.getOrNull() ?: return null
+        val wantedType = if (movie.isTv) "serie" else "movie"
+        val wanted = normTitle(query)
+        var best: JSONObject? = null
+        var bestScore = -1
+        for (i in 0 until posters.length()) {
+            val p = posters.optJSONObject(i) ?: continue
+            if (p.optString("type") != wantedType) continue
+            val title = normTitle(p.optString("title"))
+            var score = when {
+                title == wanted -> 4
+                title.startsWith(wanted) || wanted.startsWith(title) -> 2
+                title.contains(wanted) || wanted.contains(title) -> 1
+                else -> 0
+            }
+            if (score == 0) continue
+            if (movie.year > 0 && p.optInt("year") == movie.year) score += 3
+            else if (movie.year > 0 && p.optInt("year") > 0 &&
+                kotlin.math.abs(p.optInt("year") - movie.year) > 1) continue
+            if (score > bestScore) { bestScore = score; best = p }
+        }
+        return best
+    }
+
+    /**
+     * برچسب محمد برای بخش ایران: زیرنویس این منبع چسبیده روی ویدیوست، پس
+     * «720p • زیرنویس چسبیده»؛ دوبله «1080p • دوبله»؛ هیچ‌کدام فقط «720p».
+     */
+    private fun qualityLabel(raw: String, fallback: String = ""): String {
+        val text = "$raw $fallback"
+        val res = Regex("(2160|1440|1080|720|576|480|360)").find(text)?.value
+        val lang = when {
+            text.contains("دوبله") -> " • دوبله"
+            text.contains("زیرنویس") || text.contains("زیر نویس") -> " • زیرنویس چسبیده"
+            else -> ""
+        }
+        val size = Regex("(?i)([0-9]+(?:\\.[0-9]+)?\\s*(?:GB|MB))").find(raw)?.value ?: ""
+        return (if (res != null) res + "p" else "مستقیم") + lang +
+            if (size.isNotBlank() && !size.startsWith("00")) " • $size" else ""
+    }
+
+    private fun toSources(arr: JSONArray?, name: String, fallbackQuality: String = ""): List<Source> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<Source>()
+        for (i in 0 until arr.length()) {
+            val src = arr.optJSONObject(i) ?: continue
+            val url = src.optString("url").trim()
+            if (url.isBlank() || !url.startsWith("http")) continue
+            out += Source(
+                name = name, quality = qualityLabel(src.optString("quality"), fallbackQuality),
+                size = "", seeds = 0, peers = 0, magnet = "",
+                provider = "پخش مستقیم", url = url,
+            )
+        }
+        return out
+    }
+
+    fun movieSources(movie: Movie): List<Source> = runCatching {
+        val hit = search(movie) ?: return emptyList()
+        toSources(hit.optJSONArray("sources"), movie.title)
+    }.getOrDefault(emptyList())
+
+    private val persianOrdinals = mapOf(
+        "اول" to 1, "دوم" to 2, "سوم" to 3, "چهارم" to 4, "پنجم" to 5,
+        "ششم" to 6, "هفتم" to 7, "هشتم" to 8, "نهم" to 9, "دهم" to 10,
+    )
+
+    /** شماره فصل از عنوان فارسی («فصل اول 720 زیرنویس») یا عدد داخل عنوان. */
+    private fun seasonNumber(title: String): Int {
+        for ((word, n) in persianOrdinals) if (title.contains("فصل $word")) return n
+        return Regex("فصل\\s*(\\d+)").find(title)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    }
+
+    fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> = runCatching {
+        val hit = search(show) ?: return emptyList()
+        val id = hit.optInt("id")
+        if (id <= 0) return emptyList()
+        val s = get("/api/season/by/serie/$id/$KEY/") ?: return emptyList()
+        val seasons = runCatching { JSONArray(s) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Source>()
+        // هر کیفیت/دوبله یک «فصل» جداست؛ قسمت را از همهٔ نسخه‌های همان فصل جمع می‌کنیم
+        for (i in 0 until seasons.length()) {
+            val seasonObj = seasons.optJSONObject(i) ?: continue
+            if (seasonNumber(seasonObj.optString("title")) != season) continue
+            val episodes = seasonObj.optJSONArray("episodes") ?: continue
+            for (j in 0 until episodes.length()) {
+                val ep = episodes.optJSONObject(j) ?: continue
+                val epNum = ep.optString("title").trim().toIntOrNull() ?: (j + 1)
+                if (epNum != episode) continue
+                out += toSources(ep.optJSONArray("sources"),
+                    "${show.title} S%02dE%02d".format(season, episode),
+                    seasonObj.optString("title"))
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+}

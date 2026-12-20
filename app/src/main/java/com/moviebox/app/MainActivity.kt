@@ -1697,12 +1697,13 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 if (!detailFresh) FrameCache.saveDetail(ctx, full, emptyList())
                 if (!sourcesFresh) {
                     // منبع مستقیم و Apibay موازی
-                    val (addon, apibay) = coroutineScope {
+                    val (iranian, addon, apibay) = coroutineScope {
+                        val c = async { CCloud.movieSources(full) }
                         val a = async { Api.builtInStreams(full.imdb, false) }
                         val b = async { Api.apibay("${full.title} ${full.year}") }
-                        a.await() to b.await()
+                        Triple(c.await(), a.await(), b.await())
                     }
-                    val fresh = Api.cleanSources(addon + full.torrents + apibay)
+                    val fresh = Api.cleanSources(iranian + addon + full.torrents + apibay)
                     if (fresh.isNotEmpty()) {
                         sources = fresh
                         FrameCache.saveSources("movie:${movie0.id}", fresh)
