@@ -45,6 +45,24 @@ object FrameCache {
     const val DETAIL_FRESH_MS = 30 * 60 * 1000L
     const val SOURCES_FRESH_MS = 20 * 60 * 1000L
 
+    /**
+     * با هر آپدیت برنامه کش دیسکی خودکار پاک می‌شود تا داده کهنه نسخه قبلی
+     * (مثل عنوان بدون نام اصلی) لینک‌ها را خراب نکند و کاربر مجبور به پاک کردن داده نشود.
+     * حساب کاربری و سلیقه در Prefs می‌مانند و پاک نمی‌شوند.
+     */
+    @Volatile private var versionChecked = false
+    fun clearIfUpdated(c: Context) {
+        if (versionChecked) return
+        versionChecked = true
+        val prefs = c.getSharedPreferences("moviebox", 0)
+        val last = prefs.getInt("cache_version_code", 0)
+        if (last != BuildConfig.VERSION_CODE) {
+            runCatching { File(c.filesDir, "frame-cache").deleteRecursively() }
+            lists.clear(); details.clear(); episodesCache.clear(); sourcesCache.clear(); home = null
+            prefs.edit().putInt("cache_version_code", BuildConfig.VERSION_CODE).apply()
+        }
+    }
+
     private fun dir(c: Context) = File(c.filesDir, "frame-cache").apply { mkdirs() }
     private fun fileFor(c: Context, key: String) =
         File(dir(c), sha256(key) + ".json")

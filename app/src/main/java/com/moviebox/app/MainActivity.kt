@@ -161,6 +161,8 @@ fun NetImage(url: String, modifier: Modifier) {
 
 @Composable
 fun App() {
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
+    remember { FrameCache.clearIfUpdated(appCtx); true }
     val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val notifPerm = rememberLauncherForActivityResult(
