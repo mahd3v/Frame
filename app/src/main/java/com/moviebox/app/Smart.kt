@@ -198,3 +198,23 @@ fun previousEpisode(season: Int, episode: Int, prevSeasonLastEpisode: Int = 0): 
     season > 1 -> (season - 1) to -1 // قسمت آخر فصل قبل هنوز معلوم نیست؛ از TMDB گرفته می‌شود
     else -> null
 }
+
+/**
+ * فیلتر سخت نتیجه‌ها: وقتی کاربر انیمه خواسته، فقط انیمیشن ژاپنی می‌ماند
+ * (پیشنهادهای TMDB گاهی سریال لایواکشن یا انیمهٔ عاشقانه می‌دهند) و هر
+ * ژانر خواسته‌شده باید واقعاً روی عنوان باشد.
+ */
+fun matchesSmartIntent(genreIds: List<Int>, originalLanguage: String, isTv: Boolean, intent: SmartIntent): Boolean {
+    if (intent.type == SmartType.ANIME) {
+        if (16 !in genreIds) return false
+        if (originalLanguage.isNotBlank() && originalLanguage != "ja") return false
+    }
+    if (intent.type == SmartType.MOVIE && isTv) return false
+    if (intent.type == SmartType.TV && !isTv) return false
+    for (g in intent.genres) {
+        val ids = SMART_GENRES[g] ?: continue
+        val wanted = if (isTv) ids.second else ids.first
+        if (genreIds.isNotEmpty() && wanted !in genreIds) return false
+    }
+    return true
+}

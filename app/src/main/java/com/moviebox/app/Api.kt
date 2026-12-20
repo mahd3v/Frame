@@ -17,6 +17,7 @@ data class Movie(
     val genres: List<String>, val imdb: String, val runtime: Int,
     val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
     val trailer: String = "", val popularity: Double = 0.0, val originalTitle: String = "",
+    val genreIds: List<Int> = emptyList(), val originalLanguage: String = "",
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
@@ -160,6 +161,8 @@ object Api {
         overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0, isTv = isTv,
         popularity = m.optDouble("popularity"),
         originalTitle = m.optString("original_title").ifBlank { m.optString("original_name") },
+        genreIds = m.optJSONArray("genre_ids")?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+        originalLanguage = m.optString("original_language"),
     )
 
     fun tmdbRow(key: String, path: String): List<Movie> {

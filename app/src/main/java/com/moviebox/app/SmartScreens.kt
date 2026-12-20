@@ -108,7 +108,7 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
         }
     }
 
-    if (picks.size < 8) {
+    if (picks.size < 20) {
         val types = when (intent.type) {
             SmartType.MOVIE -> listOf(false)
             SmartType.TV, SmartType.ANIME -> listOf(true)
@@ -131,7 +131,10 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
         picks.addAll(0, kwPicks)
     }
 
-    val deduped = dedupeRecommendations(picks, keyOf = { "${it.isTv}:${it.id}" }, limit = 30)
+    val filtered = picks.filter { (movie, _) ->
+        matchesSmartIntent(movie.genreIds, movie.originalLanguage, movie.isTv, intent)
+    }
+    val deduped = dedupeRecommendations(filtered, keyOf = { "${it.isTv}:${it.id}" }, limit = 30)
     val sorted = deduped.sortedWith(
         compareByDescending<SmartPick<Movie>> { it.votes }
             .thenByDescending { it.item.popularity }
