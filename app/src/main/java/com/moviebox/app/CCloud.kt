@@ -21,9 +21,9 @@ object CCloud {
     )
     private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
     private val http = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     // کش جلسه: آیدی/نتیجه جستجو و فصل‌ها تا قسمت بعدی دوباره جستجو نشود
@@ -35,7 +35,7 @@ object CCloud {
         for (host in hosts) {
             try {
                 val req = Request.Builder().url(host + path)
-                    .header("User-Agent", "Frame/5.2 Android").build()
+                    .header("User-Agent", "okhttp/4.9.0").build()
                 http.newCall(req).execute().use { r ->
                     if (r.isSuccessful) {
                         val body = r.body?.string()
