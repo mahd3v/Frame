@@ -927,7 +927,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     }
                 }
                 // TMDB جواب نداد (مثلاً بدون فیلترشکن)؛ کاتالوگ آماده از CDN
-                val catalog = Api.catalogHome()
+                val catalog = Api.catalogHome(ctx)
                 if (catalog.any { it.second.isNotEmpty() }) {
                     val merged = mergeFixedHomeRows(catalog, previousRows)
                     rows = merged
@@ -1874,24 +1874,19 @@ fun episodeLabel(ep: Episode, withSeason: Boolean): String {
 }
 
 
-/** قرص تریلر: متن وسط باکس (طرح تأییدشده محمد) */
+/** قرص تریلر: دقیقاً مثل موکاپ تأییدشده؛ یک خط، آیکن و متن وسط باکس */
 @Composable
 fun TrailerPill(onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(56.dp).shadow(10.dp, RoundedCornerShape(50))
+    Box(Modifier.fillMaxWidth().height(50.dp).shadow(10.dp, RoundedCornerShape(50))
         .clip(RoundedCornerShape(50))
         .background(Brush.verticalGradient(listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
-        .clickable { onClick() }
-        .padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
+        .clickable { onClick() }, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
-            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("تریلر", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text("تریلر رسمی", color = Color.White.copy(alpha = 0.85f),
-                    fontFamily = Vazir, fontSize = 11.sp)
-            }
+            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("تریلر", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
         }
     }
 }
@@ -1912,115 +1907,82 @@ fun sourceSummary(sources: List<Source>, loading: Boolean): String {
     return parts.joinToString(" • ")
 }
 
-/** دو باکس پخش آنلاین و دانلود مستقیم: کوچک‌تر، هم‌اندازه، در یک خط کنار هم.
- *  زدن هرکدام بخش مربوط (قسمت‌ها/لینک‌ها) را زیرشان باز می‌کند؛ زدن دوباره می‌بندد. */
+/** دو باکس پخش آنلاین و دانلود مستقیم: دقیقاً مثل موکاپ تأییدشده؛
+ *  هم‌اندازه، در یک خط کنار هم، داخل هر باکس فقط یک خط مرتب (آیکن + متن وسط).
+ *  حالت عادی هر دو تیره‌اند؛ باکسی که باز است قرمز می‌شود.
+ *  خلاصه لینک‌ها (تعداد/کیفیت/دوبله/زیرنویس چسبیده) یک خط کوچک و مرتب زیر ردیف است،
+ *  نه داخل باکس‌ها. زدن هر باکس بخش مربوط را باز می‌کند؛ زدن دوباره می‌بندد. */
 @Composable
 fun PlayDownloadPills(sources: List<Source>, loading: Boolean, mode: String?,
                       onMode: (String?) -> Unit) {
-    val summary = sourceSummary(sources, loading)
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f).height(54.dp).shadow(8.dp, RoundedCornerShape(50))
-            .clip(RoundedCornerShape(50))
-            .background(Brush.verticalGradient(
-                listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
-            .clickable { onMode(if (mode == "play") null else "play") }
-            .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
-                        modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("پخش آنلاین", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-                    Icon(if (mode == "play") Icons.Filled.ExpandLess
-                        else Icons.Filled.ExpandMore, null, tint = Color.White,
-                        modifier = Modifier.size(20.dp))
-                }
-                Text(summary, color = Color.White.copy(alpha = 0.85f), fontFamily = Vazir,
-                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DetailActionBox("پخش آنلاین", Icons.Filled.PlayCircle,
+                active = mode == "play", modifier = Modifier.weight(1f)) {
+                onMode(if (mode == "play") null else "play")
+            }
+            DetailActionBox("دانلود مستقیم", Icons.Filled.Download,
+                active = mode == "download", modifier = Modifier.weight(1f)) {
+                onMode(if (mode == "download") null else "download")
             }
         }
-        Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(50))
-            .background(Color(0xFF232323))
-            .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
-            .clickable { onMode(if (mode == "download") null else "download") }
-            .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Download, null, tint = Color.White,
-                        modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("دانلود مستقیم", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-                    Icon(if (mode == "download") Icons.Filled.ExpandLess
-                        else Icons.Filled.ExpandMore, null, tint = Color.White,
-                        modifier = Modifier.size(20.dp))
-                }
-                Text(summary, color = Silver, fontFamily = Vazir,
-                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(sourceSummary(sources, loading), color = Silver, fontFamily = Vazir,
+            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+    }
+}
+
+/** باکس تک‌خطی صفحه جزئیات (پخش/دانلود/امتیاز/نظرها): هم‌اندازه و هم‌شکل،
+ *  آیکن و متن وسط، بدون نوشته اضافه داخل باکس. */
+@Composable
+fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+                    active: Boolean = false, iconTint: Color = Color.White,
+                    extra: String? = null, modifier: Modifier = Modifier,
+                    onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.height(48.dp)
+        .then(if (active) Modifier.shadow(8.dp, shape) else Modifier)
+        .clip(shape)
+        .background(
+            if (active) Brush.verticalGradient(
+                listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610)))
+            else Brush.verticalGradient(listOf(Color(0xFF242424), Color(0xFF1B1B1B))))
+        .border(1.dp, if (active) Color(0xFFFF3B47) else Color(0xFF333333), shape)
+        .clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center) {
+            Icon(icon, null, tint = iconTint, modifier = Modifier.size(21.dp))
+            Spacer(Modifier.width(7.dp))
+            Text(label, color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+            if (extra != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(extra, color = if (active) Color.White.copy(alpha = 0.85f) else Silver,
+                    fontFamily = Vazir, fontSize = 12.sp, maxLines = 1)
             }
         }
     }
 }
 
-/** خلاصه و بازیگران و امتیاز/نظرها: زیر دو باکس پخش/دانلود برای همه عنوان‌ها */
+/** امتیاز و نظرها زیر دو باکس پخش/دانلود می‌مانند (خلاصه و بازیگران بالای صفحه‌اند).
+ *  هر دو باکس دقیقاً هم‌اندازه و تک‌خطی، مثل موکاپ تأییدشده. */
 @Composable
-fun OverviewAndRating(movie: Movie, voteCount: Int?, myVote: Boolean, voteBusy: Boolean,
-                      onVote: () -> Unit, onComments: () -> Unit) {
-    if (movie.overview.isNotBlank()) {
-        Spacer(Modifier.height(14.dp))
-        Text("خلاصه", color = Color.White, fontFamily = Vazir,
-            fontWeight = FontWeight.Bold, fontSize = 17.sp,
-            modifier = Modifier.padding(horizontal = 16.dp))
-        Text(movie.overview, color = Color.LightGray, fontFamily = Vazir,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), lineHeight = 26.sp)
-    }
-    if (movie.cast.isNotEmpty())
-        Text("بازیگران: " + movie.cast.joinToString("، "), color = Silver, fontFamily = Vazir,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+fun RatingCommentsSection(voteCount: Int?, myVote: Boolean, voteBusy: Boolean,
+                          onVote: () -> Unit, onComments: () -> Unit) {
     Spacer(Modifier.height(12.dp))
-    Box(Modifier.padding(horizontal = 16.dp)) {
-        RatingCommentsRow(voteCount, myVote, voteBusy, onVote, onComments)
-    }
-}
-
-/** امتیاز و نظرها: دقیقاً هم‌اندازه (هر دو weight یکسان و ارتفاع ۵۴) */
-@Composable
-fun RatingCommentsRow(voteCount: Int?, myVote: Boolean, voteBusy: Boolean,
-                      onVote: () -> Unit, onComments: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(50))
-            .background(Color(0xFF1F1F1F))
-            .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
-            .clickable { onVote() }, contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Star, null,
-                    tint = if (myVote) Color(0xFFF5C518) else Color.White,
-                    modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text("امتیاز", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text(when {
-                        voteBusy -> "در حال ثبت…"
-                        voteCount != null -> "${faDigits(voteCount)} رأی"
-                        else -> "رأی بده"
-                    }, color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                }
-            }
-        }
-        Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(50))
-            .background(Color(0xFF1F1F1F))
-            .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
-            .clickable { onComments() }, contentAlignment = Alignment.Center) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.ChatBubble, null, tint = Color.White,
-                    modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("نظرها", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            }
-        }
+    Row(Modifier.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        DetailActionBox("امتیاز", Icons.Filled.Star,
+            iconTint = if (myVote) Color(0xFFF5C518) else Color.White,
+            extra = when {
+                voteBusy -> "در حال ثبت…"
+                voteCount != null -> "${faDigits(voteCount)} رأی"
+                else -> null
+            },
+            modifier = Modifier.weight(1f)) { onVote() }
+        DetailActionBox("نظرها", Icons.Filled.ChatBubble,
+            modifier = Modifier.weight(1f)) { onComments() }
     }
 }
 
@@ -2592,6 +2554,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     }
                 }
             }
+            // خلاصه داستان و بازیگران همان جای قبلی بالای صفحه‌اند (زیر عنوان،
+            // قبل از ردیف IMDb/سال/مدت/ژانر)؛ جابه‌جا نمی‌شوند.
+            if (movie.overview.isNotBlank())
+                Text(movie.overview, color = Color.LightGray, fontFamily = Vazir,
+                    modifier = Modifier.padding(16.dp), lineHeight = 26.sp)
+            if (movie.cast.isNotEmpty())
+                Text("بازیگران: " + movie.cast.joinToString("، "), color = Silver, fontFamily = Vazir,
+                    modifier = Modifier.padding(horizontal = 16.dp))
             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -2627,7 +2597,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             // طرح تأییدشده محمد: تریلر با متن وسط، پخش آنلاین و دانلود مستقیم
             // کوچک‌تر و هم‌اندازه در یک خط؛ قسمت‌ها پنهان‌اند و با زدن هر باکس
             // بخش مربوط (فصل‌ها، لینک‌ها و لیست قسمت‌ها) زیر باکس‌ها باز می‌شود.
-            // خلاصه و امتیاز و نظرها زیر دو باکس‌اند.
+            // خلاصه و بازیگران بالای صفحه‌اند؛ امتیاز و نظرها زیر دو باکس‌اند.
             item {
                 Column(Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2701,7 +2671,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (epLoading) LinearProgressIndicator(
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
-                OverviewAndRating(movie, voteCount, myVote, voteBusy, { toggleVote() }) {
+                RatingCommentsSection(voteCount, myVote, voteBusy, { toggleVote() }) {
                     scope.launch {
                         val total = detailListState.layoutInfo.totalItemsCount
                         if (total > 3) detailListState.animateScrollToItem(total - 3)
@@ -2775,7 +2745,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 Spacer(Modifier.height(8.dp))
                 // تریلر با متن وسط؛ پخش آنلاین و دانلود مستقیم کوچک‌تر و
                 // هم‌اندازه در یک خط؛ لینک‌ها با زدن هر باکس زیرشان باز می‌شوند.
-                // خلاصه و امتیاز و نظرها زیر دو باکس‌اند.
+                // خلاصه و بازیگران بالای صفحه‌اند؛ امتیاز و نظرها زیر دو باکس‌اند.
                 Column(Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TrailerPill { playTrailer() }
@@ -2792,7 +2762,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             only = movieBoxMode, linksOnly = true)
                     }
                 }
-                OverviewAndRating(movie, voteCount, myVote, voteBusy, { toggleVote() }) {
+                RatingCommentsSection(voteCount, myVote, voteBusy, { toggleVote() }) {
                     scope.launch {
                         val total = detailListState.layoutInfo.totalItemsCount
                         if (total > 3) detailListState.animateScrollToItem(total - 3)

@@ -153,47 +153,63 @@ object Api {
     }
 
     /**
-     * کاتالوگ آماده صفحه خانه از CDN عمومی jsDelivr؛ وقتی TMDB بدون فیلترشکن
-     * باز نمی‌شود خانه خالی نمی‌ماند. چند آینه jsDelivr به ترتیب امتحان می‌شوند.
+     * کاتالوگ آماده صفحه خانه؛ وقتی TMDB بدون فیلترشکن باز نمی‌شود خانه خالی نمی‌ماند.
+     * ترتیب آینه‌ها: اول آروان (داخل ایران، بدون فیلترشکن باز می‌شود)، بعد آینه‌های
+     * jsDelivr، و در آخر کاتالوگ داخلی خود اپ (assets/catalog/home.json) تا حتی
+     * بدون اینترنت هم خانه بالا بیاید.
      */
-    fun catalogHome(): List<Pair<String, List<Movie>>> {
+    fun catalogHome(ctx: Context? = null): List<Pair<String, List<Movie>>> {
         val urls = listOf(
+            "https://frame-catalog.s3.ir-central1.arvanstorage.ir/home.json",
             "https://cdn.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
             "https://fastly.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
             "https://gcore.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
         )
         for (url in urls) {
-            val body = get(url, callTimeoutSec = 15) ?: continue
-            val rows = runCatching {
-                val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
-                (0 until arr.length()).mapNotNull { i ->
-                    val row = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val items = row.optJSONArray("items") ?: JSONArray()
-                    val movies = (0 until items.length()).mapNotNull { j ->
-                        items.optJSONObject(j)?.let { m ->
-                            if (m.optString("id").isBlank() ||
-                                m.optString("title").isBlank()) return@let null
-                            Movie(
-                                id = m.optString("id"), title = m.optString("title"),
-                                year = m.optInt("year"), rating = m.finiteDouble("rating"),
-                                poster = m.optString("poster"), backdrop = m.optString("backdrop"),
-                                overview = m.optString("overview"), genres = emptyList(),
-                                imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
-                                popularity = m.finiteDouble("popularity"),
-                                originalTitle = m.optString("originalTitle"),
-                                genreIds = m.optJSONArray("genreIds")?.let { a ->
-                                    (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
-                                originalLanguage = m.optString("originalLanguage"),
-                            )
-                        }
-                    }
-                    if (movies.isEmpty()) null else row.optString("title") to movies
-                }
+            val body = get(url, callTimeoutSec = 12) ?: continue
+            val rows = parseCatalog(body)
+            if (rows.isNotEmpty()) return rows
+        }
+        // هیچ آینه‌ای جواب نداد؛ کاتالوگ داخلی اپ
+        if (ctx != null) {
+            val body = runCatching {
+                ctx.assets.open("catalog/home.json").bufferedReader().use { it.readText() }
             }.getOrNull()
-            if (!rows.isNullOrEmpty()) return rows
+            if (!body.isNullOrBlank()) {
+                val rows = parseCatalog(body)
+                if (rows.isNotEmpty()) return rows
+            }
         }
         return emptyList()
     }
+
+    private fun parseCatalog(body: String): List<Pair<String, List<Movie>>> =
+        runCatching {
+            val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
+            (0 until arr.length()).mapNotNull { i ->
+                val row = arr.optJSONObject(i) ?: return@mapNotNull null
+                val items = row.optJSONArray("items") ?: JSONArray()
+                val movies = (0 until items.length()).mapNotNull { j ->
+                    items.optJSONObject(j)?.let { m ->
+                        if (m.optString("id").isBlank() ||
+                            m.optString("title").isBlank()) return@let null
+                        Movie(
+                            id = m.optString("id"), title = m.optString("title"),
+                            year = m.optInt("year"), rating = m.finiteDouble("rating"),
+                            poster = m.optString("poster"), backdrop = m.optString("backdrop"),
+                            overview = m.optString("overview"), genres = emptyList(),
+                            imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
+                            popularity = m.finiteDouble("popularity"),
+                            originalTitle = m.optString("originalTitle"),
+                            genreIds = m.optJSONArray("genreIds")?.let { a ->
+                                (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+                            originalLanguage = m.optString("originalLanguage"),
+                        )
+                    }
+                }
+                if (movies.isEmpty()) null else row.optString("title") to movies
+            }
+        }.getOrDefault(emptyList())
 
 
     // ---------- حالت دوگانه اتصال ----------
