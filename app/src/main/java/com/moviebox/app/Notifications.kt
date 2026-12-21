@@ -21,6 +21,7 @@ import androidx.work.WorkerParameters
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class FrameNotification(
     val id: Long, val title: String, val body: String, val ts: Long,
@@ -37,6 +38,8 @@ object FavNotify {
     private const val CHANNEL = "frame_favorites"
     private const val UPDATE_CHANNEL = "frame_updates"
     private const val WORK = "frame_fav_check"
+    // دو اعلان در یک میلی‌ثانیه نباید آی‌دی یکسان بگیرند و روی هم بیفتند
+    private val lastNotifId = AtomicLong(0)
 
     fun enabled(c: Context) = Prefs.get(c, "notif_fav") != "0"
 
@@ -74,8 +77,16 @@ object FavNotify {
                     j.optJSONObject("movie")?.let { m ->
                         Movie(m.optString("id"), m.optString("title"), m.optInt("year"),
                             m.optDouble("rating"), m.optString("poster"), m.optString("backdrop"),
-                            m.optString("overview"), emptyList(), m.optString("imdb"), 0,
-                            isTv = m.optBoolean("isTv"))
+                            m.optString("overview"),
+                            m.optJSONArray("genres")?.let { a ->
+                                (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+                            m.optString("imdb"), m.optInt("runtime"),
+                            isTv = m.optBoolean("isTv"), trailer = m.optString("trailer"),
+                            popularity = m.optDouble("popularity"),
+                            originalTitle = m.optString("originalTitle"),
+                            genreIds = m.optJSONArray("genreIds")?.let { a ->
+                                (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+                            originalLanguage = m.optString("originalLanguage"))
                     }, j.optBoolean("read"))
             }
         }
@@ -94,7 +105,12 @@ object FavNotify {
                         put("id", m.id); put("title", m.title); put("year", m.year)
                         put("rating", m.rating); put("poster", m.poster)
                         put("backdrop", m.backdrop); put("overview", m.overview)
-                        put("imdb", m.imdb); put("isTv", m.isTv)
+                        put("genres", JSONArray(m.genres)); put("imdb", m.imdb)
+                        put("runtime", m.runtime); put("isTv", m.isTv)
+                        put("trailer", m.trailer); put("popularity", m.popularity)
+                        put("originalTitle", m.originalTitle)
+                        put("genreIds", JSONArray(m.genreIds))
+                        put("originalLanguage", m.originalLanguage)
                     })
                 }
             })
@@ -102,30 +118,38 @@ object FavNotify {
         prefs(c).edit().putString("notif_items", arr.toString()).apply()
     }
 
+    // خواندن-تغییر-نوشتن مرکز اعلان از Worker و رابط کاربری هم‌زمان نباید همدیگر را پاک کند
+    @Synchronized
     fun markAllRead(c: Context) = saveItems(c, items(c).map { it.copy(read = true) })
+    @Synchronized
     fun clear(c: Context) = saveItems(c, emptyList())
 
+    @Synchronized
     private fun push(c: Context, title: String, body: String, movie: Movie?,
                      channel: String = CHANNEL, channelName: String = "علاقه‌مندی‌های فریم") {
-        val n = FrameNotification(System.currentTimeMillis(), title, body,
-            System.currentTimeMillis(), movie, false)
+        val now = System.currentTimeMillis()
+        val id = lastNotifId.updateAndGet { prev -> maxOf(now, prev + 1) }
+        val n = FrameNotification(id, title, body, now, movie, false)
         saveItems(c, listOf(n) + items(c))
         if (!hasPermission(c)) return
-        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
-            nm.createNotificationChannel(NotificationChannel(
-                channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+        runCatching {
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE)
+                as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(channel) == null) {
+                nm.createNotificationChannel(NotificationChannel(
+                    channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val intent = Intent(c, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pi = PendingIntent.getActivity(c, n.id.toInt(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val notif = NotificationCompat.Builder(c, channel)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title).setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true).setContentIntent(pi).build()
+            NotificationManagerCompat.from(c).notify(n.id.toInt(), notif)
         }
-        val intent = Intent(c, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val pi = PendingIntent.getActivity(c, n.id.toInt(), intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notif = NotificationCompat.Builder(c, channel)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title).setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true).setContentIntent(pi).build()
-        runCatching { NotificationManagerCompat.from(c).notify(n.id.toInt(), notif) }
     }
 
     /** منطق تشخیص اعلان آپدیت (قابل تست): فقط نسخه جدیدتر و فقط یک بار برای هر نسخه. */
@@ -156,7 +180,8 @@ object FavNotify {
     // ---------- چک دوره‌ای ----------
     private fun qualityRank(sources: List<Source>): Int = sources.maxOfOrNull {
         when {
-            it.quality.contains("2160") -> 4
+            it.quality.contains("2160") -> 5
+            it.quality.contains("1440") -> 4
             it.quality.contains("1080") -> 3
             it.quality.contains("720") -> 2
             it.quality.contains("480") -> 1
@@ -172,29 +197,40 @@ object FavNotify {
     fun isBetterQuality(prevRank: Int, newRank: Int) = prevRank in 0 until newRank
 
     private fun qualityLabel(rank: Int) =
-        listOf("", "480p", "720p", "1080p", "4K").getOrElse(rank) { "" }
+        listOf("", "480p", "720p", "1080p", "1440p", "4K").getOrElse(rank) { "" }
 
     /** روی ترد پس‌زمینه صدا زده می‌شود (Worker). */
     fun check(c: Context) {
         // نسخه جدید برای همه (حتی مهمان و حتی با سوییچ علاقه‌مندی خاموش):
         // ریلیز گیت‌هاب با نسخه فعلی مقایسه می‌شود؛ برای هر نسخه فقط یک بار اعلان می‌آید.
         runCatching {
-            Api.latestRelease("mohamadzavare/Frame")?.let { notifyUpdate(c, it.version) }
+            Api.latestRelease("mahd3v/Frame")?.let { notifyUpdate(c, it.version) }
         }
         // اعلان علاقه‌مندی فقط با سوییچ روشن و برای کاربر ثبت‌نام‌شده
         if (!enabled(c) || !Account.isLoggedIn(c)) return
         val key = Prefs.tmdbKey(c)
         val state = runCatching { JSONObject(prefs(c).getString("notif_state", "{}")) }
             .getOrDefault(JSONObject())
-        for (fav in Library.favorites(c).take(20)) {
-            runCatching {
-                val k = (if (fav.isTv) "tv" else "movie") + fav.id
-                val prev = state.optJSONObject(k)
-                var season = prev?.optInt("season", 0) ?: 0
-                var episode = prev?.optInt("episode", 0) ?: 0
-                var rank = prev?.optInt("rank", -1) ?: -1
-                val first = prev == null
-
+        val favorites = Library.favorites(c)
+        // خط مبنای اثرهایی که دیگر علاقه‌مندی نیستند نگه داشته نمی‌شود
+        val favKeys = favorites.map { (if (it.isTv) "tv" else "movie") + it.id }.toSet()
+        state.keys().asSequence().filter { it !in favKeys }.toList()
+            .forEach { state.remove(it) }
+        for (fav in favorites.take(20)) {
+            val k = (if (fav.isTv) "tv" else "movie") + fav.id
+            val prev = state.optJSONObject(k)
+            var season = prev?.optInt("season", 0) ?: 0
+            var episode = prev?.optInt("episode", 0) ?: 0
+            // رتبه قدیمی ۴ یعنی 2160 بود؛ در مقیاس جدید ۵ است تا اعلان الکی نیاید
+            var rank = when {
+                prev == null -> -1
+                prev.has("rank2") -> prev.optInt("rank2", -1)
+                prev.optInt("rank", -1) == 4 -> 5
+                else -> prev.optInt("rank", -1)
+            }
+            val first = prev == null
+            var observed = false
+            try {
                 // جزئیات برای imdb و آخرین قسمت پخش‌شده
                 val detail = if (fav.isTv) Api.tmdbTvDetail(key, fav).first
                              else Api.tmdbDetail(key, fav)
@@ -206,12 +242,13 @@ object FavNotify {
                             push(c, "قسمت جدید ${fav.title}",
                                 "فصل $s قسمت $e منتشر شد؛ از علاقه‌مندی‌هایت است.", detail)
                         }
-                        season = s; episode = e
+                        season = s; episode = e; observed = true
                     }
                 }
-                // کیفیت بهتر: منبع‌های همان اثر (سریال: آخرین قسمت)
-                if (detail.imdb.isNotBlank()) {
-                    val sources = if (fav.isTv && season > 0)
+                // کیفیت بهتر: منبع‌های همان اثر (سریال: آخرین قسمت).
+                // سریالی که فصلش معلوم نیست با منبع فیلم چک نمی‌شود؛ رتبه‌اش غلط می‌شد.
+                if (detail.imdb.isNotBlank() && (!fav.isTv || season > 0)) {
+                    val sources = if (fav.isTv)
                         Api.builtInStreams(detail.imdb, true, season, episode.coerceAtLeast(1))
                     else Api.builtInStreams(detail.imdb, false)
                     val newRank = qualityRank(sources)
@@ -221,11 +258,21 @@ object FavNotify {
                                 if (rank > 0) " (قبلاً ${qualityLabel(rank)} بود)." else ".",
                             detail)
                     }
-                    if (newRank > 0) rank = newRank
+                    if (newRank > 0) { rank = newRank; observed = true }
                 }
-                state.put(k, JSONObject().apply {
-                    put("season", season); put("episode", episode); put("rank", rank)
-                })
+            } catch (t: Throwable) {
+                // خطای یک اثر نباید چک بقیه را متوقف کند؛ finally خط مبنا را ثبت می‌کند
+                if (t is InterruptedException) Thread.currentThread().interrupt()
+            } finally {
+                // بعد از هر اثر ذخیره می‌شود: اگر اعلان رفت ولی چک کیفیت خطا داد یا
+                // پروسه کشته شد، همان قسمت/کیفیت دوباره اعلان نمی‌شود. اولین چکی که
+                // هیچ مشاهده‌ای نداشت خط مبنا نمی‌سازد تا اعلان الکی نیاید.
+                if (!first || observed) {
+                    state.put(k, JSONObject().apply {
+                        put("season", season); put("episode", episode); put("rank2", rank)
+                    })
+                    prefs(c).edit().putString("notif_state", state.toString()).apply()
+                }
             }
         }
         prefs(c).edit().putString("notif_state", state.toString()).apply()
@@ -233,8 +280,8 @@ object FavNotify {
 }
 
 class FavCheckWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
-    override fun doWork(): Result {
+    override fun doWork(): Result =
+        // خطای پیش‌بینی‌نشده با عقب‌نشینی WorkManager دوباره تلاش می‌شود، نه ۶ ساعت بعد
         runCatching { FavNotify.check(applicationContext) }
-        return Result.success()
-    }
+            .fold(onSuccess = { Result.success() }, onFailure = { Result.retry() })
 }

@@ -47,6 +47,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -84,9 +87,11 @@ private fun fmtTime(ms: Long): String {
 }
 
 private fun qualityRank(q: String): Int = when {
-    q.contains("2160") || q.contains("4K", true) -> 5
-    q.contains("1080") -> 4
-    q.contains("720") -> 3
+    q.contains("2160") || q.contains("4K", true) -> 7
+    q.contains("1440") -> 6
+    q.contains("1080") -> 5
+    q.contains("720") -> 4
+    q.contains("576") -> 3
     q.contains("480") -> 2
     q.contains("360") -> 1
     else -> 0
@@ -105,6 +110,13 @@ enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
  */
 @Composable
 fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
+    // قسمت بعدی با req تازه در همان جای ترکیب می‌آید؛ بدون key وضعیت قسمت قبلی
+    // (منبع، فایل، زیرنویس، موقعیت) می‌ماند و همان قسمت قبلی ادامه پیدا می‌کرد
+    key(req) { PlayerScreenContent(req, onBack, onEnded) }
+}
+
+@Composable
+private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val ctx = LocalContext.current
     val activity = remember { ctx.findActivity() }
     val scope = rememberCoroutineScope()
@@ -115,8 +127,14 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     var currentSource by remember { mutableStateOf(req.source) }
     var resumePos by remember { mutableLongStateOf(req.startPositionMs) }
     var file by remember { mutableStateOf<File?>(req.localFile) }
-    var ready by remember { mutableStateOf(req.localFile != null || req.source?.isDirect == true) }
-    var failed by remember { mutableStateOf<String?>(null) }
+    var ready by remember { mutableStateOf(
+        (req.localFile?.exists() == true) || req.source?.isDirect == true) }
+    var failed by remember { mutableStateOf<String?>(when {
+        req.localFile != null && !req.localFile.exists() ->
+            "فایل دانلودشده روی گوشی پیدا نشد؛ شاید حذف شده باشد."
+        req.localFile == null && req.source == null -> "منبعی برای پخش نیست."
+        else -> null
+    }) }
     var status by remember { mutableStateOf("در حال وصل شدن به تورنت…") }
     var attempt by remember { mutableIntStateOf(0) }
     var torrentAttempt by remember { mutableIntStateOf(0) }
@@ -126,6 +144,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
 
     var playerRef by remember { mutableStateOf<ExoPlayer?>(null) }
     var exited by remember { mutableStateOf(false) }
+    var endedHandled by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsTick by remember { mutableIntStateOf(0) } // هر تعامل، تایمر مخفی‌شدن را از نو شروع می‌کند
@@ -154,6 +173,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     var osLoading by remember { mutableStateOf(false) }
     var osMsg by remember { mutableStateOf<String?>(null) }
     var osLoaded by remember { mutableStateOf(false) }
+    var osDownloading by remember { mutableStateOf(false) }
 
     // آمار تورنت
     var tProgress by remember { mutableFloatStateOf(0f) }
@@ -183,7 +203,21 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         }
         onBack()
     }
-    BackHandler { if (sheet != Sheet.NONE) sheet = Sheet.NONE else exit() }
+
+    /** پایان/قسمت بعدی فقط یک بار؛ پایان طبیعی و دکمه «قسمت بعدی» با هم دو بار نمی‌روند. */
+    fun handleEnded() {
+        if (endedHandled || exited) return
+        endedHandled = true
+        savePosition()
+        onEnded()
+    }
+    BackHandler {
+        when {
+            sheet != Sheet.NONE -> sheet = Sheet.NONE
+            locked -> { locked = false; controlsVisible = true }
+            else -> exit()
+        }
+    }
 
     fun switchSource(src: Source, atPos: Long) {
         triedSources += sourceKey(currentSource)
@@ -193,6 +227,8 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         errorRetries = 0
         failed = null
         stallNote = null
+        cueText = ""
+        scrubPos = null
         file = null
         ready = src.isDirect
         buffering = true
@@ -246,6 +282,21 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         }
     }
 
+    // رفتن برنامه به پس‌زمینه (نه PiP) پخش را متوقف می‌کند؛ وگرنه صدا در پس‌زمینه
+    // ادامه داشت و موقعیت هم ذخیره نمی‌شد
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = object : DefaultLifecycleObserver {
+            override fun onStop(owner: LifecycleOwner) {
+                if (activity?.isInPictureInPictureMode == true) return
+                savePosition()
+                runCatching { playerRef?.pause() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // جریان تورنت (منبع غیرمستقیم)
     LaunchedEffect(currentSource?.magnet, torrentAttempt) {
         val src = currentSource ?: return@LaunchedEffect
@@ -277,15 +328,24 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
         file = f
         status = "وصل شد؛ در حال گرفتن ابتدای فیلم…"
         var waited = 0
+        var lastProgressAt = 0
+        var lastProgress = -1f
         while (true) {
             val st = TorrentStream.stats()
             tProgress = st.progress; tRate = st.rate; tPeers = st.peers; tSeeds = st.seeds
             val have = if (f.exists()) f.length() else 0L
             status = "دانلود: ${(st.progress * 100).toInt()}٪  •  ${Api.humanSize(st.rate)}/s" +
                 "  •  سیدر: ${st.seeds}  •  پیر: ${st.peers}"
-            if (have > 8 * 1024 * 1024 || st.progress > 0.03f) { ready = true; break }
+            if (st.progress > lastProgress + 0.001f) {
+                lastProgress = st.progress; lastProgressAt = waited
+            }
+            // فایل sparse از اول حجم کامل دارد؛ قطعه اول واقعاً باید رسیده باشد
+            if ((have > 8 * 1024 * 1024 || st.progress > 0.03f) &&
+                TorrentStream.firstPieceReady()) { ready = true; break }
             if (exited) break
-            if (waited >= 45 && have == 0L) {
+            // ۴۵ ثانیه بدون هیچ پیشرفتی یعنی این منبع مرده است؛ قبلاً اگر کمی داده
+            // آمده بود، صفحه بارگذاری برای همیشه می‌ماند
+            if (waited - lastProgressAt >= 45) {
                 val fb = fallbackSource()
                 if (fb != null && fb.isDirect) {
                     stallNote = "از تورنت داده‌ای نیامد؛ رفتم سراغ پخش مستقیم"
@@ -306,12 +366,15 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     LaunchedEffect(playbackErrorAt) {
         if (playbackErrorAt == 0L || exited) return@LaunchedEffect
         val pos = playerRef?.currentPosition ?: position
+        val errorSourceKey = sourceKey(currentSource)
         if (errorRetries < 3) {
             errorRetries++
             stallNote = "قطع شد؛ تلاش دوباره $errorRetries از ۳…"
             delay(2000L * errorRetries)
-            if (exited) return@LaunchedEffect
+            // کاربر در این فاصله منبع را عوض کرده؛ تلاش مجدد منبع قدیمی پخش تازه را قطع نکند
+            if (exited || sourceKey(currentSource) != errorSourceKey) return@LaunchedEffect
             resumePos = pos
+            cueText = ""
             attempt++
         } else {
             val fb = fallbackSource()
@@ -355,7 +418,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     val player: ExoPlayer? = if (showPlayer) {
         remember(sourceKey(currentSource), file?.absolutePath, attempt) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent("Frame/5.1 Android")
+                .setUserAgent("Frame/5.2 Android")
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
                 .setAllowCrossProtocolRedirects(true)
@@ -368,7 +431,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
             val defSub = Prefs.defaultSubtitle(ctx)
             val trackSelector = DefaultTrackSelector(ctx).apply {
                 setParameters(buildUponParameters()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defSub == "off")
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, defSub == "off" || subtitlesOffByUser)
                     .setPreferredTextLanguage(if (defSub == "off") "fa" else defSub)
                     .setSelectUndeterminedTextLanguage(true)
                     .setPreferredTextRoleFlags(C.ROLE_FLAG_SUBTITLE or C.ROLE_FLAG_CAPTION)
@@ -394,6 +457,8 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                     if (resumePos > 0) seekTo(resumePos)
                     setPlaybackSpeed(speed)
                     prepare(); playWhenReady = true
+                    val self = this
+                    var resumeChecked = false
                     addListener(object : Player.Listener {
                         override fun onCues(cueGroup: CueGroup) {
                             cueText = cueGroup.cues.mapNotNull { it.text?.toString() }
@@ -401,9 +466,16 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                 .replace(Regex("<[^>]+>"), "").trim()
                         }
                         override fun onPlaybackStateChanged(state: Int) {
-                            if (state == Player.STATE_ENDED && !exited) {
-                                savePosition(); onEnded()
+                            if (state == Player.STATE_READY && !resumeChecked) {
+                                resumeChecked = true
+                                // موقعیت ادامه از مدت این نسخه جلوتر است؛ از اول پخش شود
+                                // نه اینکه همان لحظه «تمام‌شده» حساب شود
+                                if (resumePos > 0 && self.duration > 0 &&
+                                    resumePos >= self.duration) {
+                                    resumePos = 0; position = 0; self.seekTo(0)
+                                }
                             }
+                            if (state == Player.STATE_ENDED) handleEnded()
                         }
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             if (!exited) playbackErrorAt = System.currentTimeMillis()
@@ -454,6 +526,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     LaunchedEffect(player) {
         val pl = player ?: return@LaunchedEffect
         var bufferingSince = 0L
+        var stallBufferedMark = 0L
         var lastBuffered = 0L
         var lastTick = System.currentTimeMillis()
         var saveCounter = 0
@@ -481,7 +554,12 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
             lastBuffered = bufferedPos; lastTick = now
 
             if (buffering && pl.playWhenReady) {
-                if (bufferingSince == 0L) bufferingSince = now
+                if (bufferingSince == 0L) {
+                    bufferingSince = now; stallBufferedMark = bufferedPos
+                } else if (bufferedPos - stallBufferedMark >= 10_000) {
+                    // بافر در حال جلو رفتن است؛ گیرکردن حساب نمی‌شود
+                    bufferingSince = now; stallBufferedMark = bufferedPos
+                }
                 val stalledFor = now - bufferingSince
                 if (stalledFor > 15_000) {
                     val fb = fallbackSource()
@@ -510,14 +588,22 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
     }
 
     fun showControls() { controlsVisible = true; controlsTick++ }
+    // playerRef همیشه پلیر فعلی است؛ لایه ژست با pointerInput(Unit) ساخته می‌شود و
+    // اگر به player همان ترکیب اول بچسبد، بعد از تعویض منبع روی پلیر آزادشده عمل می‌کند
     fun togglePlay() {
-        val pl = player ?: return
-        if (pl.isPlaying) pl.pause() else pl.play()
+        val pl = playerRef ?: return
+        when {
+            pl.isPlaying -> pl.pause()
+            pl.playbackState == Player.STATE_ENDED -> { pl.seekTo(0); pl.play() }
+            else -> pl.play()
+        }
         showControls()
     }
     fun seekBy(deltaMs: Long) {
-        val pl = player ?: return
-        val target = (pl.currentPosition + deltaMs).coerceIn(0, duration.coerceAtLeast(0))
+        val pl = playerRef ?: return
+        val dur = pl.duration.coerceAtLeast(0)
+        val target = if (dur > 0) (pl.currentPosition + deltaMs).coerceIn(0, dur)
+            else (pl.currentPosition + deltaMs).coerceAtLeast(0)
         pl.seekTo(target)
         position = target
         seekFlash = (deltaMs > 0) to (deltaMs / 1000).toInt()
@@ -619,6 +705,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                         val am = ctx.getSystemService(Context.AUDIO_SERVICE)
                                             as AudioManager
                                         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                            .coerceAtLeast(1)
                                         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                                             .toFloat() / max
                                         val next = (cur + frac).coerceIn(0f, 1f)
@@ -856,7 +943,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                                     showControls()
                                                 },
                                                 onValueChangeFinished = {
-                                                    scrubPos?.let { player.seekTo(it); position = it }
+                                                    scrubPos?.let { playerRef?.seekTo(it); position = it }
                                                     scrubPos = null
                                                 },
                                                 colors = SliderDefaults.colors(
@@ -886,7 +973,7 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (req.movie.isTv && req.season > 0) {
                                         PlayerAction(Icons.Filled.SkipNext, "قسمت بعدی") {
-                                            savePosition(); onEnded()
+                                            handleEnded()
                                         }
                                     }
                                     PlayerAction(Icons.Filled.HighQuality,
@@ -913,9 +1000,18 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                     }
                                     PlayerAction(Icons.Filled.PictureInPictureAlt, "شناور") {
                                         runCatching {
+                                            val vs = player.videoSize
+                                            val ratio = when {
+                                                vs.width <= 0 || vs.height <= 0 -> Rational(16, 9)
+                                                vs.width.toFloat() / vs.height > 2.39f ->
+                                                    Rational(239, 100)
+                                                vs.width.toFloat() / vs.height < 0.418f ->
+                                                    Rational(418, 1000)
+                                                else -> Rational(vs.width, vs.height)
+                                            }
                                             activity?.enterPictureInPictureMode(
                                                 PictureInPictureParams.Builder()
-                                                    .setAspectRatio(Rational(16, 9)).build())
+                                                    .setAspectRatio(ratio).build())
                                         }.onFailure {
                                             Toast.makeText(ctx, "حالت شناور در دسترس نیست",
                                                 Toast.LENGTH_SHORT).show()
@@ -1032,12 +1128,16 @@ fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
                                 title = (if (sub.lang == "fa") "فارسی" else "انگلیسی") + " • ${sub.downloads} دانلود",
                                 subtitle = sub.name,
                                 selected = externalSub?.name == "sub-${sub.id}.srt") {
+                                if (osDownloading) return@SheetRow
+                                osDownloading = true
                                 osMsg = "در حال دانلود و وصل کردن زیرنویس…"
                                 scope.launch {
                                     val f = withContext(Dispatchers.IO) {
                                         Api.downloadSubtitle(Prefs.openSubtitlesKey(ctx), sub,
                                             File(ctx.filesDir, "subs"))
                                     }
+                                    osDownloading = false
+                                    if (exited || playerRef !== player) return@launch
                                     if (f == null) {
                                         osMsg = "دانلود زیرنویس ناموفق بود؛ شاید سهمیه روزانه تمام شده باشد."
                                     } else {
