@@ -51,12 +51,15 @@ object FavNotify {
     }
 
     fun schedule(c: Context) {
-        val req = PeriodicWorkRequestBuilder<FavCheckWorker>(6, TimeUnit.HOURS)
-            .setConstraints(Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        WorkManager.getInstance(c).enqueueUniquePeriodicWork(
-            WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+        // زمان‌بندی اعلان هنگام ورود هرگز نباید کرش کند (مثلاً دیتابیس قدیمی WorkManager)
+        runCatching {
+            val req = PeriodicWorkRequestBuilder<FavCheckWorker>(6, TimeUnit.HOURS)
+                .setConstraints(Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(c).enqueueUniquePeriodicWork(
+                WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+        }
     }
 
     fun hasPermission(c: Context): Boolean =
@@ -76,13 +79,14 @@ object FavNotify {
                     j.optLong("ts"),
                     j.optJSONObject("movie")?.let { m ->
                         Movie(m.optString("id"), m.optString("title"), m.optInt("year"),
-                            m.optDouble("rating"), m.optString("poster"), m.optString("backdrop"),
+                            m.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+                            m.optString("poster"), m.optString("backdrop"),
                             m.optString("overview"),
                             m.optJSONArray("genres")?.let { a ->
                                 (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
                             m.optString("imdb"), m.optInt("runtime"),
                             isTv = m.optBoolean("isTv"), trailer = m.optString("trailer"),
-                            popularity = m.optDouble("popularity"),
+                            popularity = m.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
                             originalTitle = m.optString("originalTitle"),
                             genreIds = m.optJSONArray("genreIds")?.let { a ->
                                 (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
@@ -103,11 +107,13 @@ object FavNotify {
                 n.movie?.let { m ->
                     put("movie", JSONObject().apply {
                         put("id", m.id); put("title", m.title); put("year", m.year)
-                        put("rating", m.rating); put("poster", m.poster)
+                        put("rating", if (m.rating.isFinite()) m.rating else 0.0)
+                        put("poster", m.poster)
                         put("backdrop", m.backdrop); put("overview", m.overview)
                         put("genres", JSONArray(m.genres)); put("imdb", m.imdb)
                         put("runtime", m.runtime); put("isTv", m.isTv)
-                        put("trailer", m.trailer); put("popularity", m.popularity)
+                        put("trailer", m.trailer)
+                        put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
                         put("originalTitle", m.originalTitle)
                         put("genreIds", JSONArray(m.genreIds))
                         put("originalLanguage", m.originalLanguage)
@@ -130,7 +136,8 @@ object FavNotify {
         val now = System.currentTimeMillis()
         val id = lastNotifId.updateAndGet { prev -> maxOf(now, prev + 1) }
         val n = FrameNotification(id, title, body, now, movie, false)
-        saveItems(c, listOf(n) + items(c))
+        // داده اعلان قدیمی (مثلاً popularity غایب = NaN) نباید نوشتن را با JSONException بترکاند
+        runCatching { saveItems(c, listOf(n) + items(c)) }
         if (!hasPermission(c)) return
         runCatching {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE)
@@ -166,16 +173,16 @@ object FavNotify {
      * خروجی true یعنی همین الان اعلان ساخته شد.
      */
     @Synchronized
-    fun notifyUpdate(c: Context, releaseVersion: String): Boolean {
+    fun notifyUpdate(c: Context, releaseVersion: String): Boolean = runCatching {
         val release = Api.normalizeVersion(releaseVersion)
         if (!shouldNotifyUpdate(Prefs.get(c, "notif_release"), release,
-                BuildConfig.VERSION_NAME)) return false
+                BuildConfig.VERSION_NAME)) return@runCatching false
         push(c, "نسخه جدید فریم $release",
             "نسخه $release منتشر شد؛ از «فریم من» به‌روزرسانی کن.",
             null, UPDATE_CHANNEL, "به‌روزرسانی‌های فریم")
         Prefs.set(c, "notif_release", release)
-        return true
-    }
+        true
+    }.getOrDefault(false)
 
     // ---------- چک دوره‌ای ----------
     private fun qualityRank(sources: List<Source>): Int = sources.maxOfOrNull {

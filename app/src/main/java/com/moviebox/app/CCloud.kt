@@ -59,8 +59,9 @@ object CCloud {
             repeat(hosts.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return null
-                val future = completion.poll(remaining, TimeUnit.MILLISECONDS)
-                    ?: return null
+                val future = runCatching {
+                    completion.poll(remaining, TimeUnit.MILLISECONDS)
+                }.getOrNull() ?: return null
                 val body = runCatching { future.get() }.getOrNull()
                 if (!body.isNullOrBlank()) return body
             }

@@ -32,8 +32,15 @@ object Prefs {
     private const val DEFAULT_TMDB_KEY = "154af46672b74f4741d136d32601dd91"
     private const val DEFAULT_OPENSUBTITLES_KEY = "6xaODxIaR0LL8DlSsrjYhwvsTHvIqJEJ"
 
-    fun get(c: Context, k: String) = c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
-    fun set(c: Context, k: String, v: String) = c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+    // داده نسخه قدیمی اگر نوعش فرق کند (مثلاً عدد به‌جای رشته) نباید هنگام ورود کرش کند
+    fun get(c: Context, k: String): String = runCatching {
+        c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
+    }.getOrDefault("")
+    fun set(c: Context, k: String, v: String) {
+        runCatching {
+            c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+        }
+    }
 
     // ---------- تنظیمات کاربر ----------
     /** کیفیت پیش‌فرض پخش: auto/480/720/1080/2160 */
@@ -222,8 +229,10 @@ object Api {
                 if (ok) return@repeat
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return@repeat
-                val future = completion.poll(remaining, TimeUnit.MILLISECONDS)
-                    ?: return@repeat
+                // قطع شدن نخ (InterruptedException) نباید از سنجش شبکه بیرون بزند و اپ را ببندد
+                val future = runCatching {
+                    completion.poll(remaining, TimeUnit.MILLISECONDS)
+                }.getOrNull() ?: return@repeat
                 if (runCatching { future.get() }.getOrDefault(false)) ok = true
             }
         } finally { pool.shutdownNow() }

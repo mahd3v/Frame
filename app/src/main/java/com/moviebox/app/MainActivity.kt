@@ -101,8 +101,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLink(intent)
-        recreate()
+        // فقط دیپ‌لینک frame:// نیاز به بازسازی دارد؛ باز کردن از لانچر/اعلان
+        // نباید اکتیویتی را recreate کند (حلقه کرش/بسته‌شدن هنگام ورود)
+        if (intent.data?.scheme == "frame") {
+            handleDeepLink(intent)
+            recreate()
+        }
     }
 
     private fun handleDeepLink(intent: android.content.Intent?) {
@@ -212,10 +216,12 @@ fun App() {
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
-        FavNotify.schedule(ctx)
-        if (!FavNotify.hasPermission(ctx) &&
-            android.os.Build.VERSION.SDK_INT >= 33)
-            notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        runCatching { FavNotify.schedule(ctx) }
+        runCatching {
+            if (!FavNotify.hasPermission(ctx) &&
+                android.os.Build.VERSION.SDK_INT >= 33)
+                notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
     // باز کردن مستقیم عنوان از لینک اشتراک‌گذاری frame://title/...
     LaunchedEffect(Unit) {
@@ -314,18 +320,25 @@ fun App() {
     fun checkUpdate(manual: Boolean) {
         if (updateRunning) { if (manual) updateInfoDialog = "دانلود به‌روزرسانی در حال انجام است…"; return }
         scope.launch {
-            val rel = withContext(Dispatchers.IO) { Api.latestRelease("mahd3v/Frame") }
-            if (rel == null) {
-                if (manual) updateInfoDialog = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
-                return@launch
+            // بررسی به‌روزرسانی هنگام ورود هرگز نباید کرش کند؛ قبلاً استثنای
+            // اعلان به‌روزرسانی (داده قدیمی/NaN) بدون catch اپ را می‌بست.
+            try {
+                val rel = withContext(Dispatchers.IO) { Api.latestRelease("mahd3v/Frame") }
+                if (rel == null) {
+                    if (manual) updateInfoDialog = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
+                    return@launch
+                }
+                if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
+                    if (manual) updateInfoDialog = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
+                    return@launch
+                }
+                runCatching { FavNotify.notifyUpdate(ctx, rel.version) }
+                updateMsg = "نسخه ${rel.version} آمده است"
+                updateDialog = rel
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (manual) updateInfoDialog = "بررسی به‌روزرسانی ناموفق بود؛ دوباره تلاش کن"
             }
-            if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
-                if (manual) updateInfoDialog = "آخرین نسخه را داری (${BuildConfig.VERSION_NAME})"
-                return@launch
-            }
-            FavNotify.notifyUpdate(ctx, rel.version)
-            updateMsg = "نسخه ${rel.version} آمده است"
-            updateDialog = rel
         }
     }
     LaunchedEffect(Unit) {
@@ -382,7 +395,10 @@ fun App() {
     // صفحه لودینگ: وضعیت اتصال سنجیده می‌شود؛ TMDB باز نشد یعنی حالت بدون فیلترشکن
     LaunchedEffect(Unit) {
         val started = System.currentTimeMillis()
-        withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
+        try {
+            withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { /* سنجش شبکه ناموفق نباید ورود را ببندد */ }
         val wait = 1200 - (System.currentTimeMillis() - started)
         if (wait > 0) delay(wait)
         showSplash = false
@@ -959,7 +975,8 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     }
     val hero = rows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
-    val listState = FrameCache.homeListState ?: rememberLazyListState().also { FrameCache.homeListState = it }
+    val rememberedHomeState = rememberLazyListState()
+    val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1415,7 +1432,8 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
             searchText(spoken)
         }
     }
-    val listState = FrameCache.searchListState ?: rememberLazyListState().also { FrameCache.searchListState = it }
+    val rememberedSearchState = rememberLazyListState()
+    val listState = FrameCache.searchListState ?: rememberedSearchState.also { FrameCache.searchListState = it }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {

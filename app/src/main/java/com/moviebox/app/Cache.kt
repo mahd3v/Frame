@@ -57,12 +57,20 @@ object FrameCache {
     fun clearIfUpdated(c: Context) {
         if (versionChecked) return
         versionChecked = true
-        val prefs = c.getSharedPreferences("moviebox", 0)
-        val last = prefs.getInt("cache_version_code", 0)
-        if (last != BuildConfig.VERSION_CODE) {
-            runCatching { File(c.filesDir, "frame-cache").deleteRecursively() }
-            lists.clear(); details.clear(); episodesCache.clear(); sourcesCache.clear(); home = null
-            prefs.edit().putInt("cache_version_code", BuildConfig.VERSION_CODE).apply()
+        // پاک‌سازی کش هنگام ورود هرگز نباید کرش کند؛ نوع ذخیره‌شده نسخه قدیمی هم امن خوانده می‌شود
+        runCatching {
+            val prefs = c.getSharedPreferences("moviebox", 0)
+            val raw = prefs.all["cache_version_code"]
+            val last = when (raw) {
+                is Number -> raw.toInt()
+                is String -> raw.toIntOrNull() ?: 0
+                else -> 0
+            }
+            if (last != BuildConfig.VERSION_CODE) {
+                runCatching { File(c.filesDir, "frame-cache").deleteRecursively() }
+                lists.clear(); details.clear(); episodesCache.clear(); sourcesCache.clear(); home = null
+                prefs.edit().putInt("cache_version_code", BuildConfig.VERSION_CODE).apply()
+            }
         }
     }
 
@@ -131,12 +139,14 @@ object FrameCache {
 
     // ---------- تبدیل Movie/Source/Episode به JSON و برعکس ----------
     fun movieJson(m: Movie) = JSONObject().apply {
-        put("id", m.id); put("title", m.title); put("year", m.year); put("rating", m.rating)
+        put("id", m.id); put("title", m.title); put("year", m.year)
+        put("rating", if (m.rating.isFinite()) m.rating else 0.0)
         put("poster", m.poster); put("backdrop", m.backdrop); put("overview", m.overview)
         put("genres", JSONArray(m.genres)); put("imdb", m.imdb); put("runtime", m.runtime)
         put("isTv", m.isTv); put("trailer", m.trailer); put("cast", JSONArray(m.cast))
         // نام اصلی/ژانر/زبان برای پیدا کردن منبع و پیشنهاد لازم‌اند؛ قبلاً در کش گم می‌شدند
-        put("popularity", m.popularity); put("originalTitle", m.originalTitle)
+        put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
+        put("originalTitle", m.originalTitle)
         put("genreIds", JSONArray(m.genreIds)); put("originalLanguage", m.originalLanguage)
         put("torrents", JSONArray().apply { m.torrents.forEach { put(sourceJson(it)) } })
     }
@@ -149,12 +159,13 @@ object FrameCache {
         val ta = j.optJSONArray("torrents") ?: JSONArray()
         return Movie(
             id = j.optString("id"), title = j.optString("title"), year = j.optInt("year"),
-            rating = j.optDouble("rating"), poster = j.optString("poster"),
+            rating = j.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+            poster = j.optString("poster"),
             backdrop = j.optString("backdrop"), overview = j.optString("overview"),
             genres = strs("genres"), imdb = j.optString("imdb"), runtime = j.optInt("runtime"),
             torrents = (0 until ta.length()).mapNotNull { ta.optJSONObject(it)?.let(::sourceFrom) },
             cast = strs("cast"), isTv = j.optBoolean("isTv"), trailer = j.optString("trailer"),
-            popularity = j.optDouble("popularity"),
+            popularity = j.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
             originalTitle = j.optString("originalTitle"),
             genreIds = j.optJSONArray("genreIds")?.let { a ->
                 (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
@@ -283,7 +294,8 @@ object FrameCache {
         val eps = (0 until a.length()).mapNotNull { i ->
             a.optJSONObject(i)?.let { e ->
                 Episode(e.optInt("season"), e.optInt("number"), e.optString("name"),
-                    e.optString("overview"), e.optString("still"), e.optDouble("rating"))
+                    e.optString("overview"), e.optString("still"),
+                    e.optDouble("rating").takeIf { it.isFinite() } ?: 0.0)
             }
         }
         if (eps.isEmpty()) return null
@@ -301,7 +313,8 @@ object FrameCache {
                 eps.forEach { e ->
                     put(JSONObject().apply {
                         put("season", e.season); put("number", e.number); put("name", e.name)
-                        put("overview", e.overview); put("still", e.still); put("rating", e.rating)
+                        put("overview", e.overview); put("still", e.still)
+                        put("rating", if (e.rating.isFinite()) e.rating else 0.0)
                     })
                 }
             })
@@ -397,7 +410,10 @@ object ImageCache {
         while (bounds.outWidth / (sample * 2) >= 1280 ||
             bounds.outHeight / (sample * 2) >= 1280) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        // عکس بزرگ/خراب نباید با OutOfMemoryError برنامه را هنگام ورود ببندد
+        return try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }
+        catch (e: OutOfMemoryError) { null }
+        catch (e: Exception) { null }
     }
 
     private fun diskFile(c: Context, url: String): File {

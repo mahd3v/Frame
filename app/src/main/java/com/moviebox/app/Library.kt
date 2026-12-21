@@ -24,23 +24,26 @@ object Library {
     private fun prefs(c: Context) = c.getSharedPreferences("moviebox", 0)
 
     private fun movieJson(m: Movie) = JSONObject().apply {
-        put("id", m.id); put("title", m.title); put("year", m.year); put("rating", m.rating)
+        put("id", m.id); put("title", m.title); put("year", m.year)
+        put("rating", if (m.rating.isFinite()) m.rating else 0.0)
         put("poster", m.poster); put("backdrop", m.backdrop); put("overview", m.overview)
         put("genres", JSONArray(m.genres)); put("imdb", m.imdb); put("runtime", m.runtime)
         put("isTv", m.isTv); put("trailer", m.trailer)
         // نام اصلی برای پیدا کردن منبع لازم است و قبلاً در علاقه‌مندی/ادامه تماشا گم می‌شد
-        put("popularity", m.popularity); put("originalTitle", m.originalTitle)
+        put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
+        put("originalTitle", m.originalTitle)
         put("genreIds", JSONArray(m.genreIds)); put("originalLanguage", m.originalLanguage)
     }
     private fun movieFrom(j: JSONObject) = Movie(
         id = j.optString("id"), title = j.optString("title"), year = j.optInt("year"),
-        rating = j.optDouble("rating"), poster = j.optString("poster"),
+        rating = j.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+        poster = j.optString("poster"),
         backdrop = j.optString("backdrop"), overview = j.optString("overview"),
         genres = j.optJSONArray("genres")?.let { a ->
             (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
         imdb = j.optString("imdb"), runtime = j.optInt("runtime"),
         isTv = j.optBoolean("isTv"), trailer = j.optString("trailer"),
-        popularity = j.optDouble("popularity"),
+        popularity = j.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
         originalTitle = j.optString("originalTitle"),
         genreIds = j.optJSONArray("genreIds")?.let { a ->
             (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
