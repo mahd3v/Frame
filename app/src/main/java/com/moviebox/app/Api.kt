@@ -342,9 +342,9 @@ object Api {
                 .take(4).toIntOrNull() ?: 0,
             rating = m.finiteDouble("vote_average"),
             poster = m.optString("poster_path").let {
-                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
             backdrop = m.optString("backdrop_path").let {
-                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w780$it" },
             overview = m.optString("overview"), genres = emptyList(), imdb = "",
             runtime = 0, isTv = isTv,
             popularity = m.finiteDouble("popularity"),
@@ -729,7 +729,7 @@ object Api {
             arr.optJSONObject(i)?.let { e ->
                 Episode(season, e.optInt("episode_number"), e.optString("name"),
                     e.optString("overview"),
-                    e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+                    e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
                     e.finiteDouble("vote_average"))
             }
         }
@@ -832,7 +832,7 @@ object Api {
         if (e.optInt("episode_number") <= 0) return null
         return Episode(season, e.optInt("episode_number"), e.optString("name"),
             e.optString("overview"),
-            e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+            e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
             e.finiteDouble("vote_average"))
     }
 

@@ -367,23 +367,37 @@ object FrameCache {
 
 /** کش پوستر/بک‌دراپ: حافظه (LRU) + دیسک، تا برگشت به خانه عکس‌ها هم فوری بیایند. */
 object ImageCache {
-    private val memory = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
+    private val memory = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    // دانلود هم‌زمان یک پوستر (در چند ردیف خانه) فقط یک بار انجام می‌شود
+    private val inFlight = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Bitmap?>>()
+    // سقف اتصال هم‌زمان؛ ده‌ها دانلود هم‌زمان روی اینترنت کند همه را کند می‌کند
+    private val gate = java.util.concurrent.Semaphore(6)
+    private val saveCount = java.util.concurrent.atomic.AtomicInteger(0)
+    // اگر مسیر مستقیم TMDB یک بار شکست خورد، تا ۱۰ دقیقه بقیه مستقیم سراغ واسط می‌روند
+    @Volatile private var tmdbDirectBadUntil = 0L
 
-    fun peek(url: String): Bitmap? = if (url.isBlank()) null else memory.get(url)
+    /** پوستر کارت ۱۳۲dp است؛ w500/w1280 بی‌جهت سنگین بود (w342/w780 تقریباً نصف حجم). */
+    fun normalize(url: String): String =
+        if (url.contains("image.tmdb.org"))
+            url.replace("/t/p/w500/", "/t/p/w342/").replace("/t/p/w1280/", "/t/p/w780/")
+        else url
+
+    fun peek(url: String): Bitmap? =
+        if (url.isBlank()) null else memory.get(normalize(url)) ?: memory.get(url)
 
     fun clearMemory() = memory.evictAll()
 
-    /** دانلود با تایم‌اوت و سقف حجم؛ openStream بدون تایم‌اوت نخ را برای همیشه نگه می‌داشت. */
+    /** دانلود با تایم‌اوت کوتاه و سقف حجم؛ انتظار طولانی برای مسیر بسته، پوستر را قفل می‌کرد. */
     private fun fetchBytes(url: String): ByteArray? = runCatching {
         val conn = URL(url).openConnection() as? HttpURLConnection
             ?: return@runCatching URL(url).openStream().use { it.readBytes() }
         try {
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 15_000
+            conn.connectTimeout = 6_000
+            conn.readTimeout = 10_000
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "Frame/5.2 Android")
+            conn.setRequestProperty("User-Agent", "Frame/6.0 Android")
             if (conn.responseCode !in 200..299) return@runCatching null
             val cap = 12 * 1024 * 1024
             if (conn.contentLengthLong > cap) return@runCatching null
@@ -410,7 +424,6 @@ object ImageCache {
         while (bounds.outWidth / (sample * 2) >= 1280 ||
             bounds.outHeight / (sample * 2) >= 1280) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        // عکس بزرگ/خراب نباید با OutOfMemoryError برنامه را هنگام ورود ببندد
         return try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) }
         catch (e: OutOfMemoryError) { null }
         catch (e: Exception) { null }
@@ -422,39 +435,80 @@ object ImageCache {
         return File(File(c.filesDir, "img-cache").apply { mkdirs() }, name)
     }
 
-    /** روی IO صدا زده شود: اول دیسک، بعد شبکه؛ نتیجه در هر دو کش ذخیره می‌شود. */
-    fun load(c: Context, url: String): Bitmap? {
-        if (url.isBlank()) return null
-        memory.get(url)?.let { return it }
+    private fun fromDisk(c: Context, url: String): Bitmap? {
         val f = diskFile(c, url)
-        if (f.exists() && f.length() in 1..(12L * 1024 * 1024)) {
-            runCatching { decodeCapped(f.readBytes()) }.getOrNull()?.let {
-                memory.put(url, it); f.setLastModified(System.currentTimeMillis()); return it
+        if (!f.exists() || f.length() !in 1..(12L * 1024 * 1024)) return null
+        val bmp = runCatching { decodeCapped(f.readBytes()) }.getOrNull()
+        if (bmp == null) f.delete()
+        return bmp
+    }
+
+    private fun proxied(url: String): String =
+        "https://wsrv.nl/?url=" + java.net.URLEncoder.encode(
+            url.removePrefix("https://").removePrefix("http://"), "UTF-8") +
+            "&output=webp&q=80"
+
+    private fun fetchNetwork(url: String): ByteArray? {
+        gate.acquire()
+        try {
+            if (!url.contains("image.tmdb.org")) return fetchBytes(url)
+            // بدون فیلترشکن مسیر مستقیم TMDB بسته/کند است؛ اول واسط سبک (webp)
+            val proxyFirst = Api.iranMode || System.currentTimeMillis() < tmdbDirectBadUntil
+            if (proxyFirst) {
+                fetchBytes(proxied(url))?.let { return it }
+                return fetchBytes(url)
             }
-            f.delete()
+            val direct = fetchBytes(url)
+            if (direct != null) return direct
+            tmdbDirectBadUntil = System.currentTimeMillis() + 10 * 60 * 1000L
+            return fetchBytes(proxied(url))
+        } finally { gate.release() }
+    }
+
+    /** روی IO صدا زده شود: اول حافظه/دیسک، بعد شبکه؛ دانلود تکراری هم‌زمان یکی می‌شود. */
+    fun load(c: Context, rawUrl: String): Bitmap? {
+        if (rawUrl.isBlank()) return null
+        val url = normalize(rawUrl)
+        memory.get(url)?.let { return it }
+        val mine = java.util.concurrent.CompletableFuture<Bitmap?>()
+        val existing = inFlight.putIfAbsent(url, mine)
+        if (existing != null) return runCatching { existing.get() }.getOrNull()
+        try {
+            val bmp = loadOnce(c, url, rawUrl)
+            mine.complete(bmp)
+            return bmp
+        } catch (e: Exception) {
+            mine.complete(null); return null
+        } finally { inFlight.remove(url, mine) }
+    }
+
+    private fun loadOnce(c: Context, url: String, rawUrl: String): Bitmap? {
+        memory.get(url)?.let { return it }
+        // کش دیسکی نسخه‌های قبلی (w500) هم خوانده می‌شود تا دوباره دانلود نشود
+        (fromDisk(c, url) ?: if (rawUrl != url) fromDisk(c, rawUrl) else null)?.let {
+            memory.put(url, it); return it
         }
-        var bytes = fetchBytes(url)
-        if (bytes == null && url.contains("image.tmdb.org")) {
-            // پوستر TMDB بدون فیلترشکن باز نشد؛ همان عکس از واسط تصویری عمومی
-            val proxied = "https://wsrv.nl/?url=" +
-                java.net.URLEncoder.encode(
-                    url.removePrefix("https://").removePrefix("http://"), "UTF-8")
-            bytes = fetchBytes(proxied)
-        }
-        if (bytes == null) return null
+        val bytes = fetchNetwork(url) ?: return null
         val bmp = decodeCapped(bytes) ?: return null
         memory.put(url, bmp)
         runCatching {
-            // نوشتن اتمیک؛ دو دانلود هم‌زمان یک پوستر فایل را نصف‌ونیمه نمی‌کنند
+            val f = diskFile(c, url)
             val tmp = File(f.parentFile,
                 f.name + "." + Thread.currentThread().id + "." + System.nanoTime() + ".tmp")
             try {
                 tmp.writeBytes(bytes)
                 if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
             } finally { tmp.delete() }
-            prune(c)
+            // هرس کش فقط گاهی؛ شمردن همه فایل‌ها بعد از هر پوستر خودش کند بود
+            if (saveCount.incrementAndGet() % 20 == 0) prune(c)
         }
         return bmp
+    }
+
+    /** پیش‌بارگذاری پوسترهای خانه در پس‌زمینه تا اسکرول منتظر شبکه نماند. */
+    fun prefetch(c: Context, urls: List<String>) {
+        urls.map(::normalize).distinct().filter { it.isNotBlank() && memory.get(it) == null }
+            .forEach { url -> load(c, url) }
     }
 
     private fun prune(c: Context) {

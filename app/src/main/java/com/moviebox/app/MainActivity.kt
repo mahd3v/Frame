@@ -988,6 +988,16 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         return
     }
+    // پوسترهای ابتدای هر ردیف با کمی تأخیر پیش‌بارگذاری می‌شوند؛
+    // اول پوسترهای روی صفحه، بعد بقیه برای اسکرول روان.
+    LaunchedEffect(rows) {
+        if (rows.isNotEmpty()) {
+            delay(2500)
+            withContext(Dispatchers.IO) {
+                ImageCache.prefetch(ctx, rows.flatMap { r -> r.second.take(10).map { it.poster } })
+            }
+        }
+    }
     val hero = rows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
