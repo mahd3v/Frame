@@ -80,6 +80,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -1941,7 +1943,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     val cachedSources = remember { FrameCache.loadSources("movie:${movie0.id}") }
     var movie by remember { mutableStateOf(cachedDetail?.first ?: movie0) }
     var sources by remember { mutableStateOf(cachedSources ?: movie0.torrents) }
-    var loading by remember { mutableStateOf(cachedDetail == null && cachedSources == null) }
+    // کش جزئیات بدون لینک مستقیم نباید باکس را «۰ لینک» نشان بدهد؛
+    // تا وقتی منبع‌ها گرفته نشده‌اند وضعیت درست «در حال بررسی» است.
+    var loading by remember { mutableStateOf(
+        cachedSources?.none { it.isDirect } != false &&
+            movie0.torrents.none { it.isDirect }) }
     var msg by remember { mutableStateOf<String?>(null) }
     var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
     fun toggleFav() {
@@ -2188,7 +2194,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var epBoxMode by remember { mutableStateOf<String?>(null) }
     var showAllEpisodes by remember { mutableStateOf(true) }
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
-    var epLoading by remember { mutableStateOf(false) }
+    var epLoading by remember { mutableStateOf(movie0.isTv) }
+    // پیش‌fetch قسمت اول نگه داشته می‌شود تا loadEpisode همان را
+    // منتظر بماند، نه اینکه درخواست دوم پشت قفل جستجو صف بکشد.
+    var prefetchKey by remember { mutableStateOf<String?>(null) }
+    var prefetchJob by remember { mutableStateOf<Deferred<List<Source>>?>(null) }
     var showRecap by remember { mutableStateOf(false) }
     val detailListState = rememberLazyListState()
 
@@ -2198,15 +2208,27 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             val pSeason = if (initialSeason > 0) initialSeason else season
             val pEpisode = if (initialEpisode > 0) initialEpisode else 1
             val pKey = "episode:${movie0.id}:$pSeason:$pEpisode"
-            if (FrameCache.loadSources(pKey) == null) scope.launch(Dispatchers.IO) {
-                try {
-                    val pre = Api.episodeSources(cachedDetail?.first ?: movie0, pSeason, pEpisode,
-                        Prefs.torrentEnabled(ctx)) { partial ->
-                        if (partial.isNotEmpty()) FrameCache.saveSources(pKey, partial)
-                    }
-                    if (pre.isNotEmpty()) FrameCache.saveSources(pKey, pre)
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { /* پیش‌fetch اختیاری است */ }
+            if (FrameCache.loadSources(pKey) == null) {
+                prefetchKey = pKey
+                prefetchJob = scope.async(Dispatchers.IO) {
+                    try {
+                        val pre = Api.episodeSources(cachedDetail?.first ?: movie0, pSeason, pEpisode,
+                            Prefs.torrentEnabled(ctx)) { partial ->
+                            if (partial.isNotEmpty()) {
+                                FrameCache.saveSources(pKey, partial)
+                                scope.launch {
+                                    if (selectedEp?.season == pSeason &&
+                                        selectedEp?.number == pEpisode) {
+                                        epSources = partial; epLoading = false
+                                    }
+                                }
+                            }
+                        }
+                        if (pre.isNotEmpty()) FrameCache.saveSources(pKey, pre)
+                        pre
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { emptyList() }
+                }
             }
         }
         val detailFresh = FrameCache.detailAge(ctx, movie0) < FrameCache.DETAIL_FRESH_MS
@@ -2224,31 +2246,51 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         val eps = CCloud.seriesEpisodes(movie0, season)
                         if (eps.isNotEmpty()) episodes = eps
                         loading = false
+                        if (episodes.isEmpty()) epLoading = false
                         return@withContext
                     }
                 }
-                val (full, ss) = Api.tmdbTvDetail(key, movie0)
+                // جزئیات و قسمت‌ها موازی گرفته می‌شوند؛ قبلاً پشت سر هم
+                // بودند و با فیلترشکن کند، صفحه دقیقه‌ها «در حال بارگذاری» بود.
+                val requestedSeason = season
+                val detailDeferred = async { Api.tmdbTvDetail(key, movie0) }
+                val episodesDeferred = async { Api.tmdbEpisodes(key, movie0, requestedSeason) }
+                val (full, ss) = detailDeferred.await()
                 if (full.imdb.isNotBlank() || full.genres.isNotEmpty() || cachedDetail == null) {
                     movie = full; seasons = ss
                     FrameCache.saveDetail(ctx, full, ss)
                 }
                 if (season !in ss) season = ss.firstOrNull() ?: 1
-                val eps = Api.tmdbEpisodes(key, full, season)
+                var eps = if (season == requestedSeason) episodesDeferred.await()
+                    else Api.tmdbEpisodes(key, full, season)
+                if (eps.isEmpty()) {
+                    // TMDB جواب نداد: فصل/قسمت از منبع دوم بیاید تا باکس‌ها
+                    // و لیست قسمت‌ها خالی و در حال جستجو نمانند.
+                    val css = CCloud.seriesSeasons(full)
+                    if (css.isNotEmpty()) {
+                        seasons = css
+                        if (season !in css) season = css.first()
+                        eps = CCloud.seriesEpisodes(full, season)
+                    }
+                }
                 if (eps.isNotEmpty()) {
                     episodes = eps
                     FrameCache.saveEpisodes(ctx, full, season, eps)
-                }
+                } else epLoading = false
                 loading = false
             }
         } else {
-            val sourcesFresh = cachedSources != null
+            // کش فقط‌تورنت/بدون لینک مستقیم تازه نیست؛ وگرنه تا ۲۰ دقیقه
+            // اصلاً منبع مستقیم پرسیده نمی‌شد و باکس «۰ لینک» می‌ماند.
+            val sourcesFresh = cachedSources?.any { it.isDirect } == true
             if (detailFresh && sourcesFresh) { loading = false; return@LaunchedEffect }
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
                 val torrentOn = Prefs.torrentEnabled(ctx)
                 // لینک‌ها از همان لحظه باز شدن صفحه و موازی با جزئیات گرفته می‌شوند؛
                 // نتیجه هر منبع به محض رسیدن در UI می‌نشیند (partial)
-                val acc = java.util.Collections.synchronizedList(mutableListOf<Source>())
+                val acc = java.util.Collections.synchronizedList(
+                    (cachedSources ?: movie0.torrents).toMutableList())
                 fun pushPartial(part: List<Source>) {
                     if (part.isEmpty()) return
                     val snapshot = synchronized(acc) { acc += part; acc.toList() }
@@ -2257,8 +2299,12 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     FrameCache.saveSources("movie:${movie0.id}", merged)
                 }
                 val detailJob = async {
-                    if (detailFresh && cachedDetail != null) cachedDetail.first
-                    else Api.tmdbDetail(key, movie0)
+                    // کش قدیمی بدون نام اصلی برای مجموعه‌هایی مثل رجب
+                    // (عنوان فارسی در منبع نتیجه ندارد) لینک را خراب می‌کند؛
+                    // حتی اگر تازه باشد، نام اصلی از TMDB گرفته شود.
+                    if (detailFresh && cachedDetail != null &&
+                        cachedDetail.first.originalTitle.isNotBlank()) cachedDetail.first
+                    else Api.tmdbDetail(key, cachedDetail?.first ?: movie0)
                 }
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
                 if (!sourcesFresh) {
@@ -2284,11 +2330,22 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 }
                 if (torrentOn && full.torrents.isNotEmpty()) pushPartial(full.torrents)
                 jobs.forEach { runCatching { it.await() } }
+                val initialInput = cachedDetail?.first ?: movie0
+                if (synchronized(acc) { acc.none { it.isDirect } } &&
+                    (full.title != initialInput.title ||
+                        full.originalTitle != initialInput.originalTitle)) {
+                    // ورودی اول ممکن است نام اصلی نداشته باشد (علاقه‌مندی/کش قدیمی)؛
+                    // با جزئیات کامل TMDB یک بار دیگر منبع مستقیم پرسیده شود.
+                    pushPartial(CCloud.movieSources(full))
+                }
                 loading = false
             }
         }
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { loading = false }
+        catch (e: Exception) {
+            loading = false
+            if (selectedEp == null) epLoading = false
+        }
     }
     fun loadSeason(s: Int) {
         season = s; selectedEp = null; epSources = emptyList(); epBoxMode = null
@@ -2300,6 +2357,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 val fresh = withContext(Dispatchers.IO) {
                     if (Api.iranMode || movie.id.startsWith("cc")) CCloud.seriesEpisodes(movie, s)
                     else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
+                        .ifEmpty { CCloud.seriesEpisodes(movie, s) }
                 }
                 if (fresh.isNotEmpty() && season == s) {
                     episodes = fresh
@@ -2317,45 +2375,53 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         if (cached != null) { epSources = cached; epLoading = false; return }
         epSources = emptyList(); epLoading = true
         scope.launch {
+          val startedAt = System.currentTimeMillis()
           try {
-            val fresh = withContext(Dispatchers.IO) {
-                Api.episodeSources(movie, ep.season, ep.number, Prefs.torrentEnabled(ctx)) { partial ->
-                    // نتیجه هر منبع به محض رسیدن نشان داده شود
-                    scope.launch {
-                        if (selectedEp?.season == ep.season && selectedEp?.number == ep.number &&
-                            partial.isNotEmpty()) { epSources = partial; epLoading = false }
-                    }
-                } }
-            var result = fresh
-            if (result.none { it.isDirect }) {
-                // تلاش خودکار دوم: شکست شبکه لحظه‌ای نباید «۰ لینک» بماند
+            fun onPartial(partial: List<Source>) {
+                scope.launch {
+                    if (selectedEp?.season == ep.season && selectedEp?.number == ep.number &&
+                        partial.isNotEmpty()) { epSources = partial; epLoading = false }
+                }
+            }
+            // اگر پیش‌fetch همین قسمت در راه است، همان منتظر بماند؛
+            // درخواست دوم پشت قفل جستجو صف می‌کشید و وضعیت جستجو
+            // دقیقه‌ها گیر می‌کرد.
+            val joining = if (prefetchKey == key) prefetchJob else null
+            var result = if (joining != null)
+                withTimeoutOrNull(50_000L) { joining.await() } ?: emptyList()
+            else withContext(Dispatchers.IO) {
+                Api.episodeSources(movie, ep.season, ep.number,
+                    Prefs.torrentEnabled(ctx)) { onPartial(it) } }
+            if (result.none { it.isDirect } &&
+                System.currentTimeMillis() - startedAt < 20_000L) {
+                // تلاش خودکار دوم فقط برای شکست سریع/لحظه‌ای؛ اگر تلاش
+                // اول خودش طولانی شده، تکرارش فقط «در حال بررسی» را
+                // دو برابر می‌کند. زدن روی باکس خالی دوباره تلاش می‌کند.
                 result = withContext(Dispatchers.IO) {
                     Api.episodeSources(movie, ep.season, ep.number,
-                        Prefs.torrentEnabled(ctx)) { partial ->
-                        scope.launch {
-                            if (selectedEp?.season == ep.season &&
-                                selectedEp?.number == ep.number && partial.isNotEmpty()) {
-                                epSources = partial; epLoading = false
-                            }
-                        }
-                    }
+                        Prefs.torrentEnabled(ctx), deadlineMs = 25_000L) { onPartial(it) }
                 }
             }
             if (selectedEp?.season == ep.season && selectedEp?.number == ep.number) {
                 epSources = result; epLoading = false
             }
-            FrameCache.saveSources(key, result)
-            // قسمت بعدی هم در پس‌زمینه آماده شود تا با زدنش لود نبیند
+            if (result.isNotEmpty()) FrameCache.saveSources(key, result)
+            // قسمت بعدی در پس‌زمینه و جدا از این بارگذاری آماده شود
             val next = episodes.firstOrNull { it.number == ep.number + 1 }
             if (next != null) {
                 val nKey = "episode:${movie.id}:${next.season}:${next.number}"
-                if (FrameCache.loadSources(nKey) == null) withContext(Dispatchers.IO) {
-                    FrameCache.saveSources(nKey, Api.episodeSources(
-                        movie, next.season, next.number, Prefs.torrentEnabled(ctx)))
+                if (FrameCache.loadSources(nKey) == null) scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        val pre = Api.episodeSources(movie, next.season, next.number,
+                            Prefs.torrentEnabled(ctx))
+                        if (pre.isNotEmpty()) FrameCache.saveSources(nKey, pre)
+                    }
                 }
             }
           } catch (e: CancellationException) { throw e }
           catch (e: Exception) {
+              // وضعیت جستجو در هر خطایی باید تمام شود
+          } finally {
               if (selectedEp?.season == ep.season && selectedEp?.number == ep.number)
                   epLoading = false
           }

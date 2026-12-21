@@ -21,9 +21,9 @@ object CCloud {
     )
     private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
     private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     // کش جلسه: آیدی/نتیجه جستجو و فصل‌ها تا قسمت بعدی دوباره جستجو نشود.
@@ -41,12 +41,13 @@ object CCloud {
      * کند/بسته می‌شد و جستجو+فصل‌ها از مهلت کلی قسمت رد می‌شدند و
      * «۰ لینک» می‌ماند، درحالی‌که لینک‌ها در منبع بودند.
      */
-    private fun get(path: String): String? {
-        // دو دور تلاش: با فیلترشکن دور اول ممکن است همه سرورها تایم‌اوت شوند؛
-        // دور دوم شانس واقعی دوم است و نتیجه خالی را قفل نمی‌کند.
-        repeat(2) { round ->
+    private fun get(path: String, rounds: Int = 1): String? {
+        // پیش‌فرض یک دور مسابقهٔ ۱۲ ثانیه‌ای؛ دور دوم فقط برای فصل‌ها.
+        // قبلاً هر درخواست دو دور ۱۸ ثانیه‌ای بود و جستجو+فصل‌ها روی
+        // گوشی با فیلترشکن دقیقه‌ها در «در حال بررسی» می‌ماند.
+        repeat(rounds) { round ->
             getOnce(path)?.let { return it }
-            if (round == 0) runCatching { Thread.sleep(600) }
+            if (round < rounds - 1) runCatching { Thread.sleep(600) }
         }
         return null
     }
@@ -65,7 +66,7 @@ object CCloud {
                     }
                 } catch (e: Exception) { null }
             }) }
-            val deadline = System.currentTimeMillis() + 18_000L
+            val deadline = System.currentTimeMillis() + 12_000L
             repeat(hosts.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return null
@@ -86,9 +87,11 @@ object CCloud {
     } }.joinToString("")
 
     private fun normTitle(t: String): String {
+        // رقم فارسی/عربی عنوان («رجب ایودیک ۸») با رقم لاتین منبع یکی شود
+        val digitsFixed = asciiDigits(t)
         // همه لهجه‌ها و حروف خاص زبان‌ها (ترکی، سوئدی، آلمانی، فرانسوی و...) به لاتین ساده
         // برگردند تا املای اسم فیلم در هر زبانی با منبع یکی شود و تطابق رد نشود.
-        var folded = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+        var folded = java.text.Normalizer.normalize(digitsFixed.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
         folded = folded
             .replace("ı", "i").replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
@@ -100,78 +103,130 @@ object CCloud {
     // قفل per-key جلوی درخواست تکراری و مسموم شدن کش شکست را می‌گیرد.
     private val searchLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
-    /** جستجو با هر دو عنوان به‌صورت موازی؛ نتیجه کش می‌شود. */
-    private fun search(movie: Movie): JSONObject? {
+    /** جستجو با عنوان‌های کوتاه و کامل؛ نتیجه کش می‌شود. */
+    private fun search(movie: Movie, forceRetry: Boolean = false): JSONObject? {
         val cacheKey = "${movie.id}|${movie.isTv}|${movie.year}|${movie.title}|${movie.originalTitle}"
         synchronized(searchLocks.getOrPut(cacheKey) { Any() }) {
-            return searchLocked(movie, cacheKey)
+            return searchLocked(movie, cacheKey, forceRetry)
         }
     }
 
-    private fun searchLocked(movie: Movie, cacheKey: String): JSONObject? {
-        searchCache[cacheKey]?.let { return it }
-        if (System.currentTimeMillis() - (searchFailAt[cacheKey] ?: 0L) < FAIL_CACHE_MS)
-            return null
-        // نام اصلی بدون لهجه هم پرسیده شود؛ منبع عنوان ترکی را ASCII نگه می‌دارد
-        // (Sevdigim Sensin) و عنوان فارسی TMDB در منبع اصلاً نتیجه ندارد.
-        val asciiOriginal = normTitle(movie.originalTitle)
+    private fun searchLocked(movie: Movie, cacheKey: String,
+                             forceRetry: Boolean = false): JSONObject? {
+        if (!forceRetry) {
+            searchCache[cacheKey]?.let { return it }
+            if (System.currentTimeMillis() - (searchFailAt[cacheKey] ?: 0L) < FAIL_CACHE_MS)
+                return null
+        } else {
+            // تلاش دوم فیلم نباید به کش «پیدا نشد» یا hit بدون لینک قبلی گیر کند
+            searchCache.remove(cacheKey)
+            searchFailAt.remove(cacheKey)
+        }
+        // عنوان اصلی TMDB گاهی زیرعنوان دارد («Recep İvedik 8 - Bölüm 1: Veresiye»)
+        // و منبع با آن هیچ نتیجه‌ای نمی‌دهد، ولی عنوان کوتاه
+        // («Recep Ivedik 8») و عنوان فارسی با رقم لاتین هر دو hit دارند.
+        // اول شکل‌های کوتاه موازی پرسیده می‌شوند؛ شکل کامل فقط پشتیبان است.
+        fun shortTitle(t: String): String =
+            t.split(Regex("\\s+[-–—:]\\s+")).firstOrNull()?.trim().orEmpty()
+        fun asciiTitle(t: String): String = normTitle(t)
             .split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-        val queries = listOf(movie.title, movie.originalTitle, asciiOriginal)
-            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (queries.isEmpty()) return null
+        val shortOriginal = shortTitle(movie.originalTitle)
+        fun cleanQueries(list: List<String>): List<String> {
+            val seen = mutableSetOf<String>()
+            return list.map { it.trim() }.filter { it.isNotBlank() }
+                .filter { seen.add(normTitle(it)) }
+        }
+        val wave1 = cleanQueries(listOf(
+            movie.title, asciiDigits(movie.title),
+            shortOriginal, asciiTitle(shortOriginal),
+        ))
+        val wave2 = cleanQueries(listOf(
+            movie.originalTitle, asciiTitle(movie.originalTitle),
+        )).filter { q -> wave1.none { normTitle(it) == normTitle(q) } }
+        val allQueries = wave1 + wave2
+        if (allQueries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
-        val wantedTitles = queries.map { normTitle(it) }.filter { it.isNotBlank() }.distinct()
+        val wantedTitles = allQueries.map { normTitle(it) }
+            .filter { it.isNotBlank() }.distinct()
         if (wantedTitles.isEmpty()) return null
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(queries.size)
-        val bodies = try {
-            queries.map { query -> pool.submit<String?> {
-                val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
-                get("/api/search/$encoded/$KEY/")
-            } }.map { runCatching { it.get() }.getOrNull() }
-        } finally { pool.shutdown() }
         var best: JSONObject? = null
         var bestScore = -1
-        for ((qi, body) in bodies.withIndex()) {
-            if (body == null) continue
-            val query = queries[qi]
-            val posters = runCatching { JSONObject(body).optJSONArray("posters") }.getOrNull() ?: continue
-            for (i in 0 until posters.length()) {
-                val item = posters.optJSONObject(i) ?: continue
-                if (item.optString("type") != wantedType) continue
-                val title = normTitle(item.optString("title"))
-                var score = 0
-                if (title.isNotBlank()) for (wanted in wantedTitles) {
-                    score = maxOf(score, when {
-                        title == wanted -> 4
-                        title.startsWith(wanted) || wanted.startsWith(title) -> 2
-                        title.contains(wanted) || wanted.contains(title) -> 1
-                        else -> 0
-                    })
+        var allAnswered = true
+        // خروجی: کوئری‌هایی که جواب نگرفتند تا فقط همان‌ها یک بار دیگر
+        // پرسیده شوند، نه همهٔ موج و نه موج دوم کامل.
+        fun consider(queries: List<String>): List<String> {
+            if (queries.isEmpty()) return emptyList()
+            val failed = mutableListOf<String>()
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(queries.size)
+            val bodies = try {
+                queries.map { query -> pool.submit<String?> {
+                    val encoded = URLEncoder.encode(query, "UTF-8").replace("+", "%20")
+                    get("/api/search/$encoded/$KEY/")
+                } }.map { runCatching { it.get() }.getOrNull() }
+            } finally { pool.shutdown() }
+            if (bodies.any { it == null }) allAnswered = false
+            for ((qi, body) in bodies.withIndex()) {
+                if (body == null) { failed += queries[qi]; continue }
+                val query = queries[qi]
+                val posters = runCatching { JSONObject(body).optJSONArray("posters") }
+                    .getOrNull()
+                if (posters == null) { allAnswered = false; failed += query; continue }
+                for (i in 0 until posters.length()) {
+                    val item = posters.optJSONObject(i) ?: continue
+                    if (item.optString("type") != wantedType) continue
+                    val title = normTitle(item.optString("title"))
+                    // «بخش ۲» منتشرنشده نباید لینک بخش ۱ همان مجموعه را بگیرد؛
+                    // نامزد بدون نشانه همان بخش برای part>1 رد می‌شود.
+                    val partNum = Regex("(?:bolum|part|قسمت|بخش)\\s*(\\d+)")
+                        .find(normTitle(movie.originalTitle + " " + movie.title))
+                        ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    if (partNum > 1) {
+                        val candidateText = title + " " +
+                            normTitle(item.optString("description"))
+                        val markers = listOf("bolum $partNum", "part $partNum",
+                            "قسمت $partNum", "بخش $partNum")
+                        if (markers.none { candidateText.contains(it) }) continue
+                    }
+                    var score = 0
+                    if (title.isNotBlank()) for (wanted in wantedTitles) {
+                        score = maxOf(score, when {
+                            title == wanted -> 4
+                            title.startsWith(wanted) || wanted.startsWith(title) -> 2
+                            title.contains(wanted) || wanted.contains(title) -> 1
+                            else -> 0
+                        })
+                    }
+                    if (score == 0) {
+                        val desc = normTitle(item.optString("description"))
+                        if (wantedTitles.any { desc.contains(it) }) score = 2
+                        else if (normTitle(query) == normTitle(movie.originalTitle) ||
+                            normTitle(query) == normTitle(shortOriginal)) score = 1
+                        else continue
+                    }
+                    val year = item.optInt("year").takeIf { it > 0 }
+                        ?: Regex("(?:19|20)\\d{2}")
+                            .find(asciiDigits(item.optString("year")))?.value?.toIntOrNull() ?: 0
+                    if (movie.year > 0 && year > 0) {
+                        val diff = kotlin.math.abs(year - movie.year)
+                        if (diff == 0) score += 3 else if (diff > 3) continue
+                    }
+                    if (score > bestScore) { bestScore = score; best = item }
                 }
-                if (score == 0) {
-                    // نتیجهٔ بی‌ربطِ جستجوی عنوان اصلی نباید از تطابق واقعی
-                    // عنوان جلو بزند؛ فقط آخرین شانس با کمترین امتیاز است.
-                    val desc = normTitle(item.optString("description"))
-                    if (wantedTitles.any { desc.contains(it) }) score = 2
-                    else if (query == movie.originalTitle.trim() ||
-                        normTitle(query) == normTitle(movie.originalTitle)) score = 1
-                    else continue
-                }
-                val year = item.optInt("year").takeIf { it > 0 }
-                    ?: Regex("(?:19|20)\\d{2}")
-                        .find(asciiDigits(item.optString("year")))?.value?.toIntOrNull() ?: 0
-                if (movie.year > 0 && year > 0) {
-                    val diff = kotlin.math.abs(year - movie.year)
-                    if (diff == 0) score += 3 else if (diff > 3) continue
-                }
-                if (score > bestScore) { bestScore = score; best = item }
             }
+            return failed
+        }
+        val failed1 = consider(wave1)
+        if (best == null) {
+            // اگر بخشی از موج اول به‌خاطر شبکه جواب نگرفته، فقط همان‌ها
+            // دوباره پرسیده شوند؛ موج دوم (عنوان کامل) فقط وقتی است که
+            // موج اول کامل جواب داده ولی hit نداشته. سقف جستجو ~۲۴ ثانیه.
+            if (failed1.isNotEmpty()) consider(failed1) else consider(wave2)
         }
         if (best != null) {
             if (searchCache.size > 200) searchCache.clear()
             searchCache[cacheKey] = best
             searchFailAt.remove(cacheKey)
-        } else if (bodies.all { it != null }) {
+        } else if (allAnswered) {
             // فقط «پیدا نشد» واقعی کش شود؛ شکست شبکه (فیلترشکن/تایم‌اوت)
             // نباید دو دقیقه لینک‌های موجود را قفل کند.
             searchFailAt[cacheKey] = System.currentTimeMillis()
@@ -215,7 +270,16 @@ object CCloud {
     }
 
     fun movieSources(movie: Movie): List<Source> = runCatching {
-        val hit = search(movie) ?: return emptyList()
+        val startedAt = System.currentTimeMillis()
+        val first = search(movie)?.let {
+            toSources(it.optJSONArray("sources"), movie.title)
+        }.orEmpty()
+        if (first.isNotEmpty()) return first
+        // تلاش دوم فیلم برای شکست لحظه‌ای شبکه است؛ ولی اگر جستجوی اول
+        // خودش طولانی شده (شبکه مرده/فیلترشکن)، تلاش دوم فقط «در حال
+        // بررسی» را دو برابر می‌کند و نتیجه همان خالی است.
+        if (System.currentTimeMillis() - startedAt > 20_000L) return emptyList()
+        val hit = search(movie, forceRetry = true) ?: return emptyList()
         toSources(hit.optJSONArray("sources"), movie.title)
     }.getOrDefault(emptyList())
 
@@ -262,7 +326,7 @@ object CCloud {
         seasonsCache[id]?.let { return it }
         if (System.currentTimeMillis() - (seasonsFailAt[id] ?: 0L) < FAIL_CACHE_MS)
             return null
-        val body = get("/api/season/by/serie/$id/$KEY/")
+        val body = get("/api/season/by/serie/$id/$KEY/", rounds = 2)
         val parsed = body?.let { runCatching { JSONArray(it) }.getOrNull() }
         if (parsed == null) {
             // شکست شبکه کش نشود تا تلاش بعدی همان لحظه ممکن باشد

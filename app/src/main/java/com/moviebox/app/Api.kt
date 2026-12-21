@@ -410,7 +410,7 @@ object Api {
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos", callTimeoutSec = 15)
             ?: return movie
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return movie
         val genres = mutableListOf<String>()
@@ -656,7 +656,7 @@ object Api {
     fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return show to listOf(1)
         val tid = show.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos", callTimeoutSec = 15)
             ?: return show to listOf(1)
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return show to listOf(1)
         val genres = mutableListOf<String>()
@@ -705,7 +705,7 @@ object Api {
     fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
         val tid = show.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season?api_key=$key&language=fa-IR")
+        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season?api_key=$key&language=fa-IR", callTimeoutSec = 15)
             ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("episodes") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -1161,6 +1161,7 @@ object Api {
 
     fun episodeSources(show: Movie, season: Int, episode: Int,
                        includeTorrent: Boolean = true,
+                       deadlineMs: Long = 45_000L,
                        onPartial: ((List<Source>) -> Unit)? = null): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
         // همه منبع‌ها موازی؛ نتیجه هر منبع به محض رسیدن به UI داده می‌شود (partial)
@@ -1178,11 +1179,10 @@ object Api {
         val acc = mutableListOf<Source>()
         try {
             jobs.forEach { job -> completion.submit(job) }
-            // مهلت کلی فقط برای منبع‌های فرعی است؛ منبع اصلی لینک‌ها
-            // (اولین job) بدون سقف مهلت منتظر می‌ماند تا با فیلترشکن و
-            // سرور کند، نتیجه موجود با «۰ لینک» برنگردد. نتیجه جزئی
-            // هر منبع به محض رسیدن به UI داده می‌شود.
-            val deadline = System.currentTimeMillis() + 90_000L
+            // سقف کلی ۴۵ ثانیه: قبلاً ۹۰ ثانیه بود و با تلاش دوم UI
+            // تا سه دقیقه در «در حال بررسی» می‌ماند؛ نه لینک می‌آمد
+            // نه «۰ لینک». نتیجه جزئی هر منبع به محض رسیدن داده می‌شود.
+            val deadline = System.currentTimeMillis() + deadlineMs
             repeat(jobs.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return@repeat
