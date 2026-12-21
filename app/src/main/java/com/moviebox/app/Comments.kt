@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,18 +55,30 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
     var loaded by remember(movie.id) { mutableStateOf(false) }
     var draft by remember(movie.id) { mutableStateOf("") }
     var spoiler by remember(movie.id) { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var sending by remember(movie.id) { mutableStateOf(false) }
+    var error by remember(movie.id) { mutableStateOf<String?>(null) }
+    var loadError by remember(movie.id) { mutableStateOf<String?>(null) }
+    var loadGen by remember(movie.id) { mutableStateOf(0) }
     var guestName by remember(movie.id) { mutableStateOf("") }
     val loggedIn = Account.isLoggedIn(ctx)
 
     fun reload() {
+        val gen = ++loadGen
+        val forId = tmdbId; val forType = mediaType
         scope.launch {
-            val list = withContext(Dispatchers.IO) {
-                if (tmdbId > 0) Account.fetchComments(ctx, tmdbId, mediaType) else null
-            }
-            comments = list
-            loaded = true
+            try {
+                val list = withContext(Dispatchers.IO) {
+                    if (forId > 0) Account.fetchComments(ctx, forId, forType) else null
+                }
+                if (gen != loadGen) return@launch
+                // خطا همان لحظه در وضعیت محلی می‌نشیند؛ خواندن متغیر سراسری
+                // در ترکیب هم بازترکیب را تضمین نمی‌کند هم خطای عنوان قبلی را نشان می‌دهد.
+                loadError = if (forId > 0) Account.lastCommentsError else null
+                comments = list
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (gen == loadGen) { comments = emptyList(); loadError = "نظرات بارگذاری نشد؛ دوباره تلاش کن." }
+            } finally { if (gen == loadGen) loaded = true }
         }
     }
     LaunchedEffect(movie.id) { reload() }
@@ -86,8 +99,8 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
 
         when {
             !loaded -> Text("در حال بارگذاری نظرات…", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
-            Account.lastCommentsError != null -> Text(
-                Account.lastCommentsError!!,
+            loadError != null -> Text(
+                loadError!!,
                 color = Silver, fontFamily = Vazir, fontSize = 13.sp)
             comments == null -> Text(
                 "بخش نظرات هنوز فعال نشده؛ به‌زودی می‌آید.",
@@ -142,14 +155,28 @@ fun CommentsSection(movie: Movie, requireLogin: () -> Unit) {
                 Button(
                     onClick = {
                         if (draft.isBlank() || sending) return@Button
+                        if (tmdbId <= 0) {
+                            error = "برای این عنوان هنوز امکان ثبت نظر نیست."
+                            return@Button
+                        }
+                        // مقادیر لحظه کلیک ثابت شوند؛ ویرایش متن هنگام ارسال
+                        // نباید متن ارسالی را عوض یا متن تازه را پاک کند.
+                        val sentDraft = draft; val sentSpoiler = spoiler
+                        val sentName = guestName
                         sending = true; error = null
                         scope.launch {
-                            val err = withContext(Dispatchers.IO) {
-                                Account.postComment(ctx, tmdbId, mediaType, draft, spoiler, guestName)
-                            }
-                            sending = false
-                            if (err == null) { draft = ""; spoiler = false; reload() }
-                            else error = err
+                            try {
+                                val err = withContext(Dispatchers.IO) {
+                                    Account.postComment(ctx, tmdbId, mediaType,
+                                        sentDraft, sentSpoiler, sentName)
+                                }
+                                if (err == null) {
+                                    if (draft == sentDraft) draft = ""
+                                    spoiler = false; reload()
+                                } else error = err
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { error = "ارسال نظر ناموفق بود؛ دوباره تلاش کن." }
+                            finally { sending = false }
                         }
                     },
                     shape = RoundedCornerShape(50),
@@ -232,13 +259,14 @@ fun RelatedSection(movie: Movie, open: (Movie) -> Unit) {
     var loading by remember(movie.id) { mutableStateOf(true) }
     LaunchedEffect(movie.id) {
         loading = true
-        related = withContext(Dispatchers.IO) {
-            runCatching {
+        related = try {
+            withContext(Dispatchers.IO) {
                 // قانون محمد: فقط بدون فیلترشکن از کاتالوگ دوم؛ با فیلترشکن از TMDB خودمان.
                 if (Api.iranMode) CCloud.relatedTitles(movie)
                 else Api.relatedTitles(Prefs.tmdbKey(ctx), movie)
-            }.getOrDefault(emptyList())
-        }
+            }.distinctBy { it.id }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { emptyList() }
         loading = false
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {

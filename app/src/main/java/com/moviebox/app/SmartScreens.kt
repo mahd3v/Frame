@@ -27,10 +27,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -38,6 +40,24 @@ import org.json.JSONObject
 // ---------- اجرای جستجوی هوشمند (بدون کلید؛ کلید اختیاری فقط فهم درخواست را بهتر می‌کند) ----------
 
 data class SmartResult(val movie: Movie, val reason: String, val match: Int)
+
+/** خلاصهٔ نمایشی نیت؛ بعد از تغییر نیت با AI/بذر هم باید تازه شود. */
+private fun smartSummary(intent: SmartIntent): String {
+    val parts = mutableListOf<String>()
+    parts += when (intent.type) {
+        SmartType.ANIME -> "انیمه"
+        SmartType.TV -> "سریال"
+        SmartType.MOVIE -> "فیلم"
+        SmartType.ANY -> "فیلم و سریال"
+    }
+    if (intent.genres.isNotEmpty()) parts += intent.genres.joinToString(" و ")
+    if (intent.similarTo.isNotBlank()) parts += "شبیه «${intent.similarTo}»"
+    if (intent.minRating > 0) parts += "امتیاز بالا"
+    if (intent.yearFrom > 0 && intent.yearTo == intent.yearFrom)
+        parts += "سال ${faDigits(intent.yearFrom)}"
+    else if (intent.yearFrom > 0) parts += "جدید"
+    return parts.joinToString(" • ")
+}
 
 /** اگر کاربر کلید Groq وارد کرده باشد، نیت درخواست دقیق‌تر خوانده می‌شود؛ هر خطا = نیت محلی. */
 private fun enhanceIntentWithAi(aiKey: String, query: String, local: SmartIntent): SmartIntent {
@@ -47,29 +67,44 @@ private fun enhanceIntentWithAi(aiKey: String, query: String, local: SmartIntent
         "Genres must be from: ${SMART_GENRES.keys.joinToString(", ")}."
     val reply = Api.groqChat(aiKey, system, query) ?: return local
     return runCatching {
-        val jsonText = reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)
-        val j = JSONObject(jsonText)
-        val type = when (j.optString("type")) {
+        val start = reply.indexOf('{')
+        val end = reply.lastIndexOf('}')
+        if (start < 0 || end <= start) return@runCatching local
+        val j = JSONObject(reply.substring(start, end + 1))
+        val type = when (j.optString("type").trim().lowercase()) {
             "movie" -> SmartType.MOVIE
             "tv" -> SmartType.TV
             "anime" -> SmartType.ANIME
+            "any" -> SmartType.ANY
             else -> local.type
         }
         val genres = mutableListOf<String>()
         val ga = j.optJSONArray("genres")
         if (ga != null) for (i in 0 until ga.length()) {
-            val g = ga.optString(i)
+            val g = ga.optString(i).trim()
             if (g in SMART_GENRES && g !in genres) genres += g
         }
-        local.copy(
+        val mergedGenres = genres.ifEmpty { local.genres }.let {
+            if (type == SmartType.ANIME) (listOf("انیمیشن") + it).distinct() else it
+        }
+        // خروجی مدل قابل اعتماد نیست: زبان/سال/امتیاز نامعتبر وارد کوئری TMDB نشود.
+        val language = j.optString("language").trim().lowercase()
+            .takeIf { it.matches(Regex("[a-z]{2}")) }
+            ?: local.language.ifBlank { if (type == SmartType.ANIME) "ja" else "" }
+        val merged = local.copy(
             type = type,
-            genres = genres.ifEmpty { local.genres },
-            similarTo = j.optString("similarTo").ifBlank { local.similarTo },
-            keywords = j.optString("keywords").ifBlank { local.keywords },
-            yearFrom = j.optInt("yearFrom").takeIf { it > 0 } ?: local.yearFrom,
-            minRating = j.optDouble("minRating").takeIf { it > 0 } ?: local.minRating,
-            language = j.optString("language").ifBlank { local.language },
+            genres = mergedGenres,
+            similarTo = j.optString("similarTo").trim().take(120)
+                .ifBlank { local.similarTo },
+            keywords = j.optString("keywords").trim().take(120)
+                .ifBlank { local.keywords },
+            yearFrom = j.optInt("yearFrom").takeIf { it in 1900..2100 }
+                ?: local.yearFrom,
+            minRating = j.optDouble("minRating")
+                .takeIf { it.isFinite() && it in 0.1..10.0 } ?: local.minRating,
+            language = language,
         )
+        merged.copy(summary = smartSummary(merged))
     }.getOrDefault(local)
 }
 
@@ -106,6 +141,7 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
                 // «مثل فلان انیمه» بدون گفتن کلمهٔ انیمه هم باید انیمه برگرداند
                 intent = intent.copy(type = SmartType.ANIME,
                     genres = (listOf("انیمیشن") + intent.genres).distinct(), language = "ja")
+                intent = intent.copy(summary = smartSummary(intent))
             }
             Api.tmdbRecommendations(tmdbKey, seed).forEach {
                 picks += it to "شبیه «${seed.title}»"
@@ -113,7 +149,7 @@ fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartInt
         }
     }
 
-    if (picks.size < 20) {
+    if (picks.count { matchesSmartIntent(it.first, intent) } < 20) {
         val types = when (intent.type) {
             SmartType.MOVIE -> listOf(false)
             SmartType.TV, SmartType.ANIME -> listOf(true)
@@ -164,7 +200,7 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
 
     fun ask(text: String) {
         val q = text.trim()
-        if (q.isBlank() || loading) return
+        if (q.isBlank()) return
         asked = q; searched = true; loading = true; results = emptyList()
         val myGen = ++gen
         scope.launch {
@@ -267,7 +303,7 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
                     }
                 }
-                items(results) { r ->
+                items(results, key = { "${it.movie.isTv}:${it.movie.id}" }) { r ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
                         .border(1.dp, Color(0xFF26262E), RoundedCornerShape(14.dp))
                         .clickable { open(r.movie) }.padding(10.dp)) {
@@ -278,7 +314,13 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
                             Text(r.movie.title, color = Color.White, fontFamily = Vazir,
                                 fontWeight = FontWeight.Bold, fontSize = 16.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${if (r.movie.isTv) "سریال • " else ""}${faDigits(r.movie.year)}  ★ ${String.format("%.1f", r.movie.rating)}",
+                            Text(listOfNotNull(
+                                if (r.movie.isTv) "سریال" else null,
+                                if (r.movie.year > 0) faDigits(r.movie.year) else null,
+                                if (r.movie.rating.isFinite() && r.movie.rating > 0)
+                                    "★ ${String.format(java.util.Locale.US, "%.1f", r.movie.rating)}"
+                                else null,
+                            ).joinToString(" • "),
                                 color = Silver, fontFamily = Vazir, fontSize = 13.sp)
                             Spacer(Modifier.height(5.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -318,7 +360,7 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
                     unfocusedContainerColor = Color(0xFF141519)))
             Spacer(Modifier.width(9.dp))
             Box(Modifier.size(52.dp).clip(CircleShape).background(Red)
-                .clickable(enabled = !loading) { ask(query) },
+                .clickable { ask(query) },
                 contentAlignment = Alignment.Center) {
                 if (loading) CircularProgressIndicator(
                     Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
@@ -354,45 +396,65 @@ private fun tasteDiscoverParams(intent: SmartIntent, isTv: Boolean): String {
 fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
                          continueList: List<ContinueEntry>) {
     val ctx = LocalContext.current
-    if (!Prefs.aiEnabled(ctx)) return
-    val taste = remember { Prefs.taste(ctx) }
+    // هوک‌ها قبل از هر return مشروط‌اند تا روشن/خاموش شدن AI در همان
+    // ترکیب، جای rememberها را جابه‌جا و کرش نکند. سلیقه هر بار تازه خوانده
+    // می‌شود تا ویرایش در تنظیمات بدون بازسازی صفحه خانه دیده شود.
+    val aiOn = Prefs.aiEnabled(ctx)
+    val taste = Prefs.taste(ctx)
     var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     val seedKey = (favorites.map { it.id } + continueList.map { it.movie.id }).joinToString(",") +
-        "|" + taste.toString()
+        "|" + taste.toString() + "|" + aiOn
 
     LaunchedEffect(seedKey) {
+        if (!aiOn) {
+            picks = emptyList(); loading = false
+            return@LaunchedEffect
+        }
         loading = true
         val seeds = (favorites.map { it to "چون «${it.title}» رو دوست داشتی" } +
             continueList.map { it.movie to "چون «${it.movie.title}» رو می‌بینی" })
             .distinctBy { "${it.first.isTv}:${it.first.id}" }
             .filter { it.first.id.startsWith("tmdb") }
             .take(4)
-        val intents = tasteIntents(taste)
+        // بدون سلیقه و بدون بذر، ردیف نباید ترند عمومی را «پیشنهاد شخصی» جا بزند.
+        if (taste.isEmpty && seeds.isEmpty()) {
+            picks = emptyList(); loading = false
+            return@LaunchedEffect
+        }
+        val intents = if (taste.isEmpty) emptyList() else tasteIntents(taste)
         val found = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 coroutineScope {
                     val fromTaste = intents.map { intent ->
                         async {
-                            val isTv = intent.type != SmartType.MOVIE
-                            Api.tmdbDiscoverParams(Prefs.tmdbKey(ctx), isTv,
-                                tasteDiscoverParams(intent, isTv))
-                                .filter { matchesTasteIntent(it, intent) }
-                                .map { it to tasteReason(it, taste) }
+                            try {
+                                val isTv = intent.type != SmartType.MOVIE
+                                Api.tmdbDiscoverParams(Prefs.tmdbKey(ctx), isTv,
+                                    tasteDiscoverParams(intent, isTv))
+                                    .filter { matchesTasteIntent(it, intent) }
+                                    .map { it to tasteReason(it, taste) }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { emptyList() }
                         }
                     }
                     val fromSeeds = seeds.map { (seed, reason) ->
                         async {
-                            Api.tmdbRecommendations(Prefs.tmdbKey(ctx), seed)
-                                .filter { m -> intents.isEmpty() ||
-                                    intents.any { matchesTasteIntent(m, it) } }
-                                .map { it to reason }
+                            try {
+                                Api.tmdbRecommendations(Prefs.tmdbKey(ctx), seed)
+                                    .filter { m -> intents.isEmpty() ||
+                                        intents.any { matchesTasteIntent(m, it) } }
+                                    .map { it to reason }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { emptyList() }
                         }
                     }
                     (fromTaste + fromSeeds).awaitAll().flatten()
                 }
-            }.getOrDefault(emptyList())
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { emptyList() }
         }
+        if (!isActive) return@LaunchedEffect
         val exclude = (favorites + continueList.map { it.movie })
             .map { "${it.isTv}:${it.id}" }.toSet()
         val deduped = dedupeRecommendations(found, keyOf = { "${it.isTv}:${it.id}" },
@@ -400,12 +462,16 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
         picks = deduped.sortedWith(
             compareByDescending<SmartPick<Movie>> { pick ->
                 val best = intents.maxOfOrNull { smartRelevance(pick.item, it, pick.votes) }
-                    ?: (pick.votes * 10.0 + pick.item.rating)
+                    ?: (pick.votes * 10.0 +
+                        if (pick.item.rating.isFinite()) pick.item.rating else 0.0)
                 best
-            }.thenByDescending { it.item.popularity }).take(18)
+            }.thenByDescending {
+                if (it.item.popularity.isFinite()) it.item.popularity else 0.0
+            }).take(18)
         loading = false
     }
 
+    if (!aiOn) return
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.AutoAwesome, null, tint = Red, modifier = Modifier.size(20.dp))
@@ -423,7 +489,7 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     if (picks.isEmpty()) return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(horizontal = 16.dp)) {
-        items(picks) { pick ->
+        items(picks, key = { "${it.item.isTv}:${it.item.id}" }) { pick ->
             Column(Modifier.width(132.dp).clickable { open(pick.item) }) {
                 NetImage(pick.item.poster,
                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
@@ -445,7 +511,7 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
 private fun isPersianText(t: String): Boolean {
     val fa = t.count { it in '\u0600'..'\u06FF' }
     val en = t.count { it in 'a'..'z' || it in 'A'..'Z' }
-    return fa > 10 && fa > en
+    return fa >= 3 && fa > en
 }
 
 /** ترجمه قابل قبول است؟ فارسی روان و قابل فهم، بدون هشدار سهمیه و بدون لاتین زیاد.
@@ -463,15 +529,24 @@ private fun isAcceptableTranslation(t: String): Boolean {
 @Composable
 fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    var loading by remember { mutableStateOf(true) }
-    var prev by remember { mutableStateOf<Episode?>(null) }
-    var text by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
+    // کلیددار تا خلاصه/عکس قسمت قبلی هنگام تعویض قسمت روی صفحه نماند.
+    var loading by remember(movie.id, selected.season, selected.number) {
+        mutableStateOf(true)
+    }
+    var prev by remember(movie.id, selected.season, selected.number) {
+        mutableStateOf<Episode?>(null)
+    }
+    var text by remember(movie.id, selected.season, selected.number) {
+        mutableStateOf("")
+    }
+    var note by remember(movie.id, selected.season, selected.number) {
+        mutableStateOf("")
+    }
 
     LaunchedEffect(movie.id, selected.season, selected.number) {
         loading = true
         val result = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val key = Prefs.tmdbKey(ctx)
                 var target = previousEpisode(selected.season, selected.number)
                 if (target != null && target.second == -1) {
@@ -479,7 +554,7 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                     val last = prevSeasonEps.maxOfOrNull { it.number } ?: 0
                     target = if (last > 0) target.first to last else null
                 }
-                if (target == null) return@runCatching Triple<Episode?, String, String>(
+                if (target == null) return@withContext Triple<Episode?, String, String>(
                     null, "", "این قسمت اول سریال است؛ قسمت قبلی ندارد.")
                 var ep = Api.tmdbEpisode(key, movie, target.first, target.second, "fa-IR")
                 var overview = ep?.overview.orEmpty()
@@ -501,7 +576,7 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                             langNote = "خلاصه فارسی این قسمت در TMDB نیست؛ متن اصلی آمده است."
                     }
                 }
-                if (overview.isBlank()) return@runCatching Triple(ep, "",
+                if (overview.isBlank()) return@withContext Triple(ep, "",
                     "برای قسمت قبل خلاصه‌ای پیدا نشد.")
                 // کلید اختیاری کاربر: خلاصه کوتاه فارسی؛ در هر خطا متن TMDB می‌ماند.
                 val aiKey = Prefs.aiKey(ctx)
@@ -511,13 +586,14 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                         "از متن داده‌شده خلاصه قسمت قبل را در ۳ تا ۴ جمله کوتاه فارسی بنویس. " +
                         "هیچ کلمه انگلیسی ننویس، مقدمه ننویس، و چیزی فراتر از همین قسمت لو نده."
                     summarized = Api.groqChat(aiKey, prompt, overview)
-                    // اگر خروجی فارسی نبود، یک بار دیگر با دستور صریح‌تر
-                    if (summarized != null && !isPersianText(summarized)) {
+                    // اگر خروجی فارسی روان نبود، یک بار دیگر با دستور صریح‌تر
+                    if (summarized != null && !isAcceptableTranslation(summarized)) {
                         summarized = Api.groqChat(aiKey,
                             "پاسخ را فقط به زبان فارسی بنویس. ترجمه و خلاصه فارسی متن زیر را در ۳ جمله بنویس:",
                             overview)
                     }
-                    if (summarized != null && !isPersianText(summarized)) summarized = null
+                    if (summarized != null && !isAcceptableTranslation(summarized))
+                        summarized = null
                     if (summarized != null) langNote = ""
                 }
                 // بدون کلید هم خلاصه فارسی می‌آید: ترجمه رایگان متن اصلی
@@ -537,8 +613,13 @@ fun RecapDialog(movie: Movie, selected: Episode, onDismiss: () -> Unit) {
                 if (finalText.isBlank())
                     langNote = "خلاصه فارسی این قسمت موجود نیست."
                 Triple(ep, finalText, langNote)
-            }.getOrDefault(Triple(null, "", "خلاصه نیامد؛ اینترنت را چک کن و دوباره بزن."))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Triple<Episode?, String, String>(
+                    null, "", "خلاصه نیامد؛ اینترنت را چک کن و دوباره بزن.")
+            }
         }
+        if (!isActive) return@LaunchedEffect
         prev = result.first
         text = result.second
         note = result.third

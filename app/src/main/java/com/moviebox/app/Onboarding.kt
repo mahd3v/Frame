@@ -12,6 +12,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +29,17 @@ import androidx.compose.ui.unit.sp
 // ---------- آنبوردینگ اولین اجرا + سؤال‌های سلیقه ----------
 
 private data class FeaturePage(val icon: ImageVector, val title: String, val body: String)
+
+/** سلیقهٔ نیمه‌کاره با چرخش گوشی/بازسازی اکتیویتی از دست نرود. */
+private val TasteSaver = listSaver<TasteProfile, String>(
+    save = { listOf(it.genres.joinToString(","), it.types.joinToString(","),
+        it.languages.joinToString(","), it.moods.joinToString(","), it.freshness) },
+    restore = { v ->
+        fun csv(i: Int) = v.getOrElse(i) { "" }.split(",")
+            .map { it.trim() }.filter { it.isNotBlank() }
+        TasteProfile(csv(0), csv(1), csv(2), csv(3), v.getOrElse(4) { "" })
+    },
+)
 
 private val FEATURE_PAGES = listOf(
     FeaturePage(Icons.Filled.PlayCircle, "پخش آنلاین و دانلود",
@@ -47,11 +60,16 @@ private val FEATURE_PAGES = listOf(
 fun OnboardingScreen(onDone: () -> Unit) {
     val ctx = LocalContext.current
     // صفحه‌ها: ۰..۳ معرفی، ۴ پرسش هوش مصنوعی، ۵ سؤال‌های سلیقه
-    var page by remember { mutableStateOf(0) }
-    var taste by remember { mutableStateOf(Prefs.taste(ctx)) }
+    var page by rememberSaveable { mutableStateOf(0) }
+    var taste by rememberSaveable(stateSaver = TasteSaver) {
+        mutableStateOf(Prefs.taste(ctx))
+    }
+    var finished by remember { mutableStateOf(false) }
     val totalPages = FEATURE_PAGES.size + 2
 
     fun finish(aiOn: Boolean) {
+        if (finished) return
+        finished = true
         Prefs.set(ctx, "ai_enabled", if (aiOn) "1" else "0")
         if (aiOn) Prefs.saveTaste(ctx, taste)
         Prefs.set(ctx, "onboarding_done", "1")
@@ -64,7 +82,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
             Text("FRAME", color = Red, fontWeight = FontWeight.Black,
                 fontSize = 24.sp, letterSpacing = 3.sp)
             Spacer(Modifier.weight(1f))
-            if (page < FEATURE_PAGES.size + 1) TextButton(onClick = { finish(false) }) {
+            // «رد کردن» در همهٔ صفحه‌ها هست، از جمله سؤال‌های سلیقه.
+            TextButton(onClick = { finish(false) }) {
                 Text("رد کردن", color = Silver, fontFamily = Vazir, fontWeight = FontWeight.Bold)
             }
         }
@@ -72,8 +91,9 @@ fun OnboardingScreen(onDone: () -> Unit) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 page < FEATURE_PAGES.size -> {
-                    val f = FEATURE_PAGES[page]
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                    val f = FEATURE_PAGES[page.coerceIn(0, FEATURE_PAGES.lastIndex)]
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         Box(Modifier.size(120.dp).clip(CircleShape)
                             .background(Brush.radialGradient(
@@ -91,7 +111,8 @@ fun OnboardingScreen(onDone: () -> Unit) {
                     }
                 }
                 page == FEATURE_PAGES.size -> {
-                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center) {
                         Box(Modifier.size(120.dp).clip(CircleShape)
                             .background(Brush.radialGradient(
@@ -235,8 +256,11 @@ fun TasteQuestions(taste: TasteProfile, onChange: (TasteProfile) -> Unit) {
 @Composable
 fun TasteSettingsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    var aiOn by remember { mutableStateOf(Prefs.aiEnabled(ctx)) }
-    var taste by remember { mutableStateOf(Prefs.taste(ctx)) }
+    var aiOn by rememberSaveable { mutableStateOf(Prefs.aiEnabled(ctx)) }
+    var taste by rememberSaveable(stateSaver = TasteSaver) {
+        mutableStateOf(Prefs.taste(ctx))
+    }
+    var saved by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().background(Color.Black)
         .padding(horizontal = 20.dp, vertical = 14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -269,9 +293,12 @@ fun TasteSettingsScreen(onBack: () -> Unit) {
         }
         Box(Modifier.weight(1f)) { TasteQuestions(taste) { taste = it } }
         Button(onClick = {
-            Prefs.saveTaste(ctx, taste)
-            Prefs.set(ctx, "ai_enabled", if (aiOn) "1" else "0")
-            onBack()
+            if (!saved) {
+                saved = true
+                Prefs.saveTaste(ctx, taste)
+                Prefs.set(ctx, "ai_enabled", if (aiOn) "1" else "0")
+                onBack()
+            }
         }, Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Red)) {
             Text("ذخیره سلیقه", color = Color.White, fontFamily = Vazir,

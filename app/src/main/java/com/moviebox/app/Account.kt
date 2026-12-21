@@ -82,11 +82,13 @@ object Account {
         if (o == null || o.isNull(k)) "" else o.optString(k)
 
     private fun saveSession(c: Context, obj: JSONObject) {
-        Prefs.set(c, "account_token", str(obj, "access_token"))
+        // پاسخ ناقص نباید توکن/آی‌دی سالم قبلی را با مقدار خالی پاک کند
+        str(obj, "access_token").ifBlank { null }
+            ?.let { Prefs.set(c, "account_token", it) }
         str(obj, "refresh_token").ifBlank { null }?.let { Prefs.set(c, "account_refresh", it) }
         val user = obj.optJSONObject("user")
         if (user != null) {
-            Prefs.set(c, "account_uid", str(user, "id"))
+            str(user, "id").ifBlank { null }?.let { Prefs.set(c, "account_uid", it) }
             val meta = user.optJSONObject("user_metadata")
             str(meta, "username").ifBlank { null }?.let { Prefs.set(c, "account_username", it) }
             str(meta, "display_name").ifBlank { null }?.let { Prefs.set(c, "account_name", it) }
@@ -108,9 +110,16 @@ object Account {
                        val createdAt: String)
 
     @Volatile var lastCommentsError: String? = null
+    private val commentsLock = Any()
+    private val ratingLock = Any()
+    private val refreshLock = Any()
 
     /** نظرات یک عنوان؛ null فقط یعنی جدول واقعاً نیست. خطای دیگر در lastCommentsError می‌آید. */
-    fun fetchComments(c: Context, tmdbId: Int, mediaType: String): List<Comment>? {
+    fun fetchComments(c: Context, tmdbId: Int, mediaType: String): List<Comment>? =
+        // خطای سراسری lastCommentsError با دو گرفتن هم‌زمان قاطی نمی‌شود
+        synchronized(commentsLock) { fetchCommentsLocked(c, tmdbId, mediaType) }
+
+    private fun fetchCommentsLocked(c: Context, tmdbId: Int, mediaType: String): List<Comment>? {
         lastCommentsError = null
         val r = request(c, "GET",
             "/rest/v1/comments?tmdb_id=eq.$tmdbId&media_type=eq.$mediaType" +
@@ -139,11 +148,13 @@ object Account {
      */
     fun postComment(c: Context, tmdbId: Int, mediaType: String,
                     body: String, spoiler: Boolean, guestName: String = ""): String? {
+        if (body.isBlank()) return "نظر خالی ثبت نمی‌شود"
+        if (body.trim().length > 2000) return "نظر خیلی طولانی است؛ کوتاه‌ترش کن"
         val logged = isLoggedIn(c)
         val payload = JSONObject()
             .put("tmdb_id", tmdbId).put("media_type", mediaType)
             .put("username", if (logged) username(c).ifBlank { name(c) }
-                 else guestName.trim().ifBlank { "کاربر فریم" })
+                 else guestName.trim().take(40).ifBlank { "کاربر فریم" })
             .put("body", body.trim()).put("spoiler", spoiler)
         if (logged) payload.put("user_id", uid(c))
         else payload.put("user_id", JSONObject.NULL)
@@ -157,14 +168,16 @@ object Account {
     // ---------- امتیاز کاربران (جدول ratings؛ SQL در frame-ratings.sql) ----------
     data class RatingState(val count: Int, val mine: Boolean, val error: String? = null)
 
+    private val deviceLock = Any()
+
     /** شناسه ثابت همین دستگاه برای «هر دستگاه یک رأی»؛ ورود لازم نیست. */
-    fun deviceId(c: Context): String {
+    fun deviceId(c: Context): String = synchronized(deviceLock) {
         var id = Prefs.get(c, "device_id")
         if (id.isBlank()) {
             id = java.util.UUID.randomUUID().toString()
             Prefs.set(c, "device_id", id)
         }
-        return id
+        id
     }
 
     private fun ratingKey(movie: Movie) =
@@ -179,7 +192,10 @@ object Account {
     }
 
     /** تعداد رأی‌های یک عنوان و اینکه این دستگاه رأی داده یا نه. */
-    fun fetchRating(c: Context, movie: Movie): RatingState {
+    fun fetchRating(c: Context, movie: Movie): RatingState =
+        synchronized(ratingLock) { fetchRatingLocked(c, movie) }
+
+    private fun fetchRatingLocked(c: Context, movie: Movie): RatingState {
         val key = java.net.URLEncoder.encode(ratingKey(movie), "UTF-8")
         val r = request(c, "GET",
             "/rest/v1/ratings?title_key=eq.$key&select=device_id&limit=10000", auth = true)
@@ -189,11 +205,22 @@ object Account {
         var mine = false
         for (i in 0 until arr.length())
             if (str(arr.optJSONObject(i), "device_id") == me) mine = true
+        if (!mine && arr.length() >= 10000) {
+            // رأی این دستگاه ممکن است بیرون از سقف فهرست باشد؛ جدا پرسیده می‌شود
+            val ed = java.net.URLEncoder.encode(me, "UTF-8")
+            val mineResp = request(c, "GET",
+                "/rest/v1/ratings?title_key=eq.$key&device_id=eq.$ed&select=device_id&limit=1",
+                auth = true)
+            if (mineResp.ok) mine = (mineResp.arr?.length() ?: 0) > 0
+        }
         return RatingState(arr.length(), mine)
     }
 
     /** رأی دادن؛ رأی دوباره یعنی برداشتن رأی. خروجی وضعیت تازه است. */
-    fun toggleRating(c: Context, movie: Movie, currentlyMine: Boolean): RatingState {
+    fun toggleRating(c: Context, movie: Movie, currentlyMine: Boolean): RatingState =
+        synchronized(ratingLock) { toggleRatingLocked(c, movie, currentlyMine) }
+
+    private fun toggleRatingLocked(c: Context, movie: Movie, currentlyMine: Boolean): RatingState {
         val key = ratingKey(movie); val me = deviceId(c)
         val r = if (currentlyMine) {
             val ek = java.net.URLEncoder.encode(key, "UTF-8")
@@ -202,6 +229,12 @@ object Account {
         } else {
             request(c, "POST", "/rest/v1/ratings",
                 JSONObject().put("title_key", key).put("device_id", me), auth = true)
+        }
+        // حذفِ بدون ردیف برگشتی یعنی سیاست حذف روی سرور نیست و رأی برداشته نشده
+        if (currentlyMine && r.ok && (r.arr?.length() ?: 0) == 0) {
+            val cur = fetchRating(c, movie)
+            return cur.copy(error =
+                "برداشتن رأی روی سرور فعال نشده؛ فایل frame-ratings.sql را در Supabase اجرا کن")
         }
         // رأی تکراری (کلید یکتا) یعنی رأی از قبل هست؛ وضعیت را از سرور بخوان
         if (!r.ok && r.code != 409) {
@@ -226,8 +259,39 @@ object Account {
     fun setRecoveryEmail(c: Context, email: String): String? {
         val e = email.trim().lowercase()
         if (!e.contains("@") || e.endsWith("@frame.app")) return "ایمیل واقعی وارد کن"
-        val r = request(c, "PUT", "/auth/v1/user", JSONObject().put("email", e), auth = true)
+        val r = request(c, "PUT",
+            "/auth/v1/user?redirect_to=frame%3A%2F%2Femail-confirmed",
+            JSONObject().put("email", e), auth = true)
+        // تغییر ایمیل حساب یعنی ورود با username@frame.app دیگر کار نمی‌کند؛
+        // ایمیل روی همین گوشی می‌ماند تا ورود بعدی با همان ایمیل هم ممکن باشد
+        if (r.ok) Prefs.set(c, "recovery_email", e)
         return if (r.ok) null else errorOf(r)
+    }
+
+    /** تأیید ایمیل از دیپ‌لینک frame://email-confirmed: خود تأیید روی سرور
+     *  هنگام کلیک روی لینک ایمیل انجام شده؛ اینجا نشست تازه ذخیره و ایمیل
+     *  واقعی حساب به‌عنوان ایمیل بازیابی ثبت می‌شود. پیام نمایشی برمی‌گردد. */
+    fun confirmEmailDeepLink(c: Context): String? {
+        val errMsg = Prefs.get(c, "pending_email_error")
+        if (errMsg.isNotBlank()) {
+            Prefs.set(c, "pending_email_error", "")
+            return "تأیید ایمیل انجام نشد: $errMsg"
+        }
+        if (Prefs.get(c, "pending_email_confirmed") != "1") return null
+        val access = Prefs.get(c, "pending_email_access")
+        val refresh = Prefs.get(c, "pending_email_refresh")
+        listOf("pending_email_confirmed", "pending_email_access", "pending_email_refresh")
+            .forEach { Prefs.set(c, it, "") }
+        if (access.isNotBlank()) Prefs.set(c, "account_token", access)
+        if (refresh.isNotBlank()) Prefs.set(c, "account_refresh", refresh)
+        // ایمیل واقعی فعلی حساب را از سرور بگیر و ایمیل بازیابی را همان بگذار
+        val r = request(c, "GET", "/auth/v1/user", auth = true)
+        val email = str(r.obj, "email").lowercase()
+        if (email.isNotBlank() && !email.endsWith("@frame.app"))
+            Prefs.set(c, "recovery_email", email)
+        val uidNew = str(r.obj, "id")
+        if (uidNew.isNotBlank()) Prefs.set(c, "account_uid", uidNew)
+        return "ایمیلت تأیید شد؛ از این به بعد لینک بازیابی رمز به همین ایمیل می‌آید"
     }
 
     /** گذاشتن رمز جدید با توکن لینک بازیابی. */
@@ -326,12 +390,21 @@ object Account {
         }
     }
 
-    private fun refreshSession(c: Context): String? {
+    private fun refreshSession(c: Context): String? =
+        // هم‌زمان دو رفرش با یک توکن چرخشی، دومی را باطل و کاربر را بیرون می‌انداخت
+        synchronized(refreshLock) { refreshSessionLocked(c) }
+
+    private fun refreshSessionLocked(c: Context): String? {
         val rt = refreshToken(c)
         if (rt.isBlank()) return "نشست تمام شده؛ دوباره وارد شو"
         val r = request(c, "POST", "/auth/v1/token?grant_type=refresh_token",
             JSONObject().put("refresh_token", rt))
-        if (!r.ok || r.obj == null) { clearSession(c); return errorOf(r) }
+        if (!r.ok || r.obj == null) {
+            // فقط رد شدن واقعی توکن نشست را پاک می‌کند؛ قطعی اینترنت/خطای سرور نه
+            if (r.code == 400 || r.code == 401) clearSession(c)
+            return errorOf(r)
+        }
+        if (str(r.obj, "access_token").isBlank()) return "نشست تازه نیامد؛ دوباره تلاش کن"
         saveSession(c, r.obj!!)
         return null
     }
@@ -345,9 +418,12 @@ object Account {
     }
 
     /** پروفایل را می‌خواند؛ اگر نبود (تریگر SQL نبوده) خودش می‌سازد. */
-    private fun ensureProfile(c: Context, username: String, displayName: String): String? {
+    private fun ensureProfile(c: Context, usernameRaw: String, displayName: String): String? {
         val id = uid(c)
         if (id.isBlank()) return "نشست کامل نشد؛ دوباره وارد شو"
+        // نام کاربری خالی/نامعتبر نباید درج پروفایل را برای همیشه خراب کند
+        val username = normalizeUsername(usernameRaw).takeIf { usernameRe.matches(it) }
+            ?: ("user_" + id.replace("-", "").take(12))
         val get = request(c, "GET",
             "/rest/v1/profiles?id=eq.$id&select=id,username,display_name,avatar", auth = true)
         if (!get.ok) return errorOf(get)
@@ -383,20 +459,44 @@ object Account {
             else "حساب ساخته شد ولی نشست نیامد؛ تأیید ایمیل را در Supabase خاموش کن و وارد شو"
         }
         saveSession(c, obj)
+        Prefs.set(c, "recovery_email", "")
         ensureProfile(c, username, name.trim())?.let { clearSession(c); return it }
         return null
     }
 
+    private fun loginWithEmail(c: Context, email: String, password: String,
+                               profileUsername: String): String? {
+        val r = request(c, "POST", "/auth/v1/token?grant_type=password", JSONObject()
+            .put("email", email).put("password", password))
+        if (!r.ok || r.obj == null) return errorOf(r)
+        if (str(r.obj, "access_token").isBlank()) return "نشست نیامد؛ دوباره تلاش کن"
+        saveSession(c, r.obj!!)
+        // ایمیل بازیابی حساب قبلی روی این حساب نماند؛ ورود با ایمیل واقعی آن را ثبت می‌کند
+        Prefs.set(c, "recovery_email",
+            if (email.endsWith("@frame.app")) "" else email)
+        ensureProfile(c, profileUsername, profileUsername)?.let { return it }
+        return null
+    }
+
     fun login(c: Context, usernameRaw: String, password: String): String? {
+        if (!isConfigured(c)) return errorOf(Resp(0, ""))
+        val input = usernameRaw.trim().lowercase()
+        // بعد از ثبت ایمیل بازیابی، ایمیل حساب عوض شده و ورود با خود ایمیل هم باید کار کند
+        if (input.contains("@")) {
+            if (!input.contains(".")) return "نام کاربری یا ایمیل را درست وارد کن"
+            val prefix = input.substringBefore("@")
+                .filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(20)
+            return loginWithEmail(c, input, password, prefix)
+        }
         val username = normalizeUsername(usernameRaw)
         if (!usernameRe.matches(username)) return "نام کاربری را درست وارد کن"
-        if (!isConfigured(c)) return errorOf(Resp(0, ""))
-        val r = request(c, "POST", "/auth/v1/token?grant_type=password", JSONObject()
-            .put("email", "$username@frame.app").put("password", password))
-        if (!r.ok || r.obj == null) return errorOf(r)
-        saveSession(c, r.obj!!)
-        ensureProfile(c, username, username)?.let { return it }
-        return null
+        val err = loginWithEmail(c, "$username@frame.app", password, username)
+        if (err == "نام کاربری یا رمز عبور اشتباه است") {
+            val recovery = Prefs.get(c, "recovery_email").trim().lowercase()
+            if (recovery.isNotBlank() && recovery != "$username@frame.app")
+                return loginWithEmail(c, recovery, password, username)
+        }
+        return err
     }
 
     fun refreshProfile(c: Context): String? {
@@ -410,41 +510,81 @@ object Account {
         return null
     }
 
-    private fun patchProfile(c: Context, body: JSONObject): String? {
+    private fun patchProfile(c: Context, body: JSONObject, retried: Boolean = false): String? {
+        if (!isLoggedIn(c)) return "اول وارد حسابت شو"
         val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", body, auth = true)
         if (!r.ok) return errorOf(r)
-        r.arr?.optJSONObject(0)?.let { saveProfile(c, it) }
+        val row = r.arr?.optJSONObject(0)
+        if (row == null) {
+            // ردیف پروفایل نیست؛ قبلاً موفقیت دروغین برمی‌گشت و اسم/عکس ذخیره نمی‌شد
+            if (retried) return "پروفایل روی سرور پیدا نشد؛ یک بار خارج و وارد شو"
+            ensureProfile(c, username(c), name(c))?.let { return it }
+            return patchProfile(c, body, retried = true)
+        }
+        saveProfile(c, row)
         return null
     }
     fun updateName(c: Context, name: String): String? =
-        patchProfile(c, JSONObject().put("display_name", name.trim()))
+        if (name.isBlank()) "اسم نمایشی خالی نمی‌شود"
+        else patchProfile(c, JSONObject().put("display_name", name.trim().take(60)))
     fun uploadAvatar(c: Context, dataUrl: String): String? =
-        patchProfile(c, JSONObject().put("avatar", dataUrl))
+        if (dataUrl.isBlank()) "عکس خوانده نشد"
+        else patchProfile(c, JSONObject().put("avatar", dataUrl))
 
     // ---------- همگام‌سازی ----------
-    @Volatile private var syncing = false
-    @Volatile private var lastSyncAt = 0L
+    private val syncLock = Any()
+    private var syncing = false
+    private var pendingSync = false
+    private var lastSyncAt = 0L
     /** بعد از هر تغییر علاقه‌مندی/ادامه تماشا صدا زده می‌شود؛ بی‌صدا و در پس‌زمینه.
-     *  ادامه تماشا هر چند ثانیه ذخیره می‌شود، پس سینک حداکثر هر ۳۰ ثانیه می‌رود. */
+     *  ادامه تماشا هر چند ثانیه ذخیره می‌شود، پس سینک حداکثر هر ۳۰ ثانیه می‌رود؛
+     *  تغییری که وسط سینک یا داخل پنجره ۳۰ ثانیه بیاید، در نوبت بعدی فرستاده می‌شود
+     *  و مثل قبل تا تغییر بعدی روی گوشی نمی‌ماند. */
     fun syncSoon(c: Context) {
-        if (!isLoggedIn(c) || !isConfigured(c) || syncing) return
-        if (System.currentTimeMillis() - lastSyncAt < 30_000) return
-        lastSyncAt = System.currentTimeMillis()
-        syncing = true
+        if (!isLoggedIn(c) || !isConfigured(c)) return
         val app = c.applicationContext
+        synchronized(syncLock) {
+            if (syncing) { pendingSync = true; return }
+            syncing = true
+        }
         Thread {
-            try { push(app) } finally { syncing = false }
+            try {
+                while (true) {
+                    val waitMs = synchronized(syncLock) {
+                        val wait = 30_000L - (System.currentTimeMillis() - lastSyncAt)
+                        if (wait <= 0) {
+                            lastSyncAt = System.currentTimeMillis()
+                            pendingSync = false
+                        }
+                        wait
+                    }
+                    if (waitMs > 0) { Thread.sleep(waitMs); continue }
+                    push(app)
+                    val again = synchronized(syncLock) {
+                        if (pendingSync) { pendingSync = false; true }
+                        else { syncing = false; false }
+                    }
+                    if (!again) break
+                }
+            } catch (t: Throwable) {
+                if (t is InterruptedException) Thread.currentThread().interrupt()
+            } finally {
+                synchronized(syncLock) { syncing = false }
+            }
         }.start()
     }
-    fun push(c: Context): String? {
+    fun push(c: Context): String? = push(c, retried = false)
+
+    private fun push(c: Context, retried: Boolean): String? {
         if (!isLoggedIn(c)) return null
         val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", JSONObject()
             .put("favorites", Library.favoritesJson(c))
             .put("continue_watching", Library.continueJson(c)), auth = true)
         if (!r.ok) return errorOf(r)
-        if ((r.arr?.length() ?: 0) == 0) { // پروفایل نبوده؛ بساز و دوباره بفرست
+        if ((r.arr?.length() ?: 0) == 0) { // پروفایل نبوده؛ بساز و یک بار دوباره بفرست
+            if (retried) return "پروفایل روی سرور پیدا نشد؛ یک بار خارج و وارد شو"
             ensureProfile(c, username(c), name(c))?.let { return it }
-            return push(c)
+            return push(c, retried = true)
         }
         return null
     }
@@ -475,17 +615,50 @@ object Account {
     }
 
     /** عکس انتخابی را کوچک و به data URL تبدیل می‌کند تا در پروفایل ذخیره شود. */
-    fun avatarDataUrl(c: Context, uri: Uri): String? = try {
-        val bmp = c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: return null
+    fun avatarDataUrl(c: Context, uri: Uri): String? { return try {
+        // اول ابعاد خوانده و عکس بزرگ نمونه‌برداری می‌شود؛ دیکد کامل عکس دوربین OOM می‌داد
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        c.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1024) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        var bmp = c.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        // چرخش EXIF عکس دوربین اعمال می‌شود تا آواتار خوابیده ذخیره نشود
+        val rotation = runCatching {
+            c.contentResolver.openInputStream(uri)?.use { input ->
+                when (android.media.ExifInterface(input).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL)) {
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+        if (rotation != 0f) {
+            val matrix = android.graphics.Matrix().apply { postRotate(rotation) }
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            if (rotated !== bmp) bmp.recycle()
+            bmp = rotated
+        }
         val size = 256
         val side = minOf(bmp.width, bmp.height)
+        if (side <= 0) { bmp.recycle(); return null }
         val square = Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
         val scaled = Bitmap.createScaledBitmap(square, size, size, true)
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        if (scaled !== square) scaled.recycle()
+        if (square !== bmp) square.recycle()
+        bmp.recycle()
         "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-    } catch (e: Exception) { null }
+    } catch (e: Exception) { null } }
 
     fun avatarBitmap(c: Context): Bitmap? {
         val a = avatar(c)
@@ -501,6 +674,10 @@ object Account {
 private fun AccountField(value: String, onChange: (String) -> Unit, label: String,
                          password: Boolean = false, ltr: Boolean = false) {
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+        // نام کاربری/ایمیل/کد تلویزیون لاتین‌اند؛ در چیدمان راست‌به‌چپ ترتیبشان به هم می‌ریخت
+        textStyle = androidx.compose.ui.text.TextStyle(
+            textDirection = if (ltr) androidx.compose.ui.text.style.TextDirection.Ltr
+                else androidx.compose.ui.text.style.TextDirection.Content),
         label = { Text(label, fontFamily = Vazir) },
         visualTransformation = if (password) PasswordVisualTransformation()
             else androidx.compose.ui.text.input.VisualTransformation.None,
@@ -611,6 +788,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var recoveryEmail by remember { mutableStateOf("") }
     var showRecoveryEmail by remember { mutableStateOf(false) }
     var resetToken by remember { mutableStateOf(Prefs.get(ctx, "pending_reset_token")) }
+    // برگشت از لینک تأیید ایمیل: نتیجه داخل اپ نشان داده می‌شود
+    LaunchedEffect(Unit) {
+        val m = withContext(Dispatchers.IO) { Account.confirmEmailDeepLink(ctx) }
+        if (m != null) { msg = m; loggedIn = Account.isLoggedIn(ctx) }
+    }
     var newPassword by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf(Account.name(ctx)) }
     var avatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
@@ -1066,6 +1248,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                     confirmDeleteDownloads = false
                     scope.launch {
                         withContext(Dispatchers.IO) {
+                            TorrentStream.stop()
                             Library.downloads(ctx).forEach { e ->
                                 if (e.filePath.isNotBlank())
                                     runCatching { java.io.File(e.filePath).delete() }
@@ -1096,6 +1279,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 AccountField(forgotEmail, { forgotEmail = it }, "ایمیل", ltr = true)
             } },
             confirmButton = { Button(onClick = {
+                if (busy) return@Button
                 busy = true
                 scope.launch {
                     val err = withContext(Dispatchers.IO) { Account.recoverPassword(ctx, forgotEmail) }
@@ -1113,6 +1297,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             title = { Text("رمز جدید", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
             text = { AccountField(newPassword, { newPassword = it }, "رمز عبور جدید", password = true) },
             confirmButton = { Button(onClick = {
+                if (busy) return@Button
                 busy = true
                 scope.launch {
                     val err = withContext(Dispatchers.IO) { Account.resetPassword(ctx, resetToken, newPassword) }
@@ -1139,11 +1324,12 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 AccountField(recoveryEmail, { recoveryEmail = it }, "ایمیل", ltr = true)
             } },
             confirmButton = { Button(onClick = {
+                if (busy) return@Button
                 busy = true
                 scope.launch {
                     val err = withContext(Dispatchers.IO) { Account.setRecoveryEmail(ctx, recoveryEmail) }
                     busy = false; showRecoveryEmail = false
-                    msg = err ?: "ایمیل بازیابی ثبت شد؛ اگر ایمیل تأیید آمد، آن را تأیید کن"
+                    msg = err ?: "ایمیل تأیید برایت ارسال شد؛ روی لینک Confirm بزن تا به فریم برگردی و ایمیلت تأیید شود"
                 }
             }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
                 Text("ثبت ایمیل", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },

@@ -39,8 +39,14 @@ fun <T> mergeFixedHomeRows(
         val freshRow = firstNonEmpty(fresh, title)
         title to if (freshRow.isNotEmpty()) freshRow else firstNonEmpty(cached, title)
     }
-    val extras = fresh
+    val freshExtras = fresh
         .filter { it.first !in fixedOrder && it.second.isNotEmpty() }
+        .distinctBy { it.first }
+    // تازه‌سازی کاملاً خالی (قطع شبکه) نباید ردیف‌های غیرثابت کش‌شده را پاک کند؛
+    // ولی وقتی دادهٔ تازه آمده، ردیف‌های حالت قبلی (مثل YTS) کنار TMDB نمی‌مانند.
+    val extras = if (freshExtras.isNotEmpty() || fixed.any { it.second.isNotEmpty() } &&
+        fresh.any { it.second.isNotEmpty() }) freshExtras
+    else cached.filter { it.first !in fixedOrder && it.second.isNotEmpty() }
         .distinctBy { it.first }
     return fixed + extras
 }

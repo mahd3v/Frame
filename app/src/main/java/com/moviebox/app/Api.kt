@@ -32,8 +32,15 @@ object Prefs {
     private const val DEFAULT_TMDB_KEY = "154af46672b74f4741d136d32601dd91"
     private const val DEFAULT_OPENSUBTITLES_KEY = "6xaODxIaR0LL8DlSsrjYhwvsTHvIqJEJ"
 
-    fun get(c: Context, k: String) = c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
-    fun set(c: Context, k: String, v: String) = c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+    // داده نسخه قدیمی اگر نوعش فرق کند (مثلاً عدد به‌جای رشته) نباید هنگام ورود کرش کند
+    fun get(c: Context, k: String): String = runCatching {
+        c.getSharedPreferences("moviebox", 0).getString(k, "") ?: ""
+    }.getOrDefault("")
+    fun set(c: Context, k: String, v: String) {
+        runCatching {
+            c.getSharedPreferences("moviebox", 0).edit().putString(k, v).apply()
+        }
+    }
 
     // ---------- تنظیمات کاربر ----------
     /** کیفیت پیش‌فرض پخش: auto/480/720/1080/2160 */
@@ -91,7 +98,13 @@ object Prefs {
 
 object Api {
     private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS).build()
+        .readTimeout(30, TimeUnit.SECONDS).callTimeout(60, TimeUnit.SECONDS).build()
+
+    /** optDouble برای فیلد غایب NaN می‌دهد؛ NaN در مرتب‌سازی اول می‌نشیند و «★ NaN» نشان می‌دهد. */
+    private fun JSONObject.finiteDouble(name: String): Double {
+        val v = optDouble(name)
+        return if (v.isFinite()) v else 0.0
+    }
     // کلاینت سریع فقط برای پیدا کردن لینک: منبع کند نباید کاربر را یک دقیقه نگه دارد
     private val fastHttp = OkHttpClient.Builder().connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS).build()
@@ -114,17 +127,26 @@ object Api {
     private val tmdbHosts = listOf("api.themoviedb.org", "api.tmdb.org")
     @Volatile private var tmdbHostIdx = 0
 
-    private fun getOnce(url: String, headers: Map<String, String>): String? = try {
+    private fun getOnce(url: String, headers: Map<String, String>,
+                        callTimeoutSec: Long = 0): String? = try {
         val b = Request.Builder().url(url).header("User-Agent", "Frame/5.2 Android")
         headers.forEach { (k, v) -> b.header(k, v) }
-        http.newCall(b.build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        val client = if (callTimeoutSec > 0)
+            http.newBuilder().callTimeout(callTimeoutSec, TimeUnit.SECONDS).build()
+        else http
+        client.newCall(b.build()).execute().use { r ->
+            if (r.isSuccessful) r.body?.string()?.takeIf { it.isNotBlank() } else null
+        }
     } catch (e: Exception) { null }
 
-    private fun get(url: String, headers: Map<String, String> = emptyMap()): String? {
-        if (!url.contains("api.themoviedb.org")) return getOnce(url, headers)
+    private fun get(url: String, headers: Map<String, String> = emptyMap(),
+                    callTimeoutSec: Long = 0): String? {
+        if (!url.contains("api.themoviedb.org"))
+            return getOnce(url, headers, callTimeoutSec)
         val order = (tmdbHosts.indices).sortedBy { if (it == tmdbHostIdx) 0 else 1 }
         for (i in order) {
-            val body = getOnce(url.replace("api.themoviedb.org", tmdbHosts[i]), headers)
+            val body = getOnce(url.replace("api.themoviedb.org", tmdbHosts[i]),
+                headers, callTimeoutSec)
             if (body != null) { tmdbHostIdx = i; return body }
         }
         return null
@@ -136,12 +158,12 @@ object Api {
      */
     fun catalogHome(): List<Pair<String, List<Movie>>> {
         val urls = listOf(
-            "https://cdn.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
-            "https://fastly.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
-            "https://gcore.jsdelivr.net/gh/mohamadzavare/Frame@beta/catalog/home.json",
+            "https://cdn.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
+            "https://fastly.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
+            "https://gcore.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
         )
         for (url in urls) {
-            val body = get(url) ?: continue
+            val body = get(url, callTimeoutSec = 15) ?: continue
             val rows = runCatching {
                 val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
                 (0 until arr.length()).mapNotNull { i ->
@@ -149,13 +171,15 @@ object Api {
                     val items = row.optJSONArray("items") ?: JSONArray()
                     val movies = (0 until items.length()).mapNotNull { j ->
                         items.optJSONObject(j)?.let { m ->
+                            if (m.optString("id").isBlank() ||
+                                m.optString("title").isBlank()) return@let null
                             Movie(
                                 id = m.optString("id"), title = m.optString("title"),
-                                year = m.optInt("year"), rating = m.optDouble("rating"),
+                                year = m.optInt("year"), rating = m.finiteDouble("rating"),
                                 poster = m.optString("poster"), backdrop = m.optString("backdrop"),
                                 overview = m.optString("overview"), genres = emptyList(),
                                 imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
-                                popularity = m.optDouble("popularity"),
+                                popularity = m.finiteDouble("popularity"),
                                 originalTitle = m.optString("originalTitle"),
                                 genreIds = m.optJSONArray("genreIds")?.let { a ->
                                     (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
@@ -180,16 +204,38 @@ object Api {
     @Volatile var modeProbed: Boolean = false
         private set
 
-    /** سنجش سریع باز شدن TMDB؛ نتیجه در iranMode می‌نشیند. */
+    /** سنجش سریع باز شدن TMDB؛ هر دو دامنه موازی و اولین پاسخ موفق ملاک است. */
     fun probeMode(key: String): Boolean {
-        val ok = key.isNotBlank() && tmdbHosts.any { host ->
-            try {
-                val req = Request.Builder()
-                    .url("https://$host/3/configuration?api_key=$key")
-                    .header("User-Agent", "Frame/5.2 Android").build()
-                fastHttp.newCall(req).execute().use { it.isSuccessful }
-            } catch (e: Exception) { false }
+        if (key.isBlank()) {
+            iranMode = true; modeProbed = true
+            return iranMode
         }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(tmdbHosts.size)
+        val completion = java.util.concurrent.ExecutorCompletionService<Boolean>(pool)
+        var ok = false
+        try {
+            tmdbHosts.forEach { host ->
+                completion.submit(java.util.concurrent.Callable<Boolean> {
+                    try {
+                        val req = Request.Builder()
+                            .url("https://$host/3/configuration?api_key=$key")
+                            .header("User-Agent", "Frame/5.2 Android").build()
+                        fastHttp.newCall(req).execute().use { it.isSuccessful }
+                    } catch (e: Exception) { false }
+                })
+            }
+            val deadline = System.currentTimeMillis() + 7_000L
+            repeat(tmdbHosts.size) {
+                if (ok) return@repeat
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) return@repeat
+                // قطع شدن نخ (InterruptedException) نباید از سنجش شبکه بیرون بزند و اپ را ببندد
+                val future = runCatching {
+                    completion.poll(remaining, TimeUnit.MILLISECONDS)
+                }.getOrNull() ?: return@repeat
+                if (runCatching { future.get() }.getOrDefault(false)) ok = true
+            }
+        } finally { pool.shutdownNow() }
         iranMode = !ok
         modeProbed = true
         return iranMode
@@ -203,13 +249,15 @@ object Api {
     // ---------- YTS (بدون کلید، پیش‌فرض) ----------
     private fun yts(path: String): JSONObject? {
         for (base in ytsBases) {
-            val s = get("$base/$path") ?: continue
-            runCatching { return JSONObject(s) }
+            val s = get("$base/$path", callTimeoutSec = 12) ?: continue
+            val j = runCatching { JSONObject(s) }.getOrNull() ?: continue
+            // JSON معتبر ولی بدون data (خطای خود آینه) نباید جلوی آینهٔ بعدی را بگیرد.
+            if (j.optJSONObject("data") != null) return j
         }
         return null
     }
 
-    private fun parseYtsMovie(m: JSONObject): Movie {
+    private fun parseYtsMovie(m: JSONObject): Movie? {
         val torrents = mutableListOf<Source>()
         val ta = m.optJSONArray("torrents") ?: JSONArray()
         for (i in 0 until ta.length()) {
@@ -224,13 +272,19 @@ object Api {
         }
         val genres = mutableListOf<String>()
         val ga = m.optJSONArray("genres") ?: JSONArray()
-        for (i in 0 until ga.length()) genres += ga.optString(i)
+        for (i in 0 until ga.length())
+            ga.optString(i).takeIf { it.isNotBlank() }?.let { genres += it }
+        val title = m.optString("title_english").ifBlank { m.optString("title") }
+        if (m.optInt("id") <= 0 || title.isBlank()) return null
         return Movie(
-            id = "yts" + m.optInt("id"), title = m.optString("title_english", m.optString("title")),
-            year = m.optInt("year"), rating = m.optDouble("rating"),
-            poster = m.optString("large_cover_image", m.optString("medium_cover_image")),
-            backdrop = m.optString("background_image_original", m.optString("background_image")),
-            overview = m.optString("description_full", m.optString("summary")),
+            id = "yts" + m.optInt("id"), title = title,
+            year = m.optInt("year"), rating = m.finiteDouble("rating"),
+            poster = m.optString("large_cover_image")
+                .ifBlank { m.optString("medium_cover_image") },
+            backdrop = m.optString("background_image_original")
+                .ifBlank { m.optString("background_image") },
+            overview = m.optString("description_full")
+                .ifBlank { m.optString("summary") },
             genres = genres, imdb = m.optString("imdb_code"), runtime = m.optInt("runtime"),
             torrents = torrents,
         )
@@ -260,18 +314,34 @@ object Api {
     }
 
     // ---------- TMDB (کلید پیش‌فرض داخل اپ؛ تنظیمات می‌تواند جایگزینش کند) ----------
-    private fun parseTmdb(m: JSONObject, isTv: Boolean = false): Movie = Movie(
-        id = "tmdb" + m.optInt("id"), title = m.optString("title", m.optString("name")),
-        year = (m.optString("release_date").ifBlank { m.optString("first_air_date") }).take(4).toIntOrNull() ?: 0,
-        rating = m.optDouble("vote_average"),
-        poster = m.optString("poster_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-        backdrop = m.optString("backdrop_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
-        overview = m.optString("overview"), genres = emptyList(), imdb = "", runtime = 0, isTv = isTv,
-        popularity = m.optDouble("popularity"),
-        originalTitle = m.optString("original_title").ifBlank { m.optString("original_name") },
-        genreIds = m.optJSONArray("genre_ids")?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
-        originalLanguage = m.optString("original_language"),
-    )
+    private fun parseTmdb(m: JSONObject, isTv: Boolean = false): Movie? {
+        val title = m.optString("title").ifBlank { m.optString("name") }
+            .ifBlank { m.optString("original_title") }
+            .ifBlank { m.optString("original_name") }
+        if (m.optInt("id") <= 0 || title.isBlank()) return null
+        return Movie(
+            id = "tmdb" + m.optInt("id"), title = title,
+            year = (m.optString("release_date").ifBlank { m.optString("first_air_date") })
+                .take(4).toIntOrNull() ?: 0,
+            rating = m.finiteDouble("vote_average"),
+            poster = m.optString("poster_path").let {
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
+            backdrop = m.optString("backdrop_path").let {
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
+            overview = m.optString("overview"), genres = emptyList(), imdb = "",
+            runtime = 0, isTv = isTv,
+            popularity = m.finiteDouble("popularity"),
+            originalTitle = m.optString("original_title")
+                .ifBlank { m.optString("original_name") },
+            genreIds = m.optJSONArray("genre_ids")?.let { a ->
+                (0 until a.length()).map { a.optInt(it) }.filter { it > 0 }
+            } ?: m.optJSONArray("genres")?.let { a ->
+                (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optInt("id") }
+                    .filter { it > 0 }
+            } ?: emptyList(),
+            originalLanguage = m.optString("original_language"),
+        )
+    }
 
     fun tmdbRow(key: String, path: String): List<Movie> {
         if (key.isBlank()) return emptyList()
@@ -326,7 +396,7 @@ object Api {
             "&language=fa-IR&append_to_response=credits,external_ids,videos") ?: return null
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return null
         if (j.optInt("id") <= 0) return null
-        val stub = parseTmdb(j, isTv)
+        val stub = parseTmdb(j, isTv) ?: return null
         return if (isTv) tmdbTvDetail(key, stub).first else tmdbDetail(key, stub)
     }
 
@@ -340,18 +410,30 @@ object Api {
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos", callTimeoutSec = 15)
             ?: return movie
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return movie
         val genres = mutableListOf<String>()
+        val genreIds = mutableListOf<Int>()
         val ga = j.optJSONArray("genres") ?: JSONArray()
-        for (i in 0 until ga.length()) ga.optJSONObject(i)?.optString("name")?.let { genres += it }
+        for (i in 0 until ga.length()) {
+            val g = ga.optJSONObject(i) ?: continue
+            g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
+            g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
+        }
         val cast = mutableListOf<String>()
         val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
+        for (i in 0 until minOf(10, ca.length()))
+            ca.optJSONObject(i)?.optString("name")
+                ?.takeIf { it.isNotBlank() }?.let { cast += it }
         return movie.copy(
+            title = movie.title.ifBlank { j.optString("title") },
             imdb = j.optString("imdb_id").ifBlank { j.optJSONObject("external_ids")?.optString("imdb_id") ?: "" }, runtime = j.optInt("runtime"), genres = genres, cast = cast,
             overview = j.optString("overview").ifBlank { movie.overview }, trailer = trailerKey(j),
+            originalTitle = movie.originalTitle.ifBlank { j.optString("original_title") },
+            genreIds = movie.genreIds.ifEmpty { genreIds },
+            originalLanguage = movie.originalLanguage
+                .ifBlank { j.optString("original_language") },
         )
     }
 
@@ -362,8 +444,8 @@ object Api {
         val out = mutableListOf<Source>()
         for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
-            val hash = t.optString("info_hash")
-            if (hash.isBlank() || hash.all { it == '0' }) continue
+            val hash = t.optString("info_hash").trim()
+            if (hash.length < 32 || hash.all { it == '0' }) continue
             val name = t.optString("name")
             val quality = qualityFrom(name) ?: "SD"
             out += Source(
@@ -399,6 +481,8 @@ object Api {
             val a = arr.optJSONObject(i)?.optJSONObject("attributes") ?: continue
             val files = a.optJSONArray("files") ?: continue
             val f0 = files.optJSONObject(0) ?: continue
+            if (f0.optInt("file_id") <= 0) continue
+            if (a.optString("language") !in listOf("fa", "en")) continue
             out += Subtitle(
                 id = a.optString("subtitle_id"), lang = a.optString("language"),
                 name = f0.optString("file_name", a.optString("release")),
@@ -421,13 +505,19 @@ object Api {
                 if (!r.isSuccessful) return null
                 JSONObject(r.body?.string() ?: return null).optString("link")
             }
-            if (link.isBlank()) return null
+            if (!link.startsWith("http://") && !link.startsWith("https://")) return null
             val bytes = http.newCall(Request.Builder().url(link).build()).execute().use { r ->
                 if (!r.isSuccessful) return null
-                r.body?.bytes() ?: return null
+                val body = r.body ?: return null
+                if (body.contentLength() > 10 * 1024 * 1024) return null
+                body.bytes().takeIf { it.isNotEmpty() && it.size <= 10 * 1024 * 1024 }
+                    ?: return null
             }
-            dir.mkdirs()
-            File(dir, "sub-${sub.id}.srt").apply { writeBytes(bytes) }
+            if (!dir.exists() && !dir.mkdirs()) return null
+            // شناسه از سرور می‌آید؛ نباید بتواند مسیر فایل را از پوشه بیرون ببرد.
+            val safeId = sub.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                .ifBlank { sub.fileId.toString() }
+            File(dir, "sub-$safeId.srt").apply { writeBytes(bytes) }
         } catch (e: Exception) { null }
     }
 
@@ -492,10 +582,13 @@ object Api {
                 overview = old.overview.ifBlank { m.overview },
                 popularity = maxOf(old.popularity, m.popularity),
                 originalTitle = old.originalTitle.ifBlank { m.originalTitle },
+                genreIds = old.genreIds.ifEmpty { m.genreIds },
+                originalLanguage = old.originalLanguage.ifBlank { m.originalLanguage },
             )
         }
         val nq = normTitle(q)
         fun score(m: Movie): Int {
+            if (nq.isBlank()) return 1
             val titles = listOf(m.title, m.originalTitle).map(::normTitle).filter { it.isNotBlank() }
             return when {
                 titles.any { it == nq } -> 4
@@ -521,7 +614,7 @@ object Api {
         val arr = j.optJSONArray(if (isTv) "tv_results" else "movie_results")
             ?: j.optJSONArray(if (isTv) "movie_results" else "tv_results") ?: return null
         val o = arr.optJSONObject(0) ?: return null
-        return parseTmdb(o, isTv).copy(imdb = imdb)
+        return parseTmdb(o, isTv)?.copy(imdb = imdb)
     }
 
     /** جستجو در کاتالوگ منبع فارسی (دوبله/زیرنویس)؛ نتیجه‌ها با TMDB تطبیق داده می‌شوند */
@@ -533,7 +626,7 @@ object Api {
         val metas = try {
             listOf("movie" to "persian-streams-movies", "series" to "persian-streams-series")
                 .map { (type, cid) -> pool.submit<List<Movie>> {
-                    val body = get("$base/catalog/$type/$cid/search=$enc.json") ?: return@submit emptyList()
+                    val body = getFast("$base/catalog/$type/$cid/search=$enc.json") ?: return@submit emptyList()
                     val arr = runCatching { JSONObject(body).optJSONArray("metas") }.getOrNull()
                         ?: return@submit emptyList()
                     (0 until minOf(8, arr.length())).mapNotNull { i ->
@@ -543,6 +636,7 @@ object Api {
                         val name = o.optString("name")
                         // فقط نتیجه‌های مرتبط با عبارت جستجو
                         val nq = normTitle(q); val nn = normTitle(name)
+                        if (nq.isBlank() || nn.isBlank()) return@mapNotNull null
                         if (!nn.contains(nq) && !nq.split(" ").all { nn.contains(it) }) return@mapNotNull null
                         tmdbFindByImdb(key, imdb, type == "series") ?: Movie(
                             id = "imdb$imdb", title = name,
@@ -562,15 +656,22 @@ object Api {
     fun tmdbTvDetail(key: String, show: Movie): Pair<Movie, List<Int>> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return show to listOf(1)
         val tid = show.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=$key&language=fa-IR&append_to_response=credits,external_ids,videos", callTimeoutSec = 15)
             ?: return show to listOf(1)
         val j = runCatching { JSONObject(s) }.getOrNull() ?: return show to listOf(1)
         val genres = mutableListOf<String>()
+        val genreIds = mutableListOf<Int>()
         val ga = j.optJSONArray("genres") ?: JSONArray()
-        for (i in 0 until ga.length()) ga.optJSONObject(i)?.optString("name")?.let { genres += it }
+        for (i in 0 until ga.length()) {
+            val g = ga.optJSONObject(i) ?: continue
+            g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
+            g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
+        }
         val cast = mutableListOf<String>()
         val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length())) ca.optJSONObject(i)?.optString("name")?.let { cast += it }
+        for (i in 0 until minOf(10, ca.length()))
+            ca.optJSONObject(i)?.optString("name")
+                ?.takeIf { it.isNotBlank() }?.let { cast += it }
         val seasons = mutableListOf<Int>()
         val sa = j.optJSONArray("seasons") ?: JSONArray()
         for (i in 0 until sa.length()) {
@@ -578,8 +679,16 @@ object Api {
             if (n > 0) seasons += n
         }
         val imdb = j.optJSONObject("external_ids")?.optString("imdb_id") ?: ""
-        return show.copy(imdb = imdb, genres = genres, cast = cast,
-            overview = j.optString("overview").ifBlank { show.overview }, trailer = trailerKey(j)) to seasons.ifEmpty { listOf(1) }
+        return show.copy(
+            title = show.title.ifBlank { j.optString("name") },
+            imdb = imdb, genres = genres, cast = cast,
+            overview = j.optString("overview").ifBlank { show.overview },
+            trailer = trailerKey(j),
+            originalTitle = show.originalTitle.ifBlank { j.optString("original_name") },
+            genreIds = show.genreIds.ifEmpty { genreIds },
+            originalLanguage = show.originalLanguage
+                .ifBlank { j.optString("original_language") },
+        ) to seasons.distinct().sorted().ifEmpty { listOf(1) }
     }
 
     /** آخرین قسمت پخش‌شده سریال (فصل، قسمت) برای اعلان قسمت جدید */
@@ -596,7 +705,7 @@ object Api {
     fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
         val tid = show.id.removePrefix("tmdb")
-        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season?api_key=$key&language=fa-IR")
+        val s = get("https://api.themoviedb.org/3/tv/$tid/season/$season?api_key=$key&language=fa-IR", callTimeoutSec = 15)
             ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("episodes") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -604,7 +713,7 @@ object Api {
                 Episode(season, e.optInt("episode_number"), e.optString("name"),
                     e.optString("overview"),
                     e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-                    e.optDouble("vote_average"))
+                    e.finiteDouble("vote_average"))
             }
         }
     }
@@ -647,9 +756,15 @@ object Api {
             .filter { it.length >= 3 }.distinct()
         val baseNorms = bases.map(::normTitle).filter { it.isNotBlank() }.distinct()
         val found = LinkedHashMap<String, Movie>()
-        for (base in bases) {
-            val results = if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
-            results.forEach { found.putIfAbsent(it.id, it) }
+        if (bases.isNotEmpty()) {
+            val pool = java.util.concurrent.Executors
+                .newFixedThreadPool(bases.size.coerceAtLeast(1))
+            try {
+                bases.map { base -> pool.submit<List<Movie>> {
+                    if (movie.isTv) tmdbSearchTv(key, base) else tmdbSearch(key, base)
+                } }.flatMap { runCatching { it.get() }.getOrDefault(emptyList()) }
+                    .forEach { found.putIfAbsent(it.id, it) }
+            } finally { pool.shutdown() }
         }
         found.values
             .filter { it.id != movie.id && it.poster.isNotBlank() }
@@ -701,7 +816,7 @@ object Api {
         return Episode(season, e.optInt("episode_number"), e.optString("name"),
             e.optString("overview"),
             e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-            e.optDouble("vote_average"))
+            e.finiteDouble("vote_average"))
     }
 
     /**
@@ -715,7 +830,24 @@ object Api {
         // تکه‌بندی روی جمله‌ها تا سقف حدود ۴۵۰ نویسه برای هر درخواست
         val chunks = mutableListOf<String>()
         var cur = StringBuilder()
-        for (part in clean.split(Regex("(?<=[.!?؟])\\s+"))) {
+        // جملهٔ بلندِ بدون نقطه هم باید تکه شود، وگرنه درخواست ترجمه رد می‌شود.
+        val parts = clean.split(Regex("(?<=[.!?؟])\\s+")).flatMap { sentence ->
+            if (sentence.length <= 450) listOf(sentence)
+            else {
+                val pieces = mutableListOf<String>()
+                var piece = StringBuilder()
+                for (word in sentence.split(" ")) {
+                    if (piece.length + word.length > 450 && piece.isNotEmpty()) {
+                        pieces += piece.toString(); piece = StringBuilder()
+                    }
+                    if (piece.isNotEmpty()) piece.append(' ')
+                    piece.append(word)
+                }
+                if (piece.isNotEmpty()) pieces += piece.toString()
+                pieces
+            }
+        }
+        for (part in parts) {
             if (cur.length + part.length > 450 && cur.isNotEmpty()) {
                 chunks += cur.toString(); cur = StringBuilder()
             }
@@ -851,10 +983,13 @@ object Api {
                 if (t.optString("season").toIntOrNull() != season) continue
                 if (t.optString("episode").toIntOrNull() != episode) continue
                 val name = t.optString("filename")
+                val hash = t.optString("hash").trim()
+                val magnetUrl = t.optString("magnet_url").trim()
+                if (magnetUrl.isBlank() && hash.length < 32) continue
                 val quality = qualityFrom(name) ?: "SD"
                 out += Source(name, quality, humanSize(t.optLong("size_bytes")),
                     t.optInt("seeds"), t.optInt("peers"),
-                    t.optString("magnet_url").ifBlank { magnet(t.optString("hash"), name) }, "EZTV")
+                    magnetUrl.ifBlank { magnet(hash, name) }, "EZTV")
             }
             if (out.isNotEmpty()) break
         }
@@ -874,7 +1009,7 @@ object Api {
      * فقط اگر هیچ‌کدام کیفیت صریح نداشت، 4K/UHD مستقل حساب می‌شود.
      */
     private fun explicitQuality(text: String): String? =
-        Regex("""(?i)(?<![0-9])(2160|1440|1080|720|576|480|360)p(?![0-9])""")
+        Regex("""(?i)(?<![0-9])(2160|1440|1080|720|576|480|360)p(?:\d{2,3})?(?![0-9])""")
             .find(text)?.groupValues?.get(1)?.let { "${it}p" }
 
     private fun standalone4k(text: String): Boolean {
@@ -912,19 +1047,21 @@ object Api {
         .thenByDescending { it.seeds }
 
     /**
-     * حذف تکراری‌ها: لینک یکسان (بدون کوئری امضاشده)، هش تورنت یکسان، یا
+     * حذف تکراری‌ها: لینک کاملاً یکسان (کوئری می‌تواند شناسهٔ فایل/قسمت باشد)،
+     * هش تورنت یکسان، یا
      * همان فایل با کیفیت و حجم یکسان از آینه‌های مختلف فقط یک بار می‌ماند.
      * حجم‌های متفاوتِ یک کیفیت نسخه‌های متفاوت‌اند و می‌مانند.
      */
     fun cleanSources(list: List<Source>): List<Source> {
         fun identity(src: Source): String {
             if (src.url.isNotBlank())
-                return "url:" + src.url.substringBefore("?").substringBefore("#").lowercase()
+                return "url:" + src.url.trim()
             val hash = Regex("""(?i)btih:([a-z0-9]+)""").find(src.magnet)?.groupValues?.get(1)
             return "magnet:" + (hash?.lowercase() ?: src.magnet.substringBefore("&dn").lowercase())
         }
         fun fileKey(src: Source): String {
-            val file = src.name.lowercase().replace(Regex("""[^a-z0-9]+"""), "")
+            val file = src.name.lowercase()
+                .replace(Regex("""[^a-z0-9\u0600-\u06FF]+"""), "")
             val size = sizeBytes(src.size)
             return if (file.isNotBlank() && size != Long.MAX_VALUE)
                 "file:${src.isDirect}:${src.quality}:$size:$file" else identity(src)
@@ -940,16 +1077,24 @@ object Api {
         val s = getFast("$base/stream/$type/$id.json") ?: return emptyList()
         val arr = runCatching { JSONObject(s).optJSONArray("streams") }.getOrNull() ?: return emptyList()
         var taken = 0
-        for (i in 0 until arr.length()) {
+        for (i in 0 until minOf(arr.length(), 300)) {
             if (taken >= 40) break
             val st = arr.optJSONObject(i) ?: continue
-            val url = st.optString("url")
-            val hash = st.optString("infoHash")
+            var url = st.optString("url").trim()
+            val hash = st.optString("infoHash").trim()
             // ورودی‌های externalUrl (مثل دونیت) منبع پخش نیستند
             if (st.optString("externalUrl").isNotBlank() && url.isBlank() && hash.isBlank()) continue
             if (url.isBlank() && hash.isBlank()) continue
             // لینک‌های جعلی/پیامی بعضی منبع‌ها (data: یا ویدیوی ورود) منبع پخش نیستند
             if (url.startsWith("data:") || url.contains("signin.mp4")) continue
+            // لینک مگنت، پخش مستقیم نیست؛ به مسیر تورنت برود.
+            val magnetUrl = url.takeIf { it.startsWith("magnet:", true) }
+            if (magnetUrl != null) url = ""
+            else if (url.isNotBlank() && !url.startsWith("http://") &&
+                !url.startsWith("https://")) {
+                if (hash.isBlank()) continue
+                url = ""
+            }
             val name = st.optString("name").replace("\n", " ")
             val title = st.optString("title")
             val description = st.optString("description")
@@ -979,7 +1124,8 @@ object Api {
             out += Source(
                 name = hintFile.ifBlank { firstLine }.ifBlank { name },
                 quality = quality, size = size, seeds = seeds, peers = 0,
-                magnet = if (hash.isNotBlank()) magnet(hash, firstLine.ifBlank { name }) else "",
+                magnet = magnetUrl
+                    ?: if (hash.isNotBlank()) magnet(hash, firstLine.ifBlank { name }) else "",
                 provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
             )
             taken++
@@ -991,6 +1137,7 @@ object Api {
                        includeTorrent: Boolean = true,
                        onPartial: ((List<Source>) -> Unit)? = null): List<Source> {
         if (imdb.isBlank()) return emptyList()
+        if (isTv && (season < 1 || episode < 1)) return emptyList()
         val id = if (isTv) "$imdb:$season:$episode" else imdb
         val type = if (isTv) "series" else "movie"
         // تورنت خاموش: فقط دو منبع مستقیم ایرانی؛ همه موازی و بدون retry تا کندترین منبع گلوگاه نشود
@@ -1004,8 +1151,8 @@ object Api {
                 val part = runCatching { completion.take().get() }.getOrDefault(emptyList())
                 if (part.isNotEmpty()) {
                     acc += part
-                    onPartial?.invoke(cleanSources(
-                        if (includeTorrent) acc else acc.filter { it.isDirect }))
+                    runCatching { onPartial?.invoke(cleanSources(
+                        if (includeTorrent) acc else acc.filter { it.isDirect })) }
                 }
             }
         } finally { pool.shutdown() }
@@ -1014,6 +1161,7 @@ object Api {
 
     fun episodeSources(show: Movie, season: Int, episode: Int,
                        includeTorrent: Boolean = true,
+                       deadlineMs: Long = 45_000L,
                        onPartial: ((List<Source>) -> Unit)? = null): List<Source> {
         val tag = "S%02dE%02d".format(season, episode)
         // همه منبع‌ها موازی؛ نتیجه هر منبع به محض رسیدن به UI داده می‌شود (partial)
@@ -1025,19 +1173,28 @@ object Api {
             jobs += { eztv(show.imdb, season, episode) }
             jobs += { apibay("${show.title} $tag") }
         }
+        if (season < 1 || episode < 1) return emptyList()
         val pool = java.util.concurrent.Executors.newFixedThreadPool(jobs.size)
         val completion = java.util.concurrent.ExecutorCompletionService<List<Source>>(pool)
         val acc = mutableListOf<Source>()
         try {
             jobs.forEach { job -> completion.submit(job) }
+            // سقف کلی ۴۵ ثانیه: قبلاً ۹۰ ثانیه بود و با تلاش دوم UI
+            // تا سه دقیقه در «در حال بررسی» می‌ماند؛ نه لینک می‌آمد
+            // نه «۰ لینک». نتیجه جزئی هر منبع به محض رسیدن داده می‌شود.
+            val deadline = System.currentTimeMillis() + deadlineMs
             repeat(jobs.size) {
-                val part = runCatching { completion.take().get() }.getOrDefault(emptyList())
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) return@repeat
+                val future = completion.poll(remaining,
+                    java.util.concurrent.TimeUnit.MILLISECONDS) ?: return@repeat
+                val part = runCatching { future.get() }.getOrDefault(emptyList())
                 if (part.isNotEmpty()) {
                     acc += part
-                    onPartial?.invoke(cleanSources(acc).take(60))
+                    runCatching { onPartial?.invoke(cleanSources(acc).take(60)) }
                 }
             }
-        } finally { pool.shutdown() }
+        } finally { pool.shutdownNow() }
         return cleanSources(acc).take(60)
     }
 
@@ -1047,7 +1204,10 @@ object Api {
     /** نرمال‌سازی تگ: v2.2 / V2.2 / v.2.2 / 2.2.0 -> 2.2 */
     fun normalizeVersion(tag: String): String =
         tag.trim().removePrefix("v").removePrefix("V").removePrefix(".")
-            .split(".").map { it.filter { c -> c.isDigit() }.ifBlank { "0" }.toInt() }
+            .split(".").map {
+                it.filter { c -> c.isDigit() }.ifBlank { "0" }
+                    .toIntOrNull() ?: Int.MAX_VALUE
+            }
             .dropLastWhile { it == 0 }.ifEmpty { listOf(0) }.joinToString(".")
 
     /** مثبت اگر a جدیدتر از b باشد. */
@@ -1075,6 +1235,7 @@ object Api {
             val name = a.optString("name")
             if (!name.endsWith(".apk", true)) continue
             if (a.optString("state") != "uploaded") continue
+            if (!a.optString("browser_download_url").startsWith("https://")) continue
             val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name)
             // Frame-vX.Y.apk بر بقیه مقدم است؛ بین هم‌نوع‌ها بزرگ‌ترین فایل
             if (best == null || (name.startsWith("Frame-", true) && !best!!.assetName.startsWith("Frame-", true)) ||
@@ -1103,11 +1264,20 @@ object Api {
         val part = File(dest.parentFile, dest.name + ".part")
         dest.parentFile?.mkdirs()
         if (expectedSize > 0 && part.length() > expectedSize) part.delete()
+        // فایل کاملِ جلسهٔ قبل باید مستقیم نصب شود، نه اینکه خطا برگردد.
+        if (expectedSize > 0 && part.length() == expectedSize) {
+            val moved = runCatching {
+                dest.delete()
+                if (part.renameTo(dest)) true
+                else { part.copyTo(dest, overwrite = true); part.delete(); true }
+            }.getOrDefault(false)
+            if (moved) return null
+        }
         var lastError = "خطای نامشخص"
         for (attempt in 1..4) {
             try {
                 val have = if (part.exists()) part.length() else 0L
-                if (expectedSize > 0 && have == expectedSize) break
+                var contentTotal = 0L
                 val b = Request.Builder().url(url)
                     .header("User-Agent", "Frame/5.2 Android")
                     .header("Cache-Control", "no-cache")
@@ -1126,30 +1296,35 @@ object Api {
                         body.contentLength() > 0 -> done + body.contentLength()
                         else -> 0L
                     }
+                    contentTotal = total
                     body.byteStream().use { input ->
                         java.io.FileOutputStream(part, append).use { out ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
                                 val n = input.read(buf); if (n < 0) break
                                 out.write(buf, 0, n); done += n
-                                onProgress(done, total)
+                                runCatching { onProgress(done, total) }
                             }
                             out.flush()
                         }
                     }
                 }
                 val got = if (part.exists()) part.length() else 0L
-                if (expectedSize <= 0 || got == expectedSize) {
+                // حتی بدون حجم موردانتظار، قطع شدن وسط بدنهٔ پاسخ نباید
+                // فایل ناقص را «موفق» جا بزند.
+                val effectiveExpected =
+                    if (expectedSize > 0) expectedSize else contentTotal
+                if (effectiveExpected <= 0 || got == effectiveExpected) {
                     if (got == 0L) { lastError = "فایل دانلودشده خالی است" }
                     else {
                         dest.delete()
                         if (part.renameTo(dest)) return null
                         part.copyTo(dest, overwrite = true); part.delete(); return null
                     }
-                } else if (got > expectedSize) {
+                } else if (got > effectiveExpected) {
                     part.delete(); lastError = "حجم فایل با نسخه گیت‌هاب نمی‌خواند؛ از نو دانلود می‌شود"
                 } else {
-                    lastError = "اتصال وسط دانلود قطع شد (${got / 1048576} از ${expectedSize / 1048576} مگابایت آمده)"
+                    lastError = "اتصال وسط دانلود قطع شد (${got / 1048576} از ${effectiveExpected / 1048576} مگابایت آمده)"
                 }
             } catch (e: Exception) {
                 lastError = when (e) {

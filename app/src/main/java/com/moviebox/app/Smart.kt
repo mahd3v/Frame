@@ -78,13 +78,46 @@ private val STOP_WORDS = setOf(
     "جدید", "تازه", "امتیاز", "بالا", "بهترین", "شاهکار", "محبوب", "معروف",
 )
 
-/** نرمال‌سازی فارسی: ی/ک عربی، ارقام فارسی و نیم‌فاصله‌های اضافه. */
+/** نرمال‌سازی فارسی: ی/ک عربی، ارقام فارسی/عربی و فاصله‌های اضافه. */
 fun normalizeFa(text: String): String = text
-    .replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه')
-    .map { c -> if (c in '۰'..'۹') '0' + (c - '۰') else c }
+    .replace('ي', 'ی').replace('ك', 'ک').replace('ة', 'ه').replace('ى', 'ی')
+    .replace('٫', '.')
+    .map { c -> when {
+        c in '۰'..'۹' -> '0' + (c - '۰')
+        c in '٠'..'٩' -> '0' + (c - '٠')
+        else -> c
+    } }
     .joinToString("")
     .replace(Regex("\\s+"), " ")
     .trim()
+
+private val FA_SUFFIXES = setOf(
+    "", "ها", "های", "هایی", "ش", "شان", "مون", "تون", "ی", "ای", "ه",
+    "ترین", "تر", "ام", "ات", "اش", "مان", "تان", "م", "ت",
+)
+
+private fun faTokens(text: String): List<String> = text
+    .replace('\u200c', ' ')
+    .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+    .trim().split(" ").filter { it.isNotBlank() }
+
+private fun faTokenMatches(token: String, keyword: String): Boolean =
+    token == keyword ||
+        (token.startsWith(keyword) && token.removePrefix(keyword) in FA_SUFFIXES)
+
+/**
+ * تطابق واژه‌ای، نه زیررشته‌ای: «جن» داخل «جنایی» نباید ژانر ترسناک بسازد و
+ * «ترکی» داخل «ترکیبی» نباید زبان ترکی شود؛ ولی پسوندهای رایج («اکشنش»،
+ * «فیلم‌ها»، «امتیازش بالا») همچنان شناخته می‌شوند.
+ */
+private fun containsFaKeyword(text: String, keyword: String): Boolean {
+    val tokens = faTokens(text)
+    val wanted = faTokens(keyword)
+    if (wanted.isEmpty() || wanted.size > tokens.size) return false
+    return (0..tokens.size - wanted.size).any { start ->
+        wanted.indices.all { faTokenMatches(tokens[start + it], wanted[it]) }
+    }
+}
 
 private fun extractSimilarTo(q: String): String {
     val m = Regex("""(?:مثل|شبیه|مانند)\s+(.+)""").find(q) ?: return ""
@@ -93,9 +126,11 @@ private fun extractSimilarTo(q: String): String {
     val tails = listOf(
         "میخوام", "می‌خوام", "معرفی کن", "پیشنهاد بده", "پیشنهاد کن", "باشه",
         "اکشنش زیاد", "اکشن زیاد", "داستان قوی", "داستانش قوی",
+        " که ", " و اکشن", " اکشنش", " داستانش",
     )
     for (tail in tails) {
         val idx = rest.indexOf(tail)
+        if (idx == 0) return ""
         if (idx > 0) rest = rest.substring(0, idx)
     }
     return rest.trim().trim('«', '»', '"', '\'', '،', ',')
@@ -103,31 +138,56 @@ private fun extractSimilarTo(q: String): String {
 
 fun parseSmartIntent(raw: String, currentYear: Int = 2026): SmartIntent {
     val q = normalizeFa(raw)
-    val lower = q.lowercase()
+    val wantsMovie = containsFaKeyword(q, "فیلم")
+    val wantsTv = containsFaKeyword(q, "سریال")
     val type = when {
-        "انیمه" in q -> SmartType.ANIME
-        "سریال" in q -> SmartType.TV
-        "فیلم" in q -> SmartType.MOVIE
+        containsFaKeyword(q, "انیمه") -> SmartType.ANIME
+        wantsMovie && wantsTv -> SmartType.ANY
+        wantsTv -> SmartType.TV
+        wantsMovie -> SmartType.MOVIE
         else -> SmartType.ANY
     }
     val genres = mutableListOf<String>()
     for ((genre, words) in GENRE_KEYWORDS) {
-        if (words.any { it in q } && genre !in genres) genres += genre
+        if (words.any { containsFaKeyword(q, it) } && genre !in genres) genres += genre
     }
     if (type == SmartType.ANIME && "انیمیشن" !in genres) genres.add(0, "انیمیشن")
 
-    val language = LANGUAGE_KEYWORDS.entries.firstOrNull { it.key in q }?.value
-        ?: if (type == SmartType.ANIME) "ja" else ""
+    // اگر چند زبان گفته شده، آن که زودتر در جمله آمده ملاک است، نه ترتیب جدول.
+    val language = LANGUAGE_KEYWORDS.entries
+        .filter { containsFaKeyword(q, it.key) }
+        .minByOrNull { q.indexOf(it.key).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE }
+        ?.value ?: if (type == SmartType.ANIME) "ja" else ""
 
     var yearFrom = 0
     var yearTo = 0
-    Regex("""(19|20)\d{2}""").find(q)?.value?.toIntOrNull()?.let { yearFrom = it; yearTo = it }
-    if (yearFrom == 0 && ("جدید" in q || "تازه" in q)) yearFrom = currentYear - 2
-    if ("کلاسیک" in q) yearTo = 1980
+    val years = Regex("""(?<!\d)(?:19|20)\d{2}(?!\d)""").findAll(q)
+        .mapNotNull { it.value.toIntOrNull() }.toList()
+    when {
+        years.size >= 2 -> { yearFrom = years.min(); yearTo = years.max() }
+        years.size == 1 -> when {
+            containsFaKeyword(q, "بعد از") || containsFaKeyword(q, "از سال") ->
+                yearFrom = years[0]
+            containsFaKeyword(q, "قبل از") || containsFaKeyword(q, "تا سال") ->
+                yearTo = years[0]
+            else -> { yearFrom = years[0]; yearTo = years[0] }
+        }
+    }
+    val classic = containsFaKeyword(q, "کلاسیک")
+    if (classic && years.isEmpty()) {
+        // «جدید و کلاسیک» بازهٔ ناممکن نمی‌سازد؛ کلاسیک صریح بر جدید مقدم است.
+        yearFrom = 0; yearTo = 1980
+    } else if (years.isEmpty() &&
+        (containsFaKeyword(q, "جدید") || containsFaKeyword(q, "تازه"))) {
+        yearFrom = currentYear - 2
+    }
 
-    val minRating = when {
-        "شاهکار" in q || "بهترین" in q -> 8.0
-        "امتیاز بالا" in q || "امتیازش بالا" in q -> 7.5
+    val explicitRating = Regex("""امتیاز(?:ش)?\s*(?:بالای|بیشتر از|حداقل|از)?\s*([0-9](?:\.[0-9])?)""")
+        .find(q)?.groupValues?.get(1)?.toDoubleOrNull()
+        ?.takeIf { it in 1.0..10.0 }
+    val minRating = explicitRating ?: when {
+        containsFaKeyword(q, "شاهکار") || containsFaKeyword(q, "بهترین") -> 8.0
+        containsFaKeyword(q, "امتیاز بالا") -> 7.5
         else -> 0.0
     }
 
@@ -135,11 +195,12 @@ fun parseSmartIntent(raw: String, currentYear: Int = 2026): SmartIntent {
 
     // کلمات باقی‌مانده برای جستجوی داستانی (وقتی اسم عنوان را نمی‌داند)
     val genreWords = GENRE_KEYWORDS.values.flatten().toSet() + SMART_GENRES.keys
-    val keywords = if (similarTo.isNotBlank()) "" else q
-        .replace(Regex("[«»\"'،,.!?؟:؛]"), " ")
-        .split(" ")
-        .filter { it.length > 2 && it !in STOP_WORDS && it !in genreWords &&
-            it !in LANGUAGE_KEYWORDS.keys && !it.all { c -> c.isDigit() } }
+    val keywords = if (similarTo.isNotBlank()) "" else faTokens(q)
+        .filter { token -> token.length > 2 &&
+            STOP_WORDS.none { faTokenMatches(token, it) } &&
+            genreWords.none { containsFaKeyword(token, it) } &&
+            LANGUAGE_KEYWORDS.keys.none { containsFaKeyword(token, it) } &&
+            !token.all { c -> c.isDigit() } }
         .joinToString(" ")
 
     val parts = mutableListOf<String>()
@@ -152,8 +213,15 @@ fun parseSmartIntent(raw: String, currentYear: Int = 2026): SmartIntent {
     if (genres.isNotEmpty()) parts += genres.joinToString(" و ")
     if (similarTo.isNotBlank()) parts += "شبیه «$similarTo»"
     if (minRating > 0) parts += "امتیاز بالا"
-    if (yearFrom > 0 && yearTo == yearFrom) parts += "سال ${faDigits(yearFrom)}"
-    else if (yearFrom > 0) parts += "جدید"
+    when {
+        yearFrom > 0 && yearTo > yearFrom ->
+            parts += "سال ${faDigits(yearFrom)} تا ${faDigits(yearTo)}"
+        yearFrom > 0 && yearTo == yearFrom -> parts += "سال ${faDigits(yearFrom)}"
+        yearFrom > 0 && yearFrom < currentYear - 2 -> parts += "از سال ${faDigits(yearFrom)}"
+        yearFrom > 0 -> parts += "جدید"
+        yearTo > 0 && classic -> parts += "کلاسیک‌ها"
+        yearTo > 0 -> parts += "تا سال ${faDigits(yearTo)}"
+    }
 
     return SmartIntent(
         type = type, genres = genres, similarTo = similarTo, keywords = keywords,
@@ -164,7 +232,8 @@ fun parseSmartIntent(raw: String, currentYear: Int = 2026): SmartIntent {
 
 /** درصد تطابق نمایشی بر اساس رتبه در نتیجه‌ها و امتیاز عنوان. */
 fun smartMatchPercent(index: Int, rating: Double): Int {
-    val base = 97 - index * 2 + ((rating - 7.0) * 2).toInt()
+    val safeRating = if (rating.isFinite()) rating else 0.0
+    val base = 97 - index * 2 + ((safeRating - 7.0) * 2).toInt()
     return base.coerceIn(68, 99)
 }
 
@@ -188,11 +257,12 @@ fun <T> dedupeRecommendations(
         byKey[key] = if (old == null) SmartPick(item, reason, 1)
                      else old.copy(votes = old.votes + 1)
     }
-    return byKey.values.sortedByDescending { it.votes }.take(limit)
+    return byKey.values.sortedByDescending { it.votes }.take(limit.coerceAtLeast(0))
 }
 
 /** قسمت قبلی برای خلاصه: (فصل، قسمت) یا null برای قسمت اول فصل اول. */
 fun previousEpisode(season: Int, episode: Int, prevSeasonLastEpisode: Int = 0): Pair<Int, Int>? = when {
+    season < 1 || episode < 1 -> null
     episode > 1 -> season to episode - 1
     season > 1 && prevSeasonLastEpisode > 0 -> (season - 1) to prevSeasonLastEpisode
     season > 1 -> (season - 1) to -1 // قسمت آخر فصل قبل هنوز معلوم نیست؛ از TMDB گرفته می‌شود
@@ -218,7 +288,8 @@ fun matchesSmartIntent(movie: Movie, intent: SmartIntent): Boolean {
     }
     if (intent.language.isNotBlank() && movie.originalLanguage.isNotBlank() &&
         movie.originalLanguage != intent.language) return false
-    if (intent.minRating > 0 && movie.rating in 0.1..intent.minRating - 0.5) return false
+    if (intent.minRating > 0 && (!movie.rating.isFinite() ||
+            movie.rating in 0.1..intent.minRating - 0.5)) return false
     if (intent.yearFrom > 0 && movie.year in 1 until intent.yearFrom) return false
     if (intent.yearTo > 0 && movie.year > intent.yearTo) return false
     return true
@@ -226,7 +297,7 @@ fun matchesSmartIntent(movie: Movie, intent: SmartIntent): Boolean {
 
 /** امتیاز ربط برای مرتب‌سازی: پیشنهاد چندبذری و ژانر مشترک بالاتر از محبوبیت خام. */
 fun smartRelevance(movie: Movie, intent: SmartIntent, votes: Int): Double {
-    var score = votes * 10.0 + movie.rating
+    var score = votes * 10.0 + if (movie.rating.isFinite()) movie.rating else 0.0
     for (g in intent.genres) {
         val ids = SMART_GENRES[g] ?: continue
         val wanted = if (movie.isTv) ids.second else ids.first
@@ -247,7 +318,7 @@ data class TasteProfile(
     val freshness: String = "",                 // new / classic / any
 ) {
     val isEmpty get() = genres.isEmpty() && types.isEmpty() &&
-        languages.isEmpty() && moods.isEmpty()
+        languages.isEmpty() && moods.isEmpty() && freshness.isBlank()
 }
 
 /** حال‌وهوا -> ژانرهای معادل در SMART_GENRES */
@@ -269,30 +340,41 @@ fun tasteGenres(taste: TasteProfile): List<String> =
  */
 fun tasteIntents(taste: TasteProfile, currentYear: Int = 2026): List<SmartIntent> {
     val genres = tasteGenres(taste)
-    val types = taste.types.ifEmpty { listOf("فیلم", "سریال") }
+    val knownTypes = taste.types.distinct()
+        .filter { it == "فیلم" || it == "سریال" || it == "انیمه" }
+    val types = knownTypes.ifEmpty { listOf("فیلم", "سریال") }
     val yearFrom = if (taste.freshness == "new") currentYear - 3 else 0
     val yearTo = if (taste.freshness == "classic") 2000 else 0
-    val out = mutableListOf<SmartIntent>()
-    for (t in types) {
+    val validLangs = taste.languages.distinct()
+        .filter { it.matches(Regex("[a-z]{2}")) }
+    val perType = types.map { t ->
         val type = when (t) {
             "فیلم" -> SmartType.MOVIE
             "سریال" -> SmartType.TV
-            "انیمه" -> SmartType.ANIME
-            else -> SmartType.ANY
+            else -> SmartType.ANIME
         }
         val langs = when {
             type == SmartType.ANIME -> listOf("ja")
-            taste.languages.isNotEmpty() -> taste.languages
+            validLangs.isNotEmpty() -> validLangs
             else -> listOf("")
         }
-        for (lang in langs) {
+        langs.map { lang ->
             val g = if (type == SmartType.ANIME)
                 (listOf("انیمیشن") + genres).distinct() else genres
-            out += SmartIntent(type = type, genres = g, language = lang,
+            SmartIntent(type = type, genres = g, language = lang,
                 yearFrom = yearFrom, yearTo = yearTo, summary = "سلیقه تو")
         }
     }
-    return out.take(6)
+    // نوبتی از هر نوع بردار تا سقف ۶، نوع آخر (مثلاً انیمه) را کامل حذف نکند.
+    val out = mutableListOf<SmartIntent>()
+    var idx = 0
+    while (out.size < 6 && perType.any { idx < it.size }) {
+        for (list in perType) {
+            if (idx < list.size && out.size < 6) out += list[idx]
+        }
+        idx++
+    }
+    return out
 }
 
 /**
@@ -329,7 +411,8 @@ fun tasteReason(movie: Movie, taste: TasteProfile): String {
     }
     return when {
         shared.isNotEmpty() -> "چون ${shared.take(2).joinToString(" و ")} دوست داری"
-        taste.moods.isNotEmpty() -> "مطابق حال‌وهوای ${taste.moods.first()}"
+        taste.moods.any { it.isNotBlank() } ->
+            "مطابق حال‌وهوای ${taste.moods.first { it.isNotBlank() }}"
         else -> "بر اساس سلیقه‌ات"
     }
 }
