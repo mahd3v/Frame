@@ -2326,10 +2326,25 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             partial.isNotEmpty()) { epSources = partial; epLoading = false }
                     }
                 } }
-            if (selectedEp?.season == ep.season && selectedEp?.number == ep.number) {
-                epSources = fresh; epLoading = false
+            var result = fresh
+            if (result.none { it.isDirect }) {
+                // تلاش خودکار دوم: شکست شبکه لحظه‌ای نباید «۰ لینک» بماند
+                result = withContext(Dispatchers.IO) {
+                    Api.episodeSources(movie, ep.season, ep.number,
+                        Prefs.torrentEnabled(ctx)) { partial ->
+                        scope.launch {
+                            if (selectedEp?.season == ep.season &&
+                                selectedEp?.number == ep.number && partial.isNotEmpty()) {
+                                epSources = partial; epLoading = false
+                            }
+                        }
+                    }
+                }
             }
-            FrameCache.saveSources(key, fresh)
+            if (selectedEp?.season == ep.season && selectedEp?.number == ep.number) {
+                epSources = result; epLoading = false
+            }
+            FrameCache.saveSources(key, result)
             // قسمت بعدی هم در پس‌زمینه آماده شود تا با زدنش لود نبیند
             val next = episodes.firstOrNull { it.number == ep.number + 1 }
             if (next != null) {
@@ -2507,7 +2522,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         .clip(RoundedCornerShape(50))
                         .background(Brush.verticalGradient(
                             listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
-                        .clickable { epBoxMode = if (epBoxMode == "play") null else "play" }
+                        .clickable { epBoxMode = if (epBoxMode == "play") null else "play"; if (!epLoading && epSources.none { it.isDirect }) selectedEp?.let { loadEpisode(it) } }
                         .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
@@ -2528,7 +2543,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     Box(Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(50))
                         .background(Color(0xFF232323))
                         .border(1.dp, Color(0xFF383838), RoundedCornerShape(50))
-                        .clickable { epBoxMode = if (epBoxMode == "download") null else "download" }
+                        .clickable { epBoxMode = if (epBoxMode == "download") null else "download"; if (!epLoading && epSources.none { it.isDirect }) selectedEp?.let { loadEpisode(it) } }
                         .padding(horizontal = 22.dp), contentAlignment = Alignment.CenterStart) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Download, null, tint = Color.White,

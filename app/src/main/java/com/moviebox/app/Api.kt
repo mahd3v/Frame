@@ -1178,9 +1178,11 @@ object Api {
         val acc = mutableListOf<Source>()
         try {
             jobs.forEach { job -> completion.submit(job) }
-            // مهلت کلی: کندترین منبع نباید لودینگ قسمت را بی‌نهایت نگه دارد؛
-            // هرچه تا آن موقع رسیده برگردانده می‌شود.
-            val deadline = System.currentTimeMillis() + 30_000L
+            // مهلت کلی فقط برای منبع‌های فرعی است؛ منبع اصلی لینک‌ها
+            // (اولین job) بدون سقف مهلت منتظر می‌ماند تا با فیلترشکن و
+            // سرور کند، نتیجه موجود با «۰ لینک» برنگردد. نتیجه جزئی
+            // هر منبع به محض رسیدن به UI داده می‌شود.
+            val deadline = System.currentTimeMillis() + 90_000L
             repeat(jobs.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return@repeat

@@ -21,9 +21,9 @@ object CCloud {
     )
     private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
     private val http = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
 
     // کش جلسه: آیدی/نتیجه جستجو و فصل‌ها تا قسمت بعدی دوباره جستجو نشود.
@@ -42,6 +42,16 @@ object CCloud {
      * «۰ لینک» می‌ماند، درحالی‌که لینک‌ها در منبع بودند.
      */
     private fun get(path: String): String? {
+        // دو دور تلاش: با فیلترشکن دور اول ممکن است همه سرورها تایم‌اوت شوند؛
+        // دور دوم شانس واقعی دوم است و نتیجه خالی را قفل نمی‌کند.
+        repeat(2) { round ->
+            getOnce(path)?.let { return it }
+            if (round == 0) runCatching { Thread.sleep(600) }
+        }
+        return null
+    }
+
+    private fun getOnce(path: String): String? {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(hosts.size)
         val completion = java.util.concurrent.ExecutorCompletionService<String?>(pool)
         try {
@@ -55,7 +65,7 @@ object CCloud {
                     }
                 } catch (e: Exception) { null }
             }) }
-            val deadline = System.currentTimeMillis() + 12_000L
+            val deadline = System.currentTimeMillis() + 18_000L
             repeat(hosts.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return null
@@ -161,7 +171,7 @@ object CCloud {
             if (searchCache.size > 200) searchCache.clear()
             searchCache[cacheKey] = best
             searchFailAt.remove(cacheKey)
-        } else if (bodies.any { it != null }) {
+        } else if (bodies.all { it != null }) {
             // فقط «پیدا نشد» واقعی کش شود؛ شکست شبکه (فیلترشکن/تایم‌اوت)
             // نباید دو دقیقه لینک‌های موجود را قفل کند.
             searchFailAt[cacheKey] = System.currentTimeMillis()
