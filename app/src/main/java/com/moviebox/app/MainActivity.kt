@@ -620,20 +620,19 @@ fun SplashScreen() {
                     },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically) {
-                    // قوس ملایم لوگو: حروف کناری پایین‌تر و کمی بلندتر، حرف وسط بالاتر
+                    // قوس ملایم لوگو: حروف کناری پایین‌تر، حرف وسط بالاتر؛ اندازه همه حروف یکسان
                     val arcY = listOf(16f, 6f, 0f, 6f, 16f)
-                    val arcScaleY = listOf(1.08f, 1.02f, 0.97f, 1.02f, 1.08f)
                     val arcRotation = listOf(-2.5f, -1.2f, 0f, 1.2f, 2.5f)
                     "FRAME".forEachIndexed { i, ch ->
                         val lp = ((p - i * 0.045f) / 0.34f).coerceIn(0f, 1f)
                         val eased = FastOutSlowInEasing.transform(lp)
                         Text(
                             ch.toString(), color = Red, fontWeight = FontWeight.Black,
-                            fontSize = 66.sp, letterSpacing = 1.sp,
+                            fontSize = 66.sp, letterSpacing = 0.sp,
                             modifier = Modifier.graphicsLayer {
                                 val sc = 0.72f + 0.28f * eased
                                 scaleX = sc
-                                scaleY = sc * arcScaleY[i]
+                                scaleY = sc
                                 alpha = eased
                                 translationY = arcY[i] + (1f - eased) * 18f
                                 rotationZ = arcRotation[i] * eased
@@ -886,7 +885,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("FRAME", color = Red, fontWeight = FontWeight.Black, fontSize = 27.sp,
-                    letterSpacing = 3.sp)
+                    letterSpacing = 1.sp)
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(4.dp)).background(Red)
