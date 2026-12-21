@@ -508,7 +508,7 @@ object CCloud {
             .filter { seen.add(it.id + it.isTv) }
     }
 
-    /** ردیف‌های خانه در حالت بدون فیلترشکن، موازی از کاتالوگ منبع دوم. */
+    /** ردیف‌های خانه از کاتالوگ منبع دوم؛ فقط پشتیبان وقتی کاتالوگ خودمان نیامد. */
     fun catalogHome(): List<Pair<String, List<Movie>>> {
         val specs = listOf(
             Triple("جدیدترین فیلم‌ها", "/api/movie/by/filtres/0/created/0/$KEY", false),

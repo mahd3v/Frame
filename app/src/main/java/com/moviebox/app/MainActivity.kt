@@ -844,7 +844,10 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // کش هم اول روی چیدمان ثابت نشانده می‌شود؛ اگر کش قدیمی انیمه نداشته باشد،
     // جای ثابت انیمه از همان اول هست و با تازه‌سازی پر می‌شود.
     var rows by remember {
-        mutableStateOf(cached?.rows?.let { mergeFixedHomeRows(it, it) } ?: emptyList())
+        // کش قدیمی حالت بدون فیلترشکن (کاتالوگ منبع دوم، note="iran") دیگر
+        // نشان داده نمی‌شود؛ خانه آن حالت فقط کاتالوگ خودمان است.
+        val usable = cached?.takeIf { !Api.iranMode || it.note == "iran-catalog" }
+        mutableStateOf(usable?.rows?.let { mergeFixedHomeRows(it, it) } ?: emptyList())
     }
     var loading by remember { mutableStateOf(rows.isEmpty()) }
     var reloading by remember { mutableStateOf(false) }
@@ -870,7 +873,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         // زدن «تلاش دوباره» (reloadTick) همیشه تازه‌سازی را اجباری می‌کند.
         if (reloadTick == 0 && cached != null &&
             // کش حالت دیگر (با/بدون فیلترشکن) تازه حساب نمی‌شود
-            cached.note == (if (Api.iranMode) "iran" else "tmdb") &&
+            cached.note == (if (Api.iranMode) "iran-catalog" else "tmdb") &&
             cached.rows.any { it.first == ANIME_ROW_TITLE && it.second.isNotEmpty() } &&
             System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
             loading = false; return@LaunchedEffect
@@ -883,12 +886,25 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         try {
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
-                // حالت بدون فیلترشکن: خانه از کاتالوگ منبع دوم می‌آید
+                // حالت بدون فیلترشکن: خانه از کاتالوگ خودمان می‌آید
+                // (آروان، بعد jsDelivr، در آخر داخلی اپ)؛ نه کاتالوگ منبع دوم.
                 if (Api.iranMode) {
-                    val iranRows = CCloud.catalogHome()
-                    if (iranRows.any { it.second.isNotEmpty() }) {
-                        rows = iranRows
-                        FrameCache.saveHome(ctx, iranRows, "iran")
+                    val catalog = Api.catalogHome(ctx)
+                    if (catalog.any { it.second.isNotEmpty() }) {
+                        // ادغام با کش قبلی نه؛ عنوان‌های منبع دوم نباید بمانند.
+                        val merged = mergeFixedHomeRows(catalog, emptyList())
+                        rows = merged
+                        FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
+                            "iran-catalog")
+                        return@withContext
+                    }
+                    // کاتالوگ خودمان نیامد؛ پشتیبان: کاتالوگ منبع دوم.
+                    // با note جدا کش می‌شود تا دفعه بعد اول باز کاتالوگ
+                    // خودمان امتحان شود، نه اینکه پشتیبان جا خوش کند.
+                    val fallback = CCloud.catalogHome()
+                    if (fallback.any { it.second.isNotEmpty() }) {
+                        rows = fallback
+                        FrameCache.saveHome(ctx, fallback, "iran-fallback")
                         return@withContext
                     }
                 }
@@ -922,7 +938,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         // فقط ردیف‌های پر کش می‌شوند؛ انیمهٔ کش‌شده در merged هست،
                         // پس کش هیچ‌وقت بدون انیمه بازنویسی نمی‌شود.
                         FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran" else "tmdb")
+                        if (Api.iranMode) "iran-catalog" else "tmdb")
                         return@withContext
                     }
                 }
@@ -932,7 +948,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     val merged = mergeFixedHomeRows(catalog, previousRows)
                     rows = merged
                     FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran" else "tmdb")
+                        if (Api.iranMode) "iran-catalog" else "tmdb")
                     return@withContext
                 }
                 val ytsRows = coroutineScope {
@@ -949,7 +965,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     val merged = mergeFixedHomeRows(ytsRows, cachedAnime)
                     rows = merged
                     FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran" else "tmdb")
+                        if (Api.iranMode) "iran-catalog" else "tmdb")
                 } else if (rows.isEmpty()) {
                     // هیچ داده‌ای نیامد؛ بخش ثابت انیمه با دکمه تلاش دوباره می‌ماند.
                     rows = mergeFixedHomeRows(emptyList(), previousRows)
