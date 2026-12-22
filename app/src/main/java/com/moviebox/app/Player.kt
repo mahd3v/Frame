@@ -99,7 +99,7 @@ private fun qualityRank(q: String): Int = when {
 
 private fun sourceKey(s: Source?) = s?.url?.ifBlank { s.magnet } ?: ""
 
-enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
+enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED, EPISODES }
 
 /**
  * پلیر داخلی فریم نسخه ۲٫۹ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
@@ -109,14 +109,16 @@ enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
  * سقوط خودکار به منبع/کیفیت پایین‌تر اگر پخش بیش از ۱۵ ثانیه گیر کند.
  */
 @Composable
-fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
+fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit,
+                 onSelectEpisode: (Int, Int) -> Unit = { _, _ -> }) {
     // قسمت بعدی با req تازه در همان جای ترکیب می‌آید؛ بدون key وضعیت قسمت قبلی
     // (منبع، فایل، زیرنویس، موقعیت) می‌ماند و همان قسمت قبلی ادامه پیدا می‌کرد
-    key(req) { PlayerScreenContent(req, onBack, onEnded) }
+    key(req) { PlayerScreenContent(req, onBack, onEnded, onSelectEpisode) }
 }
 
 @Composable
-private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
+private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit,
+                                onSelectEpisode: (Int, Int) -> Unit) {
     val ctx = LocalContext.current
     val activity = remember { ctx.findActivity() }
     val scope = rememberCoroutineScope()
@@ -162,7 +164,9 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     var subYellow by remember { mutableStateOf(false) }
     var tracksVersion by remember { mutableIntStateOf(0) }
     var subtitlesOffByUser by remember { mutableStateOf(false) }
-    var seekFlash by remember { mutableStateOf<Pair<Boolean, Int>?>(null) } // راست؟، ثانیه
+    // راست؟، ثانیه، زمان نمایش — زمان باعث می‌شود هر دابل‌تپ یک رویداد تازه باشد
+    // و تایمر محو شدن همیشه از نو شروع شود (قبلاً مقدار تکراری تایمر را راه نمی‌انداخت)
+    var seekFlash by remember { mutableStateOf<Triple<Boolean, Int, Long>?>(null) }
     var gestureHint by remember { mutableStateOf<Pair<Boolean, Float>?>(null) } // روشنایی؟، مقدار
     var pipMode by remember { mutableStateOf(false) }
     var stallNote by remember { mutableStateOf<String?>(null) }
@@ -174,6 +178,55 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     var osMsg by remember { mutableStateOf<String?>(null) }
     var osLoaded by remember { mutableStateOf(false) }
     var osDownloading by remember { mutableStateOf(false) }
+    // کشوی فصل و قسمت (طرح ۶): انتخاب فصل و قسمت از داخل پلیر
+    var epList by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    var epListLoading by remember { mutableStateOf(false) }
+    var epSeason by remember { mutableIntStateOf(req.season) }
+    var seasonList by remember { mutableStateOf<List<Int>>(listOf(req.season)) }
+    val epCache = remember { mutableMapOf<Int, List<Episode>>() }
+
+    fun loadEpisodesOf(season: Int) {
+        epSeason = season
+        epCache[season]?.let { epList = it; return }
+        epList = emptyList()
+        epListLoading = true
+        scope.launch {
+            val eps = withContext(Dispatchers.IO) {
+                runCatching {
+                    FrameCache.loadEpisodes(ctx, req.movie, season)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: if (Api.iranMode || req.movie.id.startsWith("cc"))
+                            CCloud.seriesEpisodes(req.movie, season)
+                        else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), req.movie, season)
+                            .ifEmpty { CCloud.seriesEpisodes(req.movie, season) }
+                }.getOrDefault(emptyList())
+            }
+            val clean = eps.distinctBy { it.number }.sortedBy { it.number }
+            epCache[season] = clean
+            if (epSeason == season) epList = clean
+            epListLoading = false
+        }
+    }
+
+    fun openEpisodes() {
+        sheet = Sheet.EPISODES
+        if (seasonList.size <= 1) {
+            scope.launch {
+                val seasons = withContext(Dispatchers.IO) {
+                    runCatching {
+                        FrameCache.loadDetail(ctx, req.movie)?.second
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: if (Api.iranMode || req.movie.id.startsWith("cc"))
+                                CCloud.seriesSeasons(req.movie)
+                            else Api.tmdbTvDetail(Prefs.tmdbKey(ctx), req.movie).second
+                    }.getOrDefault(emptyList())
+                }
+                if (seasons.isNotEmpty())
+                    seasonList = (seasons + req.season).distinct().sorted()
+            }
+        }
+        loadEpisodesOf(req.season)
+    }
 
     // آمار تورنت
     var tProgress by remember { mutableFloatStateOf(0f) }
@@ -404,7 +457,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             osLoading = false; osLoaded = true
         }
     }
-    LaunchedEffect(seekFlash) {
+    LaunchedEffect(seekFlash?.third) {
         if (seekFlash != null) { delay(650); seekFlash = null }
     }
     LaunchedEffect(gestureHint) {
@@ -606,7 +659,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             else (pl.currentPosition + deltaMs).coerceAtLeast(0)
         pl.seekTo(target)
         position = target
-        seekFlash = (deltaMs > 0) to (deltaMs / 1000).toInt()
+        seekFlash = Triple(deltaMs > 0, (deltaMs / 1000).toInt(), System.nanoTime())
         showControls()
     }
 
@@ -749,7 +802,10 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
 
         // فلش دابل‌تپ
-        seekFlash?.let { (forward, secs) ->
+        seekFlash?.let { (forward, secs, _) ->
+            // جهت چیدمان اینجا باید چپ‌به‌راست باشد؛ در RTL جای جلو/عقب برعکس می‌شد
+            // و علامت +۱۰ سمت چپ تصویر می‌نشست
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(Modifier.fillMaxSize(), contentAlignment =
                 if (forward) BiasAlignment(0.65f, 0f) else BiasAlignment(-0.65f, 0f)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -760,6 +816,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                     Text("${if (forward) "+" else "-"}${kotlin.math.abs(secs)} ثانیه",
                         color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                 }
+            }
             }
         }
         // نشانگر روشنایی/صدا
@@ -1020,6 +1077,20 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                     PlayerAction(Icons.Filled.Lock, "قفل") {
                                         locked = true; controlsVisible = false
                                     }
+                                    // سمت چپ ردیف پایین (آخر ردیف در RTL): دکمه شیشه‌ای سفید
+                                    if (req.movie.isTv && req.season > 0) {
+                                        Row(Modifier.clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                            .clickable { openEpisodes() }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.PlaylistPlay, "قسمت‌ها",
+                                                tint = Color.White, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("قسمت‌ها", color = Color.White, fontFamily = Vazir,
+                                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
                                     if (currentSource?.isDirect == false) {
                                         Spacer(Modifier.width(8.dp))
                                         Text("دانلود: ${(tProgress * 100).toInt()}٪ • ${Api.humanSize(tRate)}/s",
@@ -1035,7 +1106,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
 
         // پنل‌های انتخاب (کیفیت/زیرنویس/صدا/سرعت)
-        if (sheet != Sheet.NONE && player != null && !locked) {
+        if (sheet != Sheet.NONE && sheet != Sheet.EPISODES && player != null && !locked) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
                 .clickable { sheet = Sheet.NONE })
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -1213,9 +1284,79 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             }
                         }
                     }
+                    Sheet.EPISODES -> {}
                     Sheet.NONE -> {}
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        // کشوی فصل و قسمت (طرح ۶) — پنل سمت چپ پلیر
+        if (sheet == Sheet.EPISODES && player != null && !locked) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .clickable { sheet = Sheet.NONE })
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(Modifier.align(Alignment.CenterStart)
+                    .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
+                    .width(340.dp).fillMaxHeight(0.92f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF2141519)).padding(14.dp)) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        SheetTitle("فصل و قسمت")
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            seasonList.forEach { sn ->
+                                val sel = sn == epSeason
+                                Box(Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (sel) Red else Color(0xFF26282E))
+                                    .clickable { if (!sel) loadEpisodesOf(sn) }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text("فصل $sn", color = Color.White, fontFamily = Vazir,
+                                        fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (epListLoading) Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = Red, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("در حال گرفتن لیست قسمت‌ها…", color = Silver, fontFamily = Vazir)
+                        } else if (epList.isEmpty()) {
+                            Text("لیست قسمت‌ها پیدا نشد.", color = Color.Gray, fontFamily = Vazir)
+                        } else {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                epList.forEach { ep ->
+                                    val isCurrent = epSeason == req.season && ep.number == req.episode
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .background(if (isCurrent) Color(0xFF3A0D12) else Color.Transparent)
+                                        .clickable {
+                                            if (!isCurrent) {
+                                                sheet = Sheet.NONE
+                                                savePosition()
+                                                onSelectEpisode(epSeason, ep.number)
+                                            }
+                                        }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text("قسمت ${ep.number}", color = Color.White,
+                                            fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                                        cleanEpisodeName(ep).takeIf { it.isNotBlank() }?.let {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(it, color = Silver, fontFamily = Vazir,
+                                                fontSize = 12.sp, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f))
+                                        }
+                                        if (isCurrent) {
+                                            Spacer(Modifier.weight(1f))
+                                            Text("در حال پخش", color = Red, fontFamily = Vazir,
+                                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

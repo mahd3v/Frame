@@ -384,14 +384,14 @@ fun App() {
 
     // قسمت بعدی خودکار: منبع قسمت بعد را پیدا و پخش کن
     var playNextRunning by remember { mutableStateOf(false) }
-    fun playNextEpisode(req: PlayReq) {
+    fun playEpisodeAt(req: PlayReq, candidates: List<Pair<Int, Int>>,
+                      loadingMsg: String, failMsg: String) {
         if (playNextRunning) return
         playNextRunning = true
         val show = req.movie
         scope.launch {
             try {
-                Toast.makeText(ctx, "در حال پیدا کردن قسمت بعدی…", Toast.LENGTH_LONG).show()
-                val candidates = listOf(req.season to req.episode + 1, req.season + 1 to 1)
+                Toast.makeText(ctx, loadingMsg, Toast.LENGTH_LONG).show()
                 for ((s, e) in candidates) {
                     val sources = try {
                         withContext(Dispatchers.IO) {
@@ -412,12 +412,15 @@ fun App() {
                     }
                 }
                 if (screen is Screen.Player) {
-                    Toast.makeText(ctx, "قسمت بعدی پیدا نشد", Toast.LENGTH_LONG).show()
-                    screen = Screen.Detail(show)
+                    Toast.makeText(ctx, failMsg, Toast.LENGTH_LONG).show()
+                    screen = Screen.Detail(show, req.season, req.episode)
                 }
             } finally { playNextRunning = false }
         }
     }
+    fun playNextEpisode(req: PlayReq) =
+        playEpisodeAt(req, listOf(req.season to req.episode + 1, req.season + 1 to 1),
+            "در حال پیدا کردن قسمت بعدی…", "قسمت بعدی پیدا نشد")
 
     // آنبوردینگ اولین اجرا قبل از اسپلش؛ flag جدید است پس برای نصب فعلی محمد هم یک بار می‌آید.
     var showOnboarding by remember { mutableStateOf(!Prefs.onboardingDone(ctx)) }
@@ -625,6 +628,10 @@ fun App() {
                     onEnded = {
                         if (s.req.movie.isTv && s.req.season > 0) playNextEpisode(s.req)
                         else { homeRefresh++; screen = Screen.Home }
+                    },
+                    onSelectEpisode = { season, episode ->
+                        playEpisodeAt(s.req, listOf(season to episode),
+                            "در حال پیدا کردن قسمت $episode…", "این قسمت پیدا نشد")
                     }) }
             }
         }
