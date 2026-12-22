@@ -20,7 +20,8 @@ async function load(){
     const genres=(d.genres||[]).map(g=>g.name).join(" · ");
     const runtime=d.runtime?fa(d.runtime)+" دقیقه":(d.number_of_seasons?fa(d.number_of_seasons)+" فصل"+(d.number_of_episodes?" · "+fa(d.number_of_episodes)+" قسمت":""):"");
     const cast=(credits.cast||[]).slice(0,18);
-    const shareUrl=location.origin+location.pathname+"?id="+raw;
+    const shareUrl="https://doodkesh.tech/title.html?id="+raw;
+    const downloadUrl="https://doodkesh.tech/download.html";
     main.innerHTML=`
     <div class="detailHero" ${t.backdrop?`style="background-image:url(${IMG}w1280${t.backdrop})"`:""}>
       <div class="wrap detailInner"><div class="detailFlex">
@@ -48,8 +49,8 @@ async function load(){
       <section class="titleUserBox" id="userBox"></section><section class="catRow" id="related"></section>
     </div>`;
         shareBtn.onclick=async()=>{
-      const text=`${title}${t.year?" ("+t.year+")":""}\nبرای دریافت اپ فریم از لینک زیر استفاده نمایید:\n${shareUrl}`;
-      if(navigator.share){try{await navigator.share({title,text,url:shareUrl});return}catch(e){}}
+      const text=`${title}${t.year?" ("+t.year+")":""}\n${shareUrl}\n\nبرای دریافت اپ فریم از لینک زیر استفاده نمایید:\n${downloadUrl}`;
+      if(navigator.share){try{await navigator.share({title,text});return}catch(e){}}
       try{await navigator.clipboard.writeText(text);shareBtn.textContent="لینک کپی شد"}catch(e){prompt("لینک اشتراک:",shareUrl)}
     };
     userBoxInit(d,en,t);row(related,"آثار مشابه",`${kind}/${id}/similar`,tv);
