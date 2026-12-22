@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>دانلود سریال | فریم</title><meta name="description" content="دانلود سریال در فریم؛ پوستر، داستان و بازیگران.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=8"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=9"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -20,26 +20,54 @@
 <main class="wrap">
 <div class="crumb">فریم ‹ <b>دانلود سریال</b></div>
 <h1 class="gridTitle"><span>دانلود سریال</span></h1>
-<div class="posterGrid" id="grid"><p class="empty">در حال بارگذاری…</p></div>
+<div class="workGrid" id="grid"></div><p class="empty" id="status">در حال آماده‌سازی پوسترها…</p>
 <div class="pagerNums" id="pager"></div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=8"></script><script>
+<script src="site.js?v=9"></script><script>
 const TV=true;
 let page=Math.max(1,parseInt(new URLSearchParams(location.search).get("page")||"1")),total=1;
 const genre=new URLSearchParams(location.search).get("genre")||"";
+const PER=18;
+function imgOk(src,ms=9000){return new Promise(res=>{const im=new Image();let done=false;const t=setTimeout(()=>{if(!done){done=true;res(false)}},ms);im.onload=()=>{if(!done){done=true;clearTimeout(t);res(im.naturalWidth>40)}};im.onerror=()=>{if(!done){done=true;clearTimeout(t);res(false)}};im.src=src})}
+async function posterOk(path){
+  if(!path)return false;
+  if(await imgOk(IMG+"w342"+path))return true;
+  return imgOk(IMG+"w185"+path,6000);
+}
+function workCard(x){
+  const t=norm(x,TV);
+  const title=t.orig||t.title;
+  return `<a class="workCard" href="title.html?id=${TV?"s":"m"}${t.id}" aria-label="${esc(title)}">
+    <span class="workPoster"><img src="${IMG}w342${t.poster}" srcset="${IMG}w185${t.poster} 185w, ${IMG}w342${t.poster} 342w" sizes="(max-width:700px) 31vw, 180px" alt="${esc(title)}"></span>
+    <span class="workName" dir="ltr">${esc(title)}</span>
+    <span class="workMeta">${t.year?fa(t.year):""}${t.year?" · ":""}${TV?"سریال":"فیلم"}</span>
+  </a>`;
+}
+async function fetchPage(pg){
+  const params={page:pg,sort_by:TV?"first_air_date.desc":"primary_release_date.desc","vote_count.gte":TV?20:50,include_adult:false};
+  if(genre)params.with_genres=genre;
+  return api(TV?"discover/tv":"discover/movie",params);
+}
 async function load(){
- grid.innerHTML='<p class="empty">در حال بارگذاری…</p>';
- const params={page,sort_by:TV?"first_air_date.desc":"primary_release_date.desc","vote_count.gte":TV?20:50,include_adult:false};
- if(genre)params.with_genres=genre;
+ grid.innerHTML="";status.textContent="در حال آماده‌سازی پوسترها…";pager.innerHTML="";
  try{
-  const d=await api(TV?"discover/tv":"discover/movie",params);
-  total=Math.min(d.total_pages||1,500);
-  const items=(d.results||[]).filter(x=>x.poster_path);
-  grid.innerHTML=items.map(x=>{const t=norm(x,TV);const name=t.orig||t.title;
-   return `<a class="pcard" href="title.html?id=${TV?"s":"m"}${t.id}"><img loading="lazy" src="${IMG}w342${t.poster}" alt=""><div class="pname">${esc(name)} ${t.year}</div></a>`}).join("")||'<p class="empty">چیزی پیدا نشد.</p>';
+  const seen=new Set(),out=[];
+  let src=page;
+  while(out.length<PER&&src<=page+4&&src<=500){
+    const d=await fetchPage(src);
+    if(src===page)total=Math.min(d.total_pages||1,500);
+    src++;
+    const cand=(d.results||[]).filter(x=>x.poster_path&&!seen.has(x.id)&&seen.add(x.id));
+    for(let i=0;i<cand.length&&out.length<PER;i+=6){
+      const checked=await Promise.all(cand.slice(i,i+6).map(async x=>({x,ok:await posterOk(x.poster_path)})));
+      for(const c of checked){if(c.ok&&out.length<PER)out.push(c.x)}
+    }
+  }
+  grid.innerHTML=out.map(workCard).join("");
+  status.textContent=out.length?"":"چیزی پیدا نشد.";
   renderPager();
- }catch(e){grid.innerHTML='<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>'}
+ }catch(e){status.textContent="بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن."}
 }
 function go(p){page=Math.min(Math.max(1,p),total);history.replaceState(null,"",location.pathname+"?page="+page+(genre?"&genre="+genre:""));load();scrollTo({top:0,behavior:"smooth"})}
 function renderPager(){

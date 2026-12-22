@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>هنرمندان | فریم</title><meta name="description" content="دانلود فیلم در فریم؛ پوستر، داستان و بازیگران.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=8"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=9"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -23,7 +23,7 @@
 <div class="posterGrid" id="grid"><p class="empty">در حال بارگذاری…</p></div>
 <div class="pagerNums" id="pager"></div>
 </main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=8"></script><script>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=9"></script><script>
 let page=Math.max(1,parseInt(new URLSearchParams(location.search).get("page")||"1")),total=166;
 const PER=24,LATIN=/^[\u0041-\u024F\u1E00-\u1EFF0-9 .,'\u2019-]+$/;
 function imgOk(src){return new Promise(res=>{const im=new Image();const t=setTimeout(()=>res(false),15000);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>0)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=src})}
@@ -42,15 +42,6 @@ async function load(){
  }catch(e){grid.innerHTML='<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>'}
 }
 function go(p){page=Math.min(Math.max(1,p),total);history.replaceState(null,"","artists.html?page="+page);load();scrollTo({top:0,behavior:"smooth"})}
-function renderPager(){
- const nums=[...new Set([1,2,3,4,5,6,7,page-1,page,page+1,total-2,total-1,total])].filter(n=>n>=1&&n<=total).sort((a,b)=>a-b);
- let h=`<button ${page<=1?"disabled":""} onclick="go(page-1)">›</button>`,prev=0;
- nums.forEach(n=>{if(prev&&n-prev>1)h+='<span class="dots">…</span>';
-  h+=`<button class="${n===page?"on":""}" onclick="go(${n})">${fa(n)}</button>`;prev=n});
- h+=`<button ${page>=total?"disabled":""} onclick="go(page+1)">‹</button>`;
- pager.innerHTML=h;
-}
-load();scrollTo({top:0,behavior:"smooth"})}
 function renderPager(){
  const nums=[...new Set([1,2,3,4,5,6,7,page-1,page,page+1,total-2,total-1,total])].filter(n=>n>=1&&n<=total).sort((a,b)=>a-b);
  let h=`<button ${page<=1?"disabled":""} onclick="go(page-1)">›</button>`,prev=0;

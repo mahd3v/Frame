@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>هنرمند | فریم</title><meta name="description" content="دانلود فیلم در فریم؛ پوستر، داستان و بازیگران.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=8"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=9"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -18,21 +18,99 @@
 </div>
 </div></header>
 <main class="wrap">
-<div class="crumb">فریم ‹ <a href="artists.html">هنرمندان</a> ‹ <b id="aname">…</b></div>
-<h1 class="gridTitle"><span id="atitle">آثار هنرمند</span></h1>
-<div class="posterGrid" id="grid"><p class="empty">در حال بارگذاری…</p></div>
+<div class="crumb">فریم ‹ <a href="artists.html">هنرمندان</a> ‹ <b id="aname" dir="ltr">…</b></div>
+<section class="artistHead" id="ahead"><p class="empty">در حال بارگذاری…</p></section>
+<h2 class="worksTitle">آثار <span id="wcount"></span></h2>
+<div class="workGrid" id="grid"></div>
+<p class="empty" id="status">در حال آماده‌سازی پوسترها…</p>
 </main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=8"></script><script>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=9"></script><script>
 const id=new URLSearchParams(location.search).get("id");
+const BAD_GENRE=new Set([10763,10764,10767]);
+function imgOk(src,ms=9000){return new Promise(res=>{const im=new Image();let done=false;const t=setTimeout(()=>{if(!done){done=true;res(false)}},ms);im.onload=()=>{if(!done){done=true;clearTimeout(t);res(im.naturalWidth>40)}};im.onerror=()=>{if(!done){done=true;clearTimeout(t);res(false)}};im.src=src})}
+async function posterOk(path){
+  if(!path)return false;
+  if(await imgOk(IMG+"w342"+path))return true;
+  return imgOk(IMG+"w185"+path,6000);
+}
+async function findPoster(x){
+  if(x.poster_path)return x.poster_path;
+  try{
+    const kind=x.media_type==="tv"?"tv":"movie";
+    const d=await api(kind+"/"+x.id+"/images",{language:"en-US",include_image_language:"en,null"});
+    const posters=(d.posters||[]).slice().sort((a,b)=>(b.vote_average||0)-(a.vote_average||0));
+    return posters.length?posters[0].file_path:null;
+  }catch(e){return null}
+}
+function isActing(x){
+  const ch=String(x.character||"").trim().toLowerCase();
+  if(/^(self|himself|herself|themselves|guest|host)\b/.test(ch))return false;
+  if((x.genre_ids||[]).some(g=>BAD_GENRE.has(g)))return false;
+  return true;
+}
+function workCard(x){
+  const tv=x.media_type==="tv";
+  const title=x.title||x.name||x.original_title||x.original_name||"";
+  const year=(x.release_date||x.first_air_date||"").slice(0,4);
+  return `<a class="workCard" href="title.html?id=${tv?"s":"m"}${x.id}" aria-label="${esc(title)}">
+    <span class="workPoster"><img src="${IMG}w342${x.poster_path}" srcset="${IMG}w185${x.poster_path} 185w, ${IMG}w342${x.poster_path} 342w" sizes="(max-width:700px) 31vw, 180px" alt="${esc(title)}"></span>
+    <span class="workName" dir="ltr">${esc(title)}</span>
+    <span class="workMeta">${year?fa(year):""}${year?" · ":""}${tv?"سریال":"فیلم"}</span>
+  </a>`;
+}
 (async()=>{
- try{
-  const [p,c]=await Promise.all([api("person/"+id,{language:"en-US"}),api("person/"+id+"/combined_credits")]);
-  aname.textContent=p.name;atitle.textContent="آثار "+p.name;document.title=p.name+" | فریم";
-  const seen=new Set();
-  const items=(c.cast||[]).filter(x=>x.poster_path&&!seen.has(x.id+(x.media_type||""))&&seen.add(x.id+(x.media_type||"")))
-    .sort((a,b)=>(b.popularity||0)-(a.popularity||0)).slice(0,60);
-  grid.innerHTML=items.map(x=>{const tv=x.media_type==="tv";const t=norm(x,tv);
-   return `<a class="pcard" href="title.html?id=${tv?"s":"m"}${t.id}"><img loading="lazy" src="${IMG}w342${t.poster}" alt=""><div class="pname">${esc(t.orig||t.title)} ${t.year}</div></a>`}).join("")||'<p class="empty">اثری پیدا نشد.</p>';
- }catch(e){grid.innerHTML='<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>'}
+  if(!/^\d+$/.test(id||"")){ahead.innerHTML='<p class="empty">این لینک درست نیست.</p>';status.textContent="";return}
+  try{
+    const [p,c]=await Promise.all([
+      api("person/"+id,{language:"en-US"}),
+      api("person/"+id+"/combined_credits",{language:"en-US"})
+    ]);
+    const name=p.name||"";
+    aname.textContent=name;
+    document.title=name+" | فریم";
+    let photo="";
+    if(p.profile_path){
+      if(await imgOk(IMG+"w342"+p.profile_path))photo=IMG+"w342"+p.profile_path;
+      else if(await imgOk(IMG+"w185"+p.profile_path,10000))photo=IMG+"w185"+p.profile_path;
+    }
+    const dept=p.known_for_department==="Acting"?"بازیگر":(p.known_for_department||"هنرمند");
+    const place=p.place_of_birth?`<span class="artistPlace" dir="ltr">${esc(p.place_of_birth)}</span>`:"";
+    ahead.innerHTML=`
+      ${photo?`<img class="artistPhoto" src="${photo}" alt="${esc(name)}">`:`<div class="artistPhoto artistLetter">${esc(name.slice(0,1)||"?")}</div>`}
+      <div class="artistInfo">
+        <h1 dir="ltr">${esc(name)}</h1>
+        <div class="artistBadges"><span>${esc(dept)}</span>${p.birthday?`<span>${fa(p.birthday.slice(0,4))}</span>`:""}${place}</div>
+      </div>`;
+    const seen=new Map();
+    for(const x of (c.cast||[])){
+      if(!x||(x.media_type!=="movie"&&x.media_type!=="tv")||!isActing(x))continue;
+      const k=x.media_type+":"+x.id;
+      if(!seen.has(k)||(x.popularity||0)>(seen.get(k).popularity||0))seen.set(k,x);
+    }
+    let items=[...seen.values()].sort((a,b)=>((b.popularity||0)-(a.popularity||0))||((b.vote_count||0)-(a.vote_count||0)));
+    const missing=items.filter(x=>!x.poster_path);
+    for(let i=0;i<missing.length;i+=8){
+      await Promise.all(missing.slice(i,i+8).map(async x=>{x.poster_path=await findPoster(x)}));
+    }
+    items=items.filter(x=>x.poster_path&&(x.title||x.name||x.original_title||x.original_name));
+    let shown=0;
+    grid.innerHTML="";
+    for(let i=0;i<items.length;i+=12){
+      const batch=items.slice(i,i+12);
+      const checked=await Promise.all(batch.map(async x=>({x,ok:await posterOk(x.poster_path)})));
+      const good=checked.filter(z=>z.ok).map(z=>z.x);
+      if(good.length){
+        grid.insertAdjacentHTML("beforeend",good.map(workCard).join(""));
+        shown+=good.length;
+        wcount.textContent="("+fa(shown)+" اثر)";
+      }
+      status.textContent=i+12<items.length?"در حال آماده‌سازی بقیه پوسترها…":"";
+    }
+    if(!shown){status.textContent="اثری با پوستر برای این هنرمند پیدا نشد.";wcount.textContent=""}
+    else status.textContent="";
+  }catch(e){
+    ahead.innerHTML='<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>';
+    status.textContent="";
+  }
 })();
 </script></body></html>
