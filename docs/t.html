@@ -101,7 +101,7 @@ footer{border-top:1px solid #1c1c20;padding:42px 0;color:var(--mut)}
 <div class="tname" id="name">این اثر را در فریم ببین</div>
 <div class="tmeta" id="meta"></div>
 <div class="tbtns"><a class="btn" id="open" href="#">باز کردن در فریم</a>
-<a class="btn ghost" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود فریم</a></div>
+<a class="btn ghost" data-dl="phone" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود فریم</a></div>
 <p class="tnote">اگر فریم روی گوشی‌ات نصب است، اثر مستقیم داخل اپ باز می‌شود.<br><a href="./" style="color:#ffb3b8;font-weight:800">آشنایی با فریم</a></p>
 </div></div>
 <script>
@@ -113,4 +113,26 @@ if(meta)document.getElementById('meta').textContent=meta;
 const deep='frame://t/'+encodeURIComponent(id);
 document.getElementById('open').href=deep;
 if(id)setTimeout(()=>{location.href=deep},650);
+</script>
+<script>
+(function(){
+const fa=s=>String(s).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]).replace(/\./g,'٫');
+async function latest(repo,pre){
+  const r=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=30');
+  if(!r.ok)throw 0;
+  const list=await r.json();
+  return list.find(x=>!!x.prerelease===pre && (x.assets||[]).some(a=>a.name.endsWith('.apk')));
+}
+function apply(kind,rel){
+  if(!rel)return;
+  const apk=rel.assets.find(a=>a.name.endsWith('.apk'));
+  const ver=fa(rel.tag_name.replace(/^v/,''));
+  document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);
+  document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=ver);
+  document.querySelectorAll('[data-dltext="'+kind+'"]').forEach(e=>e.textContent=e.dataset.dltext.replace('{v}',ver));
+}
+latest('mahd3v/Frame',false).then(r=>apply('phone',r)).catch(()=>{});
+latest('mahd3v/Frame',true).then(r=>apply('beta',r)).catch(()=>{});
+latest('mahd3v/FrameTV',false).then(r=>apply('tv',r)).catch(()=>{});
+})();
 </script></body></html>
