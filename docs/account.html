@@ -1,0 +1,103 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حساب کاربری | فریم</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=12"></head><body>
+<header><div class="wrap">
+<div class="brandRow">
+<a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
+<div class="brandBtns"><a class="pillBtn" href="about.html">قابلیت‌ها و پرسش‌ها</a><a class="pillBtn red" href="download.html">دانلود اپلیکیشن</a></div>
+</div>
+<div class="navRow"><nav class="menu2">
+<a href="./"><span>خانه<small>HOME</small></span></a>
+<a href="movies.html"><span>فیلم<small>MOVIES</small></span></a>
+<a href="series.html"><span>سریال<small>SERIES</small></span></a>
+<a href="artists.html"><span>هنرمندان<small>ARTISTS</small></span></a>
+<a href="download.html"><span>اپلیکیشن<small>APP</small></span></a>
+</nav></div>
+</div></header>
+<main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span></div></footer>
+<script src="site.js?v=12"></script><script src="account.js?v=1"></script><script>
+const main=document.getElementById("main");
+const posterUrl=p=>!p?"":(p.startsWith("http")?p:IMG+"w342"+p);
+function grid(items,cont){
+ if(!items.length)return `<p class="empty">هنوز چیزی نیست.</p>`;
+ return `<div class="workGrid">${items.map((x,i)=>{
+  const m=cont?x.movie:x; if(!m||!m.id)return"";
+  const raw=(m.isTv?"s":"m")+String(m.id).replace(/^[ms]/,"");
+  const meta=cont?esc(x.epLabel||""):(m.year?fa(m.year):"");
+  const pct=cont&&x.durationMs?Math.min(100,Math.round(x.positionMs/x.durationMs*100)):0;
+  return `<div class="workCard"><a href="title.html?id=${raw}" style="color:#fff;text-decoration:none">
+   <span class="workPoster">${m.poster?`<img loading="lazy" src="${posterUrl(m.poster)}" alt="">`:""}</span>
+   <span class="workName">${esc(m.title||"بدون نام")}</span>
+   <span class="workMeta">${meta}${pct?" · "+fa(pct)+"٪ دیده شده":""}</span></a>
+   <button class="miniBtn" data-del="${cont?"c":"f"}:${i}" type="button">حذف</button></div>`}).join("")}</div>`;
+}
+function authView(mode){
+ main.innerHTML=`<div class="authBox">
+  <h1>${mode==="reg"?"ثبت‌نام در فریم":"ورود به فریم"}</h1>
+  <p class="authHint">حساب سایت و اپ یکی است؛ با همان نام کاربری و رمز اپ وارد شو تا لیست من و ادامه تماشا سینک شود.</p>
+  <div class="authTabs">
+   <button type="button" id="tabLogin" class="${mode!=="reg"?"on":""}">ورود</button>
+   <button type="button" id="tabReg" class="${mode==="reg"?"on":""}">ثبت‌نام</button>
+  </div>
+  ${mode==="reg"?`<label>اسم نمایشی<input id="fName" autocomplete="name" placeholder="مثلاً مهدی"></label>`:""}
+  <label>نام کاربری<input id="fUser" dir="ltr" autocomplete="username" placeholder="username"></label>
+  <label>رمز عبور<input id="fPass" type="password" dir="ltr" autocomplete="${mode==="reg"?"new-password":"current-password"}"></label>
+  <p class="authErr" id="fErr"></p>
+  <button class="btn authGo" id="fGo" type="button">${mode==="reg"?"ساخت حساب":"ورود"}</button>
+ </div>`;
+ tabLogin.onclick=()=>authView("login");tabReg.onclick=()=>authView("reg");
+ fGo.onclick=async()=>{fErr.textContent="";fGo.disabled=true;fGo.textContent="صبر کن…";
+  const e=mode==="reg"?await acct.register(fUser.value,fPass.value,document.getElementById("fName").value)
+                      :await acct.login(fUser.value,fPass.value);
+  if(e){fErr.textContent=e;fGo.disabled=false;fGo.textContent=mode==="reg"?"ساخت حساب":"ورود";return}
+  profileView();};
+ fPass.onkeydown=e=>{if(e.key==="Enter")fGo.click()};
+}
+async function profileView(){
+ main.innerHTML=`<p class="empty" style="padding:60px 0">در حال گرفتن حساب…</p>`;
+ const p=await acct.profile();
+ if(!p){acct.s=null;authView("login");return}
+ const favs=Array.isArray(p.favorites)?p.favorites:[];
+ const cont=Array.isArray(p.continue_watching)?p.continue_watching:[];
+ main.innerHTML=`
+ <div class="artistHead">
+  ${p.avatar?`<img class="artistPhoto" src="${p.avatar}" alt="">`:`<div class="artistPhoto artistLetter">${esc((p.display_name||p.username||"?").slice(0,1))}</div>`}
+  <div class="artistInfo"><h1 style="text-align:right">${esc(p.display_name||p.username)}</h1>
+  <div class="artistBadges"><span dir="ltr">@${esc(p.username)}</span>
+  <span>${fa(favs.length)} علاقه‌مندی</span><span>${fa(cont.length)} ادامه تماشا</span></div></div>
+ </div>
+ <div class="acctActions">
+  <label class="inlineLab">اسم نمایشی<input id="pName" value="${esc(p.display_name||"")}"></label>
+  <button class="btn small" id="saveName" type="button">ذخیره اسم</button>
+  <button class="btn small ghost" id="logoutBtn" type="button">خروج از حساب</button>
+ </div>
+ <p class="authErr" id="pMsg"></p>
+ <section class="syncBox">
+  <h2>اتصال به اپ و سینک</h2>
+  <p>در اپ فریم با همین نام کاربری و رمز وارد شو؛ لیست من و ادامه تماشا بین سایت، گوشی و تلویزیون خودکار سینک می‌شود.</p>
+  <div class="actions"><a class="btn" href="frame://">باز کردن اپ فریم</a>
+  <a class="btn ghost" href="download.html">دانلود اپ</a></div>
+  <label class="inlineLab">کد اتصال تلویزیون<input id="tvCode" dir="ltr" placeholder="کد ۸ حرفی روی تلویزیون"></label>
+  <button class="btn small" id="tvGo" type="button">وصل کردن تلویزیون</button>
+ </section>
+ <h2 class="worksTitle">لیست من <span>علاقه‌مندی‌ها</span></h2>
+ <div id="favGrid">${grid(favs,false)}</div>
+ <h2 class="worksTitle">ادامه تماشا</h2>
+ <div id="contGrid">${grid(cont,true)}</div>`;
+ saveName.onclick=async()=>{const e=await acct.patch({display_name:pName.value.trim().slice(0,60)});
+  pMsg.textContent=e||"ذخیره شد";if(!e)profileView()};
+ logoutBtn.onclick=()=>acct.logout();
+ tvGo.onclick=async()=>{const code=tvCode.value.trim().toUpperCase().replace(/[-\s]/g,"");
+  if(code.length!==8){pMsg.textContent="کد تلویزیون ۸ حرف است";return}
+  const r=await acct.req("/rest/v1/rpc/tv_pair_approve",{method:"POST",auth:true,body:{p_code:code}});
+  pMsg.textContent=(r.ok&&r.t.trim()==="true")?"تلویزیون وصل شد":"این کد پیدا نشد یا منقضی شده؛ روی تلویزیون کد تازه بگیر";};
+ main.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{
+  const[k,i]=b.dataset.del.split(":");b.disabled=true;
+  const body=k==="f"?{favorites:favs.filter((_,j)=>j!=i)}
+                    :{continue_watching:cont.filter((_,j)=>j!=i)};
+  const e=await acct.patch(body);
+  if(e){pMsg.textContent=e;b.disabled=false;return}profileView();});
+}
+acct.user?profileView():authView("login");
+</script></body></html>

@@ -1,10 +1,10 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم</title><meta name="description" content="معرفی فیلم و سریال در فریم؛ داستان، بازیگران و باز کردن در اپ.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=5"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=12"></head><body>
 <header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav><a class="btn small" href="download.html">دانلود فریم</a></div></header>
 <main id="main"><div class="wrap"><p class="empty" style="padding:70px 0">در حال بارگذاری…</p></div></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=5"></script><script>
+<script src="site.js?v=12"></script><script src="account.js?v=1"></script><script>
 const raw=new URLSearchParams(location.search).get("id")||"";
 const tv=raw.startsWith("s"),id=raw.replace(/^[ms]/,""),kind=tv?"tv":"movie";
 async function load(){
@@ -45,17 +45,80 @@ async function load(){
       <h2 class="secTitle">داستان</h2>
       <p class="story">${esc(t.overview||en.overview||"خلاصه داستان این اثر هنوز نیامده است.")}</p>
       ${cast.length?`<h2 class="secTitle">بازیگران</h2><div class="castRail">${cast.map(p=>`<div class="person">${p.profile_path?`<img loading="lazy" src="${IMG}w185${p.profile_path}" alt="">`:`<div class="letter">${esc((p.name||"?").slice(0,1))}</div>`}<b>${esc(p.name||"")}</b>${p.character?`<span>${esc(p.character)}</span>`:""}</div>`).join("")}</div>`:""}
-      <section class="catRow" id="related"></section>
+      <section class="titleUserBox" id="userBox"></section><section class="catRow" id="related"></section>
     </div>`;
         shareBtn.onclick=async()=>{
       const text=`${title}${t.year?" ("+t.year+")":""}\nبرای دریافت اپ فریم از لینک زیر استفاده نمایید:\n${shareUrl}`;
       if(navigator.share){try{await navigator.share({title,text,url:shareUrl});return}catch(e){}}
       try{await navigator.clipboard.writeText(text);shareBtn.textContent="لینک کپی شد"}catch(e){prompt("لینک اشتراک:",shareUrl)}
     };
-    row(related,"آثار مشابه",`${kind}/${id}/similar`,tv);
+    userBoxInit(d,en,t);row(related,"آثار مشابه",`${kind}/${id}/similar`,tv);
   }catch(e){
     main.innerHTML=`<div class="wrap"><p class="empty" style="padding:70px 0">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن و دوباره تلاش کن.</p></div>`;
   }
+}
+
+async function userBoxInit(d,en,t){
+ const box=document.getElementById("userBox");if(!box)return;
+ const key=(tv?"tv:":"movie:")+id;
+ box.innerHTML=`<div class="actions">
+   <button class="btn ghost" id="favBtn" type="button">افزودن به لیست من</button>
+   <button class="btn ghost" id="voteBtn" type="button">امتیاز تو</button></div>
+  <p class="authErr" id="uMsg"></p>
+  <h2 class="secTitle">نظر کاربران</h2><div id="cList"><p class="empty">در حال بارگذاری نظرها…</p></div>
+  <textarea id="cBody" placeholder="نظرت را بنویس…"></textarea>
+  <label style="display:block;margin:10px 0;color:#aab"><input type="checkbox" id="cSpoiler"> نظر حاوی اسپویل است</label>
+  <button class="btn" id="cGo" type="button">ثبت نظر</button>`;
+ const movie={id:String(id),title:t.title,year:parseInt(t.year)||0,rating:t.rate||0,
+  poster:t.poster?IMG+"w500"+t.poster:"",backdrop:t.backdrop?IMG+"w1280"+t.backdrop:"",
+  overview:t.overview||"",genres:(d.genres||[]).map(g=>g.name),imdb:(d.external_ids&&d.external_ids.imdb_id)||"",
+  runtime:d.runtime||0,isTv:tv,trailer:"",popularity:d.popularity||0,
+  originalTitle:d.original_title||d.original_name||"",englishTitle:en.title||en.name||"",
+  genreIds:(d.genres||[]).map(g=>g.id),originalLanguage:d.original_language||""};
+ let favs=[];
+ if(acct.user){const p=await acct.profile();favs=(p&&p.favorites)||[]}
+ const isFav=()=>favs.some(m=>String(m.id).replace(/^[ms]/,"")===String(id)&&!!m.isTv===tv);
+ const paintFav=()=>favBtn.textContent=isFav()?"در لیست من است ✓":"افزودن به لیست من";
+ paintFav();
+ favBtn.onclick=async()=>{
+  if(!acct.user){location.href="account.html";return}
+  favBtn.disabled=true;
+  favs=isFav()?favs.filter(m=>!(String(m.id).replace(/^[ms]/,"")===String(id)&&!!m.isTv===tv)):[movie,...favs];
+  const e=await acct.patch({favorites:favs});
+  uMsg.textContent=e||(isFav()?"به لیست من اضافه شد و با اپ سینک می‌شود":"از لیست من حذف شد");
+  paintFav();favBtn.disabled=false;};
+ async function paintVote(){
+  const r=await acct.req("/rest/v1/ratings?title_key=eq."+encodeURIComponent(key)+"&select=device_id&limit=10000",{auth:!!acct.user});
+  const rows=(r.ok&&Array.isArray(r.j))?r.j:[];
+  const mine=rows.some(x=>x.device_id===acct.deviceId());
+  voteBtn.textContent=(mine?"★ رأی تو ثبت است":"☆ امتیاز بده")+" · "+fa(rows.length)+" رأی";
+  voteBtn.dataset.mine=mine?"1":"";}
+ paintVote();
+ voteBtn.onclick=async()=>{voteBtn.disabled=true;
+  if(voteBtn.dataset.mine)
+   await acct.req("/rest/v1/ratings?title_key=eq."+encodeURIComponent(key)+"&device_id=eq."+encodeURIComponent(acct.deviceId()),{method:"DELETE",auth:!!acct.user,prefer:"return=representation"});
+  else
+   await acct.req("/rest/v1/ratings",{method:"POST",auth:!!acct.user,body:{title_key:key,device_id:acct.deviceId()}});
+  await paintVote();voteBtn.disabled=false;};
+ async function paintComments(){
+  const r=await acct.req("/rest/v1/comments?tmdb_id=eq."+id+"&media_type=eq."+(tv?"tv":"movie")+
+   "&select=username,body,spoiler,created_at&order=created_at.desc&limit=100",{auth:!!acct.user});
+  const rows=(r.ok&&Array.isArray(r.j))?r.j:[];
+  cList.innerHTML=rows.length?rows.map(c=>`<div class="commentItem"><b>${esc(c.username||"کاربر فریم")}</b>
+   <span>${esc((c.created_at||"").slice(0,10))}</span>
+   <p class="${c.spoiler?"spoilerBlur":""}" ${c.spoiler?'title="برای دیدن اسپویل کلیک کن" onclick="this.classList.remove(\'spoilerBlur\')"':""}>${esc(c.body||"")}</p></div>`).join("")
+   :`<p class="empty">هنوز نظری نیست؛ اولین نظر را تو بنویس.</p>`;}
+ paintComments();
+ cGo.onclick=async()=>{const body=cBody.value.trim();
+  if(!body){uMsg.textContent="نظر خالی ثبت نمی‌شود";return}
+  cGo.disabled=true;
+  let username="کاربر فریم",uid=null;
+  if(acct.user){const p=await acct.profile();username=(p&&p.username)||username;uid=acct.user.id}
+  const r=await acct.req("/rest/v1/comments",{method:"POST",auth:!!acct.user,
+   body:{tmdb_id:parseInt(id),media_type:tv?"tv":"movie",username,body:body.slice(0,2000),spoiler:cSpoiler.checked,user_id:uid}});
+  if(r.ok){cBody.value="";uMsg.textContent="نظرت ثبت شد";paintComments()}
+  else uMsg.textContent="نظرت ثبت نشد؛ دوباره تلاش کن";
+  cGo.disabled=false;};
 }
 load();
 </script></body></html>

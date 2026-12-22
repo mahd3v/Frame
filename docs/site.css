@@ -344,3 +344,28 @@ footer{border-top:1px solid #1c1c20;padding:34px 0;color:var(--mut);margin-top:5
 }
 
 .catLinks a{text-decoration:none}
+
+/* account */
+.authBox{max-width:430px;margin:34px auto;padding:28px 24px;border:1px solid #26262c;border-radius:20px;background:linear-gradient(160deg,#17171c,#0d0d10)}
+.authBox h1{margin:0 0 8px;font-size:26px}
+.authHint{color:#9aa;line-height:1.9;font-size:14px}
+.authTabs{display:flex;gap:8px;margin:18px 0}
+.authTabs button{flex:1;padding:11px;border-radius:12px;border:1px solid #333;background:#121216;color:#ddd;font-family:inherit;font-size:16px;cursor:pointer}
+.authTabs button.on{background:#e50914;border-color:#e50914;color:#fff;font-weight:800}
+.authBox label,.inlineLab{display:block;margin:12px 0;color:#ccc;font-size:14px}
+.authBox input,.inlineLab input{display:block;width:100%;margin-top:6px;padding:12px;border-radius:12px;border:1px solid #333;background:#0b0b0e;color:#fff;font-family:inherit;font-size:16px;box-sizing:border-box}
+.authErr{color:#ff6b6b;min-height:22px;font-size:14px}
+.authGo{width:100%;margin-top:6px}
+.acctActions{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:16px}
+.acctActions .inlineLab{flex:1;min-width:200px;margin:0}
+.syncBox{margin:22px 0;padding:20px;border:1px solid #26262c;border-radius:18px;background:#111116}
+.syncBox h2{margin:0 0 8px;font-size:20px}
+.syncBox p{color:#aab;line-height:1.9}
+.miniBtn{margin-top:6px;padding:5px 14px;border-radius:99px;border:1px solid #3a3a42;background:transparent;color:#bbb;font-family:inherit;cursor:pointer}
+.miniBtn:hover{border-color:#e50914;color:#fff}
+.titleUserBox{margin:26px 0;padding:20px;border:1px solid #26262c;border-radius:18px;background:#111116}
+.commentItem{padding:12px 0;border-bottom:1px solid #222228}
+.commentItem b{color:#fff}.commentItem span{color:#889;font-size:12px;margin-right:8px}
+.commentItem p{color:#ccd;line-height:1.9;margin:6px 0 0}
+.spoilerBlur{filter:blur(6px);cursor:pointer}
+.titleUserBox textarea{width:100%;box-sizing:border-box;padding:12px;border-radius:12px;border:1px solid #333;background:#0b0b0e;color:#fff;font-family:inherit;font-size:15px;min-height:80px}

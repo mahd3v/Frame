@@ -1,0 +1,72 @@
+
+/* حساب کاربری فریم روی سایت؛ همان حساب اپ */
+const SB_URL="https://scnqbiytlodrsazuyuih.supabase.co",SB_KEY="sb_publishable_5z79A8cu1kj4vDxoa9rXVw_Sx5kpIlu";
+const acct={
+ get s(){try{return JSON.parse(localStorage.getItem("frame_session")||"null")}catch(e){return null}},
+ set s(v){v?localStorage.setItem("frame_session",JSON.stringify(v)):localStorage.removeItem("frame_session")},
+ get user(){return this.s&&this.s.user},
+ async req(path,opt={}){const h={"apikey":SB_KEY,"Content-Type":"application/json",...(opt.headers||{})};
+  if(opt.auth&&this.s)h.Authorization="Bearer "+this.s.access_token;
+  else h.Authorization="Bearer "+SB_KEY;
+  if(opt.prefer)h.Prefer=opt.prefer;
+  let r=await fetch(SB_URL+path,{method:opt.method||"GET",headers:h,body:opt.body?JSON.stringify(opt.body):undefined});
+  if(r.status===401&&opt.auth&&this.s&&await this.refresh()){h.Authorization="Bearer "+this.s.access_token;
+   r=await fetch(SB_URL+path,{method:opt.method||"GET",headers:h,body:opt.body?JSON.stringify(opt.body):undefined});}
+  const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(e){}
+  return{ok:r.ok,code:r.status,j,t}},
+ async refresh(){if(!this.s||!this.s.refresh_token)return false;
+  const r=await fetch(SB_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
+   headers:{"apikey":SB_KEY,"Content-Type":"application/json"},
+   body:JSON.stringify({refresh_token:this.s.refresh_token})});
+  if(!r.ok){this.s=null;return false}this.s=await r.json();return true},
+ err(r){const m=((r.j&&(r.j.msg||r.j.message||r.j.error_description||r.j.error))||r.t||"").toLowerCase();
+  if(m.includes("invalid login"))return"نام کاربری یا رمز عبور اشتباه است";
+  if(m.includes("already registered")||m.includes("already exists")||m.includes("duplicate")||m.includes("unique"))return"این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن";
+  if(m.includes("password"))return"رمز عبور حداقل ۶ حرف باشد";
+  return"انجام نشد؛ اینترنت را چک کن و دوباره تلاش کن"},
+ norm(u){return u.trim().toLowerCase().replace(/^@/,"")},
+ valid(u,p){if(!/^[a-z0-9_]{3,20}$/.test(u))return"نام کاربری باید ۳ تا ۲۰ حرف انگلیسی کوچک، عدد یا _ باشد";
+  if(p.length<6)return"رمز عبور حداقل ۶ حرف باشد";return null},
+ async register(u,p,name){u=this.norm(u);const v=this.valid(u,p);if(v)return v;
+  const av=await this.req("/rest/v1/rpc/username_available",{method:"POST",body:{p_username:u}});
+  if(av.ok&&av.t.trim()==="false")return"این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن";
+  const r=await this.req("/auth/v1/signup",{method:"POST",body:{email:u+"@frame.app",password:p,
+   data:{username:u,display_name:(name||"").trim()||u}}});
+  if(!r.ok)return this.err(r);
+  if(!r.j||!r.j.access_token){const ids=r.j&&r.j.user&&r.j.user.identities;
+   return(ids&&ids.length===0)?"این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
+    :"حساب ساخته شد؛ حالا وارد شو"}
+  this.s=r.j;await this.ensureProfile(u,name);return null},
+ async login(u,p){const inp=u.trim().toLowerCase();
+  const email=inp.includes("@")?inp:this.norm(inp)+"@frame.app";
+  if(!inp.includes("@")&&!/^[a-z0-9_]{3,20}$/.test(this.norm(inp)))return"نام کاربری را درست وارد کن";
+  const r=await this.req("/auth/v1/token?grant_type=password",{method:"POST",body:{email,password:p}});
+  if(!r.ok||!r.j||!r.j.access_token)return this.err(r);
+  this.s=r.j;await this.ensureProfile(this.norm(inp.split("@")[0]),"");return null},
+ async logout(){try{await this.req("/auth/v1/logout",{method:"POST",auth:true})}catch(e){}
+  this.s=null;location.href="account.html"},
+ async ensureProfile(u,name){if(!this.user)return;
+  const r=await this.req("/rest/v1/profiles?id=eq."+this.user.id+"&select=id,username,display_name,avatar",{auth:true});
+  if(r.ok&&Array.isArray(r.j)&&r.j[0])return r.j[0];
+  const ins=await this.req("/rest/v1/profiles",{method:"POST",auth:true,prefer:"return=representation",
+   body:{id:this.user.id,username:u,display_name:(name||"").trim()||u}});
+  return ins.j&&ins.j[0]},
+ async profile(){if(!this.user)return null;
+  const r=await this.req("/rest/v1/profiles?id=eq."+this.user.id+
+   "&select=id,username,display_name,avatar,favorites,continue_watching",{auth:true});
+  return(r.ok&&r.j&&r.j[0])||null},
+ async patch(body){const r=await this.req("/rest/v1/profiles?id=eq."+this.user.id,
+  {method:"PATCH",auth:true,prefer:"return=representation",body});
+  return r.ok?null:this.err(r)},
+ deviceId(){let id=localStorage.getItem("frame_device");
+  if(!id){id=(crypto.randomUUID?crypto.randomUUID():"web-"+Date.now()+"-"+Math.random().toString(36).slice(2));
+   localStorage.setItem("frame_device",id)}return id}
+};
+/* دکمه حساب در هدر همه صفحه‌ها */
+document.addEventListener("DOMContentLoaded",()=>{
+ const btns=document.querySelector(".brandBtns")||document.querySelector(".navlinks");
+ if(btns&&!document.getElementById("acctBtn")){
+  const a=document.createElement("a");a.id="acctBtn";a.href="account.html";
+  a.className=btns.classList.contains("brandBtns")?"pillBtn":"";
+  a.textContent=acct.user?"حساب من":"ورود / ثبت‌نام";btns.appendChild(a);}
+});
