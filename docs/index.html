@@ -1,54 +1,139 @@
-<!DOCTYPE html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>فریم | تماشای فیلم و سریال</title>
-<meta name="description" content="فریم؛ اپ فارسی تماشای فیلم، سریال و انیمه با دوبله و زیرنویس، کاملاً رایگان.">
-<style>
-*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font-family:Tahoma,Arial,sans-serif;line-height:1.9}
-a{color:#fff}.wrap{max-width:980px;margin:0 auto;padding:0 20px}
-header{position:sticky;top:0;background:rgba(0,0,0,.85);backdrop-filter:blur(8px);border-bottom:1px solid #1c1c1c;z-index:5}
-.nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0}
-.logo{font-size:30px;font-weight:900;color:#e50914;letter-spacing:3px}
-.hero{text-align:center;padding:90px 20px 70px;background:radial-gradient(ellipse at 50% -10%,rgba(229,9,20,.35),transparent 60%)}
-.hero h1{font-size:52px;margin:0 0 10px}.hero h1 span{color:#e50914}
-.hero p{color:#cfcfcf;font-size:19px;max-width:640px;margin:0 auto 30px}
-.btn{display:inline-block;padding:16px 38px;border-radius:999px;text-decoration:none;font-size:18px;font-weight:bold;margin:6px}
-.red{background:#e50914}.dark{background:#1c1c1c;border:1px solid #333}
-.ver{color:#888;font-size:14px;margin-top:14px}
-section{padding:50px 0}h2{font-size:30px;text-align:center;margin:0 0 30px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-.card{background:#111;border:1px solid #222;border-radius:20px;padding:24px}
-.card h3{margin:0 0 8px;color:#ff4d55;font-size:19px}.card p{margin:0;color:#bbb}
-.faq details{background:#111;border:1px solid #222;border-radius:16px;padding:16px 20px;margin-bottom:12px}
-.faq summary{cursor:pointer;font-weight:bold}.faq p{color:#bbb;margin:10px 0 0}
-footer{border-top:1px solid #1c1c1c;padding:30px 0;text-align:center;color:#888}
-@media(max-width:600px){.hero h1{font-size:36px}.hero{padding:60px 16px 50px}}
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فریم | فیلم و سریال، ساده و حرفه‌ای</title><meta name="description" content="فریم؛ اپ فارسی فیلم و سریال با پخش و دانلود مستقیم، بازیگران با عکس و داستان تمیز.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#050505;--panel:#111113;--panel2:#17171a;--line:#26262b;--txt:#f5f5f7;--mut:#a7a7b3;--red:#e50914;--red2:#ff2e3a;--gold:#f5c518}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--txt);font-family:Vazirmatn,Tahoma,system-ui,sans-serif;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1180px;margin:auto;padding:0 22px}
+header{position:sticky;top:0;z-index:50;backdrop-filter:blur(16px);background:rgba(5,5,5,.78);border-bottom:1px solid rgba(255,255,255,.06)}
+.nav{display:flex;align-items:center;justify-content:space-between;height:68px}
+.logo{font-size:30px;font-weight:900;letter-spacing:6px}
+.logo b{color:var(--red)}
+.navlinks{display:flex;gap:26px;color:var(--mut);font-weight:700}
+.navlinks a:hover{color:#fff}
+.btn{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(180deg,var(--red2),var(--red));color:#fff;font-weight:900;padding:15px 28px;border-radius:16px;box-shadow:0 14px 36px rgba(229,9,20,.35);transition:.25s;border:0;cursor:pointer;font-size:17px}
+.btn:hover{transform:translateY(-2px);box-shadow:0 20px 44px rgba(229,9,20,.45)}
+.btn.ghost{background:#1b1b1f;box-shadow:none;border:1px solid var(--line)}
+.btn.small{padding:11px 20px;font-size:15px;border-radius:13px}
+.hero{position:relative;padding:84px 0 70px;background:radial-gradient(900px 520px at 82% -10%,rgba(229,9,20,.34),transparent 60%),radial-gradient(700px 500px at 8% 10%,rgba(120,20,60,.22),transparent 60%)}
+.heroGrid{display:grid;grid-template-columns:1.08fr .92fr;gap:56px;align-items:center}
+.badge{display:inline-flex;gap:8px;align-items:center;background:rgba(229,9,20,.13);border:1px solid rgba(229,9,20,.4);color:#ffb3b8;padding:8px 15px;border-radius:99px;font-weight:800;font-size:14px}
+h1{font-size:clamp(42px,6.4vw,76px);line-height:1.18;font-weight:900;margin:22px 0 18px}
+h1 .r{color:var(--red2)}
+.lead{font-size:clamp(17px,2vw,21px);line-height:2;color:var(--mut);max-width:620px}
+.cta{display:flex;gap:14px;flex-wrap:wrap;margin-top:34px}
+.meta{display:flex;gap:26px;flex-wrap:wrap;margin-top:30px;color:var(--mut);font-weight:700;font-size:14px}
+.meta b{color:#fff;font-size:19px;display:block}
+.phoneWrap{display:flex;justify-content:center;perspective:1200px}
+.phone{width:min(340px,86vw);aspect-ratio:9/19;background:#000;border:1px solid #333;border-radius:44px;padding:12px;box-shadow:0 50px 110px rgba(0,0,0,.75),0 0 0 8px #101012,0 30px 80px rgba(229,9,20,.18);transform:rotateY(7deg) rotateX(1deg);animation:float 6s ease-in-out infinite}
+@keyframes float{0%,100%{transform:rotateY(7deg) translateY(0)}50%{transform:rotateY(4deg) translateY(-12px)}}
+.screen{height:100%;border-radius:34px;overflow:hidden;background:#070708;position:relative;display:flex;flex-direction:column}
+.backdrop{height:31%;background:linear-gradient(180deg,transparent 35%,#070708),radial-gradient(420px 240px at 70% 10%,#7a1020,transparent),linear-gradient(135deg,#2b0a12,#12060a 55%,#1c2438);border-bottom-left-radius:50% 34px;border-bottom-right-radius:50% 34px;position:relative}
+.diamond{position:absolute;left:50%;bottom:-27px;transform:translateX(-50%) rotate(45deg);width:54px;height:54px;background:linear-gradient(180deg,var(--red2),var(--red));border-radius:14px;box-shadow:0 14px 34px rgba(229,9,20,.5);display:grid;place-items:center}
+.diamond span{transform:rotate(-45deg);color:#fff;font-size:19px;margin-right:-3px}
+.pbody{padding:42px 18px 16px;flex:1}
+.prow{display:flex;gap:14px;align-items:flex-start}
+.poster{width:72px;height:104px;border-radius:13px;background:linear-gradient(160deg,#3a0d16,#141c30 60%,#05070d);border:1px solid #2c2c33;flex:none;display:grid;place-items:center;font-weight:900;letter-spacing:2px;color:#ff8f97;font-size:13px}
+.ptitle{font-size:23px;font-weight:900;line-height:1.45}
+.imdb{display:inline-block;background:var(--gold);color:#111;font-weight:900;border-radius:8px;padding:3px 9px;font-size:12px;direction:ltr;margin-top:8px}
+.pmeta{color:var(--mut);font-size:13px;margin-top:8px;font-weight:700}
+.chips{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.chip{background:#1d1d21;border-radius:99px;padding:7px 13px;font-size:12px;font-weight:800;color:#ddd}
+.pstory{color:#c9c9d2;font-size:13.5px;line-height:1.95;margin-top:15px}
+.pbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.pbtn{border-radius:14px;padding:13px;text-align:center;font-weight:900;font-size:14px}
+.pbtn.red{background:linear-gradient(180deg,var(--red2),var(--red))}
+.pbtn.dark{background:#1d1d21}
+.cast{display:flex;gap:14px;margin-top:18px}
+.person{text-align:center;font-size:10.5px;color:var(--mut);font-weight:700}
+.avatar{width:52px;height:52px;border-radius:50%;margin:auto auto 6px;display:grid;place-items:center;font-weight:900;color:#fff;border:2px solid #2b2b31}
+section{padding:76px 0}
+.secHead{text-align:center;max-width:720px;margin:0 auto 44px}
+.secHead h2{font-size:clamp(30px,4.4vw,46px);font-weight:900}
+.secHead p{color:var(--mut);line-height:2;margin-top:12px;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:24px;padding:28px;transition:.25s}
+.card:hover{transform:translateY(-5px);border-color:rgba(229,9,20,.55)}
+.icon{width:54px;height:54px;border-radius:16px;background:rgba(229,9,20,.13);display:grid;place-items:center;margin-bottom:18px}
+.icon svg{width:27px;height:27px;stroke:var(--red2);fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.card h3{font-size:20px;font-weight:900;margin-bottom:10px}
+.card p{color:var(--mut);line-height:1.95;font-size:15px}
+.showcase{background:radial-gradient(800px 420px at 50% 0,rgba(229,9,20,.16),transparent 65%);border-block:1px solid #1b1b1f}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.shot{background:#0d0d0f;border:1px solid var(--line);border-radius:26px;padding:22px;min-height:300px}
+.shot h3{font-size:19px;margin-bottom:16px}
+.mini{height:190px;border-radius:18px;background:linear-gradient(160deg,#21060b,#0d1220);border:1px solid #26262d;padding:16px;position:relative;overflow:hidden}
+.mini .bar{height:11px;border-radius:99px;background:#2b2b32;margin-bottom:11px}
+.mini .bar.red{background:var(--red);width:42%}
+.mini .bar.w70{width:70%}.mini .bar.w50{width:50%}
+.posters{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.posters i{display:block;aspect-ratio:2/3;border-radius:10px;background:linear-gradient(160deg,#40101b,#131b2e)}
+.posters i:nth-child(2){background:linear-gradient(160deg,#12303a,#0c1424)}
+.posters i:nth-child(3){background:linear-gradient(160deg,#33200a,#171106)}
+.posters i:nth-child(4){background:linear-gradient(160deg,#241239,#0f0a1e)}
+.versions{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.ver{background:linear-gradient(180deg,#19191d,#101012);border:1px solid var(--line);border-radius:26px;padding:30px}
+.ver.hot{border-color:rgba(229,9,20,.65);box-shadow:0 24px 60px rgba(229,9,20,.14)}
+.ver .tag{color:#ffb3b8;font-weight:900;font-size:13px}
+.ver h3{font-size:27px;margin:10px 0}
+.ver p{color:var(--mut);line-height:1.95;margin-bottom:22px;font-size:15px}
+.faq{max-width:820px;margin:auto;display:grid;gap:12px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px 24px}
+summary{cursor:pointer;font-weight:900;font-size:17px}
+details p{color:var(--mut);line-height:2;margin-top:12px}
+footer{border-top:1px solid #1c1c20;padding:42px 0;color:var(--mut)}
+.foot{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;align-items:center}
+.reveal{opacity:0;transform:translateY(24px);transition:.7s}
+.reveal.in{opacity:1;transform:none}
+@media(max-width:900px){.heroGrid{grid-template-columns:1fr}.grid,.shots,.versions{grid-template-columns:1fr 1fr}.navlinks{display:none}.hero{padding-top:52px}}
+@media(max-width:600px){.grid,.shots,.versions{grid-template-columns:1fr}.cta .btn{width:100%;justify-content:center}.meta{gap:18px}section{padding:56px 0}}
 </style></head><body>
-<header><div class="wrap nav"><div class="logo">FRAME</div>
-<a class="btn red" style="padding:10px 26px;font-size:16px" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود فریم</a></div></header>
-<div class="hero"><h1>فیلم و سریال، <span>بدون دردسر</span></h1>
-<p>فریم یک اپ فارسی و کاملاً رایگان برای تماشای فیلم، سریال و انیمه است؛ با دوبله و زیرنویس چسبیده، پخش آنلاین و دانلود مستقیم، حتی با اینترنت ایران.</p>
-<a class="btn red" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود نسخه ۷٫۰</a>
-<a class="btn dark" href="https://github.com/mahd3v/Frame/releases">همه نسخه‌ها</a>
-<div class="ver">اندروید • رایگان • بدون تبلیغ</div></div>
-<section><div class="wrap"><h2>قابلیت‌ها</h2><div class="grid">
-<div class="card"><h3>پخش آنلاین و دانلود</h3><p>هر عنوان را همان لحظه ببین یا برای بعد دانلود کن؛ با کیفیت‌های مختلف و برچسب دوبله یا زیرنویس چسبیده.</p></div>
-<div class="card"><h3>بدون فیلترشکن هم کار می‌کند</h3><p>با اینترنت ایران هم صفحه خانه، جستجو و لینک‌ها می‌آیند؛ بازیگران عنوان‌های پرطرفدار هم داخل خود اپ هستند.</p></div>
-<div class="card"><h3>صفحه جزئیات کامل</h3><p>داستان، تریلر، بازیگران با عکس و اسم، امتیاز کاربران و نظرها؛ همه مرتب و فارسی.</p></div>
-<div class="card"><h3>جستجوی هوشمند فارسی</h3><p>اسم فیلم را فارسی، انگلیسی یا به زبان اصلی بنویس؛ فریم خودش پیداش می‌کند و بر اساس سلیقه‌ات پیشنهاد می‌دهد.</p></div>
-<div class="card"><h3>لیست من و ادامه تماشا</h3><p>علاقه‌مندی‌ها و جایی که فیلم را رها کردی ذخیره می‌شود و با حسابت بین دستگاه‌ها همگام می‌شود.</p></div>
-<div class="card"><h3>پلیر کامل</h3><p>زیرنویس فارسی خودکار، جلو و عقب بردن با لمس، سرعت پخش، قفل صفحه و قسمت بعدی خودکار.</p></div>
+<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="#features">قابلیت‌ها</a><a href="#showcase">نمایش اپ</a><a href="#versions">نسخه‌ها</a><a href="#faq">پرسش‌ها</a></nav><a class="btn small" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود فریم</a></div></header>
+<main>
+<div class="hero"><div class="wrap heroGrid"><div>
+<span class="badge">نسخه ۷ منتشر شد</span>
+<h1>فیلم و سریال،<br><span class="r">بدون دردسر.</span></h1>
+<p class="lead">فریم یک اپ فارسی و حرفه‌ای برای دیدن فیلم و سریال است؛ پخش و دانلود مستقیم، بازیگران با عکس، داستان تمیز و جستجویی که اسم فیلم را به هر زبانی بفهمد.</p>
+<div class="cta"><a class="btn" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود نسخه ۷ برای اندروید</a><a class="btn ghost" href="#features">دیدن قابلیت‌ها</a></div>
+<div class="meta"><span><b>رایگان</b>بدون اشتراک</span><span><b>فارسی</b>راست‌چین و خوانا</span><span><b>بدون حساب</b>شروع فوری</span></div>
+</div>
+<div class="phoneWrap"><div class="phone"><div class="screen">
+<div class="backdrop"><div class="diamond"><span>▶</span></div></div>
+<div class="pbody"><div class="prow"><div class="poster">FRAME</div><div><div class="ptitle">جان ویک: فصل ۴</div><span class="imdb">IMDb 7.7/10</span><div class="pmeta">۲۰۲۳ · فیلم · اکشن</div></div></div>
+<div class="chips"><span class="chip">اکشن</span><span class="chip">هیجانی</span><span class="chip">جنایی</span></div>
+<p class="pstory">جان ویک این بار با سرانی روبه‌روست که خواهان مرگ قطعی او هستند و برای آزادی‌اش باید از همه آن‌ها بگذرد…</p>
+<div class="pbtns"><div class="pbtn red">پخش آنلاین</div><div class="pbtn dark">دانلود مستقیم</div></div>
+<div class="cast">
+<div class="person"><div class="avatar" style="background:linear-gradient(140deg,#5b2333,#1d2738)">KR</div>Keanu Reeves</div>
+<div class="person"><div class="avatar" style="background:linear-gradient(140deg,#274156,#101820)">DY</div>Donnie Yen</div>
+<div class="person"><div class="avatar" style="background:linear-gradient(140deg,#4a3517,#1c1408)">BS</div>Bill Skarsgård</div>
+<div class="person"><div class="avatar" style="background:linear-gradient(140deg,#2e4a3a,#0e1a13)">IM</div>Ian McShane</div>
+</div></div></div></div></div>
+</div></div>
+<section id="features"><div class="wrap"><div class="secHead reveal"><h2>چرا فریم؟</h2><p>هر چیزی که برای دیدن فیلم و سریال لازم داری، مرتب و بدون شلوغی کنار هم است.</p></div><div class="grid"><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"/><path d="m10 9 5 3-5 3z"/></svg></div><h3>پخش و دانلود مستقیم</h3><p>فیلم و سریال را همان لحظه پخش کن یا با کیفیت دلخواه دانلود کن؛ دوبله و زیرنویس چسبیده هم مشخص است.</p></article><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.7-3.2 2.8-4.8 5.5-4.8S13.8 16.8 14.5 20"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 15.4c2.2.2 3.6 1.7 4.1 4.1"/></svg></div><h3>بازیگران با عکس</h3><p>برای همه عنوان‌ها بخش بازیگران می‌آید؛ با عکس و اسم انگلیسی، حتی بدون فیلترشکن.</p></article><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><path d="M4 19V6a2 2 0 0 1 2-2h13v13H6a2 2 0 0 0-2 2z"/><path d="M4 19a2 2 0 0 0 2 2h13"/></svg></div><h3>داستان تمیز</h3><p>خلاصه داستان مرتب و خوانا، بدون متن‌های درهم‌ریخته و اضافه.</p></article><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></div><h3>جستجوی هوشمند</h3><p>اسم فیلم را فارسی، انگلیسی یا به هر زبانی بنویس؛ فریم پیداش می‌کند.</p></article><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.4"/></svg></div><h3>پیشنهاد بر اساس سلیقه</h3><p>بر اساس ژانر و سلیقه‌ات پیشنهاد می‌دهد، نه یک لیست تکراری برای همه.</p></article><article class="card reveal"><div class="icon"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.6-9.3-9A5.4 5.4 0 0 1 12 6.2 5.4 5.4 0 0 1 21.3 12C19 16.4 12 21 12 21z"/></svg></div><h3>لیست من و ادامه تماشا</h3><p>علاقه‌مندی‌ها، دانلودها و ادامه تماشا همیشه دم دست است؛ بدون اجبار به ساخت حساب.</p></article></div></div></section>
+<section id="showcase" class="showcase"><div class="wrap"><div class="secHead reveal"><h2>داخل اپ چه می‌بینی؟</h2><p>صفحه جزئیات تازه، خانه تمیز و بازیگرانی که همیشه هستند.</p></div>
+<div class="shots">
+<article class="shot reveal"><h3>خانه تمیز</h3><div class="mini"><div class="bar red"></div><div class="posters"><i></i><i></i><i></i><i></i></div><div class="bar w70" style="margin-top:16px"></div><div class="bar w50"></div></div></article>
+<article class="shot reveal"><h3>جزئیات کامل</h3><div class="mini"><div class="bar w70"></div><div class="bar"></div><div class="bar w50"></div><div class="pbtns"><div class="pbtn red">پخش آنلاین</div><div class="pbtn dark">دانلود مستقیم</div></div></div></article>
+<article class="shot reveal"><h3>بازیگران همیشه</h3><div class="mini"><div class="cast" style="margin-top:8px"><div class="person"><div class="avatar" style="background:#40202a">الف</div>بازیگر</div><div class="person"><div class="avatar" style="background:#1d2c3d">ب</div>بازیگر</div><div class="person"><div class="avatar" style="background:#2c2413">ج</div>بازیگر</div><div class="person"><div class="avatar" style="background:#173026">د</div>بازیگر</div></div><div class="bar w70" style="margin-top:26px"></div><div class="bar w50"></div></div></article>
 </div></div></section>
-<section><div class="wrap"><h2>نسخه‌ها</h2><div class="grid">
-<div class="card"><h3>نسخه اصلی ۷٫۰</h3><p>آخرین نسخه پایدار فریم برای گوشی.</p><p style="margin-top:14px"><a class="btn red" style="padding:10px 26px;font-size:16px" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود</a></p></div>
-<div class="card"><h3>نسخه بتا</h3><p>قابلیت‌های تازه را زودتر از بقیه امتحان کن.</p><p style="margin-top:14px"><a class="btn dark" style="padding:10px 26px;font-size:16px" href="https://github.com/mahd3v/Frame/releases">دیدن بتا</a></p></div>
-<div class="card"><h3>فریم تلویزیون</h3><p>نسخه مخصوص تلویزیون اندرویدی با کنترل از راه دور.</p><p style="margin-top:14px"><a class="btn dark" style="padding:10px 26px;font-size:16px" href="https://github.com/mahd3v/FrameTV/releases">دانلود تلویزیون</a></p></div>
+<section id="versions"><div class="wrap"><div class="secHead reveal"><h2>نسخه‌ها</h2><p>نسخه اصلی برای استفاده روزمره است؛ بتا برای تست قابلیت‌های تازه.</p></div>
+<div class="versions">
+<article class="ver hot reveal"><div class="tag">پیشنهاد ما</div><h3>فریم ۷٫۰</h3><p>نسخه اصلی و پایدار برای گوشی اندروید، با طرح تازه صفحه جزئیات و همه بهبودهای اخیر.</p><a class="btn" href="https://github.com/mahd3v/Frame/releases/download/v7.0/Frame-v7.0.apk">دانلود مستقیم</a></article>
+<article class="ver reveal"><div class="tag">برای تست</div><h3>نسخه بتا</h3><p>قابلیت‌های تازه اول اینجا می‌آیند. اگر اهل تست و نظر دادنی، بتا برای توست.</p><a class="btn ghost" href="https://github.com/mahd3v/Frame/releases">دیدن نسخه‌های بتا</a></article>
+<article class="ver reveal"><div class="tag">صفحه بزرگ</div><h3>فریم تلویزیون</h3><p>همان فریم، برای تلویزیون؛ با ریموت کنترل و پخش روی صفحه بزرگ.</p><a class="btn ghost" href="https://github.com/mahd3v/FrameTV/releases">دانلود نسخه تلویزیون</a></article>
 </div></div></section>
-<section class="faq"><div class="wrap"><h2>پرسش‌های پرتکرار</h2>
-<details><summary>فریم رایگان است؟</summary><p>بله، کاملاً رایگان و بدون تبلیغ است و اشتراک پولی ندارد.</p></details>
-<details><summary>بدون فیلترشکن کار می‌کند؟</summary><p>بله؛ با اینترنت ایران هم خانه، جستجو و لینک‌های پخش و دانلود می‌آیند. برای تریلر ممکن است فیلترشکن لازم شود.</p></details>
-<details><summary>برای استفاده باید ثبت‌نام کنم؟</summary><p>نه؛ بدون حساب هم همه‌چیز کار می‌کند. حساب فقط برای همگام‌سازی علاقه‌مندی‌ها و ادامه تماشا بین دستگاه‌هاست.</p></details>
-<details><summary>چطور نصبش کنم؟</summary><p>فایل دانلودشده را باز کن و نصب را تأیید کن؛ اگر گوشی اجازه نصب از مرورگر خواست، همان‌جا اجازه بده.</p></details>
-</div></section>
-<footer><div class="wrap">فریم — ساخته‌شده با ❤ برای فیلم‌دوست‌ها</div></footer>
-</body></html>
+<section id="faq"><div class="wrap"><div class="secHead reveal"><h2>پرسش‌های پرتکرار</h2></div><div class="faq">
+<details class="reveal"><summary>فریم رایگان است؟</summary><p>بله، فریم کاملاً رایگان است و اشتراک پولی ندارد.</p></details>
+<details class="reveal"><summary>بدون فیلترشکن هم کار می‌کند؟</summary><p>بله؛ خانه، جستجو، بازیگران عنوان‌های پرطرفدار و لینک‌ها بدون فیلترشکن هم می‌آیند.</p></details>
+<details class="reveal"><summary>حتماً باید حساب بسازم؟</summary><p>نه؛ بدون حساب هم می‌توانی ببینی، دانلود کنی و لیستت را نگه داری. حساب فقط برای همگام‌سازی بین دستگاه‌هاست.</p></details>
+<details class="reveal"><summary>چطور آپدیت کنم؟</summary><p>نسخه تازه را از همین صفحه دانلود و روی نسخه قبلی نصب کن؛ اطلاعاتت می‌ماند و کش قدیمی خودش پاک می‌شود.</p></details>
+</div></div></section>
+</main>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><a href="https://github.com/mahd3v/Frame">صفحه پروژه در گیت‌هاب</a></div></footer>
+<script>
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('in')}),{threshold:.12});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+</script></body></html>
