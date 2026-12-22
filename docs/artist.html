@@ -24,7 +24,7 @@
 <div class="workGrid" id="grid"></div>
 <p class="empty" id="status">در حال آماده‌سازی پوسترها…</p>
 </main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=12"></script><script src="account.js?v=1"></script><script>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=12"></script><script src="account.js?v=2"></script><script>
 const id=new URLSearchParams(location.search).get("id");
 const BAD_GENRE=new Set([10763,10764,10767]);
 function imgOk(src,ms=9000){return new Promise(res=>{const im=new Image();let done=false;const t=setTimeout(()=>{if(!done){done=true;res(false)}},ms);im.onload=()=>{if(!done){done=true;clearTimeout(t);res(im.naturalWidth>40)}};im.onerror=()=>{if(!done){done=true;clearTimeout(t);res(false)}};im.src=src})}

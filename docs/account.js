@@ -20,11 +20,12 @@ const acct={
    body:JSON.stringify({refresh_token:this.s.refresh_token})});
   if(!r.ok){this.s=null;return false}this.s=await r.json();return true},
  err(r){const m=((r.j&&(r.j.msg||r.j.message||r.j.error_description||r.j.error))||r.t||"").toLowerCase();
-  if(m.includes("invalid login"))return"نام کاربری یا رمز عبور اشتباه است";
+  if(m.includes("invalid login"))return"نام کاربری یا رمز عبور اشتباه است؛ اگر در اپ ایمیل بازیابی ثبت کرده‌ای، اینجا با همان ایمیل وارد شو";
   if(m.includes("already registered")||m.includes("already exists")||m.includes("duplicate")||m.includes("unique"))return"این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن";
   if(m.includes("password"))return"رمز عبور حداقل ۶ حرف باشد";
   return"انجام نشد؛ اینترنت را چک کن و دوباره تلاش کن"},
- norm(u){return u.trim().toLowerCase().replace(/^@/,"")},
+ norm(u){return u.replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d))
+  .replace(/[\s\u200c\u200f\ufeff]/g,"").toLowerCase().replace(/^@/,"")},
  valid(u,p){if(!/^[a-z0-9_]{3,20}$/.test(u))return"نام کاربری باید ۳ تا ۲۰ حرف انگلیسی کوچک، عدد یا _ باشد";
   if(p.length<6)return"رمز عبور حداقل ۶ حرف باشد";return null},
  async register(u,p,name){u=this.norm(u);const v=this.valid(u,p);if(v)return v;
@@ -37,12 +38,23 @@ const acct={
    return(ids&&ids.length===0)?"این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
     :"حساب ساخته شد؛ حالا وارد شو"}
   this.s=r.j;await this.ensureProfile(u,name);return null},
- async login(u,p){const inp=u.trim().toLowerCase();
-  const email=inp.includes("@")?inp:this.norm(inp)+"@frame.app";
-  if(!inp.includes("@")&&!/^[a-z0-9_]{3,20}$/.test(this.norm(inp)))return"نام کاربری را درست وارد کن";
+ async login(u,p){const inp=this.norm(u);
+  const email=inp.includes("@")?inp:inp+"@frame.app";
+  if(inp.includes("@")&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(inp))return"ایمیل را درست وارد کن";
+  if(!inp.includes("@")&&!/^[a-z0-9_]{3,20}$/.test(inp))return"نام کاربری را درست وارد کن";
   const r=await this.req("/auth/v1/token?grant_type=password",{method:"POST",body:{email,password:p}});
   if(!r.ok||!r.j||!r.j.access_token)return this.err(r);
-  this.s=r.j;await this.ensureProfile(this.norm(inp.split("@")[0]),"");return null},
+  this.s=r.j;await this.ensureProfile(inp.split("@")[0].replace(/[^a-z0-9_]/g,"").slice(0,20),"");return null},
+ async recover(email){const e=this.norm(email);
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)||e.endsWith("@frame.app"))return"ایمیل واقعی حسابت را وارد کن";
+  const r=await this.req("/auth/v1/recover?redirect_to="+encodeURIComponent(location.origin+"/account.html"),
+   {method:"POST",body:{email:e}});
+  return r.ok?null:this.err(r)},
+ async resetPassword(token,p){if(p.length<6)return"رمز عبور حداقل ۶ حرف باشد";
+  const r=await fetch(SB_URL+"/auth/v1/user",{method:"PUT",
+   headers:{"apikey":SB_KEY,"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+   body:JSON.stringify({password:p})});
+  return r.ok?null:"لینک بازیابی معتبر نیست یا منقضی شده؛ دوباره درخواست بده"},
  async logout(){try{await this.req("/auth/v1/logout",{method:"POST",auth:true})}catch(e){}
   this.s=null;location.href="account.html"},
  async ensureProfile(u,name){if(!this.user)return;

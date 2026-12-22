@@ -16,7 +16,7 @@
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span></div></footer>
-<script src="site.js?v=12"></script><script src="account.js?v=1"></script><script>
+<script src="site.js?v=12"></script><script src="account.js?v=2"></script><script>
 const main=document.getElementById("main");
 const posterUrl=p=>!p?"":(p.startsWith("http")?p:IMG+"w342"+p);
 function grid(items,cont){
@@ -35,24 +35,52 @@ function grid(items,cont){
 function authView(mode){
  main.innerHTML=`<div class="authBox">
   <h1>${mode==="reg"?"ثبت‌نام در فریم":"ورود به فریم"}</h1>
-  <p class="authHint">حساب سایت و اپ یکی است؛ با همان نام کاربری و رمز اپ وارد شو تا لیست من و ادامه تماشا سینک شود.</p>
+  <p class="authHint">حساب سایت و اپ یکی است؛ با همان نام کاربری و رمز اپ وارد شو تا لیست من و ادامه تماشا سینک شود. اگر در اپ ایمیل بازیابی ثبت کرده‌ای، با همان ایمیل وارد شو.</p>
   <div class="authTabs">
    <button type="button" id="tabLogin" class="${mode!=="reg"?"on":""}">ورود</button>
    <button type="button" id="tabReg" class="${mode==="reg"?"on":""}">ثبت‌نام</button>
   </div>
   ${mode==="reg"?`<label>اسم نمایشی<input id="fName" autocomplete="name" placeholder="مثلاً مهدی"></label>`:""}
-  <label>نام کاربری<input id="fUser" dir="ltr" autocomplete="username" placeholder="username"></label>
+  <label>${mode==="reg"?"نام کاربری":"نام کاربری یا ایمیل"}<input id="fUser" dir="ltr" autocomplete="username" placeholder="${mode==="reg"?"username":"username یا ایمیل"}"></label>
   <label>رمز عبور<input id="fPass" type="password" dir="ltr" autocomplete="${mode==="reg"?"new-password":"current-password"}"></label>
+  <button class="miniBtn" id="showPass" type="button">نمایش رمز</button>
   <p class="authErr" id="fErr"></p>
   <button class="btn authGo" id="fGo" type="button">${mode==="reg"?"ساخت حساب":"ورود"}</button>
+  ${mode!=="reg"?`<button class="miniBtn" id="forgotBtn" type="button">رمز را فراموش کردم</button>`:""}
  </div>`;
  tabLogin.onclick=()=>authView("login");tabReg.onclick=()=>authView("reg");
+ showPass.onclick=()=>{const s=fPass.type==="password";fPass.type=s?"text":"password";showPass.textContent=s?"پنهان کردن رمز":"نمایش رمز"};
+ const fb=document.getElementById("forgotBtn");if(fb)fb.onclick=()=>forgotView();
  fGo.onclick=async()=>{fErr.textContent="";fGo.disabled=true;fGo.textContent="صبر کن…";
   const e=mode==="reg"?await acct.register(fUser.value,fPass.value,document.getElementById("fName").value)
                       :await acct.login(fUser.value,fPass.value);
   if(e){fErr.textContent=e;fGo.disabled=false;fGo.textContent=mode==="reg"?"ساخت حساب":"ورود";return}
   profileView();};
  fPass.onkeydown=e=>{if(e.key==="Enter")fGo.click()};
+}
+function forgotView(){
+ main.innerHTML=`<div class="authBox"><h1>بازیابی رمز</h1>
+  <p class="authHint">ایمیل واقعی حسابت را وارد کن تا لینک ساخت رمز تازه برایت بیاید.</p>
+  <label>ایمیل<input id="rEmail" dir="ltr" autocomplete="email" placeholder="email@example.com"></label>
+  <p class="authErr" id="rErr"></p>
+  <button class="btn authGo" id="rGo" type="button">ارسال لینک بازیابی</button>
+  <button class="miniBtn" id="rBack" type="button">برگشت به ورود</button></div>`;
+ rBack.onclick=()=>authView("login");
+ rGo.onclick=async()=>{rErr.textContent="";rGo.disabled=true;rGo.textContent="صبر کن…";
+  const e=await acct.recover(rEmail.value);
+  rGo.disabled=false;rGo.textContent="ارسال لینک بازیابی";
+  rErr.textContent=e||"اگر این ایمیل روی حسابی باشد، لینک بازیابی برایش ارسال شد؛ ایمیلت را چک کن";};
+}
+function resetView(token){
+ main.innerHTML=`<div class="authBox"><h1>رمز تازه</h1>
+  <label>رمز عبور تازه<input id="nPass" type="password" dir="ltr" autocomplete="new-password"></label>
+  <p class="authErr" id="nErr"></p>
+  <button class="btn authGo" id="nGo" type="button">ثبت رمز تازه</button></div>`;
+ nGo.onclick=async()=>{nErr.textContent="";nGo.disabled=true;
+  const e=await acct.resetPassword(token,nPass.value);
+  if(e){nErr.textContent=e;nGo.disabled=false;return}
+  history.replaceState(null,"","account.html");authView("login");
+  document.getElementById("fErr").textContent="رمز تازه ثبت شد؛ حالا وارد شو";};
 }
 async function profileView(){
  main.innerHTML=`<p class="empty" style="padding:60px 0">در حال گرفتن حساب…</p>`;
@@ -99,5 +127,7 @@ async function profileView(){
   const e=await acct.patch(body);
   if(e){pMsg.textContent=e;b.disabled=false;return}profileView();});
 }
-acct.user?profileView():authView("login");
+const hashP=new URLSearchParams(location.hash.slice(1));
+if(hashP.get("type")==="recovery"&&hashP.get("access_token"))resetView(hashP.get("access_token"));
+else acct.user?profileView():authView("login");
 </script></body></html>
