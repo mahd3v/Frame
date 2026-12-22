@@ -1024,7 +1024,6 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                 }
                                 // ردیف دکمه‌های پایین
                                 Row(Modifier.fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1077,7 +1076,13 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                     PlayerAction(Icons.Filled.Lock, "قفل") {
                                         locked = true; controlsVisible = false
                                     }
-                                    // سمت چپ ردیف پایین (آخر ردیف در RTL): دکمه شیشه‌ای سفید
+                                    if (currentSource?.isDirect == false) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("دانلود: ${(tProgress * 100).toInt()}٪ • ${Api.humanSize(tRate)}/s",
+                                            color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                                    }
+                                    // گوشه گوشه سمت چپ پایین پلیر: فاصله خالی دکمه را به لبه چپ می‌چسباند
+                                    Spacer(Modifier.weight(1f))
                                     if (req.movie.isTv && req.season > 0) {
                                         Row(Modifier.clip(RoundedCornerShape(50))
                                             .background(Color.White.copy(alpha = 0.16f))
@@ -1090,11 +1095,6 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                             Text("قسمت‌ها", color = Color.White, fontFamily = Vazir,
                                                 fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }
-                                    }
-                                    if (currentSource?.isDirect == false) {
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("دانلود: ${(tProgress * 100).toInt()}٪ • ${Api.humanSize(tRate)}/s",
-                                            color = Silver, fontFamily = Vazir, fontSize = 12.sp)
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))

@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 34
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 92
-        versionName = "7.2"
+        versionCode = 93
+        versionName = "7.3"
     }
     signingConfigs {
         create("moviebox") {
