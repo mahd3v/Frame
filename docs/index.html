@@ -1,23 +1,112 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم | فیلم و سریال، ساده و حرفه‌ای</title><meta name="description" content="فریم؛ اپ فارسی فیلم و سریال با پخش و دانلود مستقیم، بازیگران با عکس و داستان تمیز.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css"></head><body>
-<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav><a class="btn small" href="download.html">دانلود فریم</a></div></header>
+<header><div class="wrap topbar"><a class="logo" href="./">FR<b>A</b>ME</a>
+<nav class="menu"><a href="./" class="on">خانه</a><a href="#" data-type="movie">فیلم</a><a href="#" data-type="tv">سریال</a><a href="download.html" class="appBtn">اپلیکیشن</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav>
+<form class="headSearch" action="catalog.html" method="get"><input name="q" type="search" placeholder="جستجو…" autocomplete="off"></form>
+</div></header>
 <main class="wrap">
-<div class="homeHead"><h1>فیلم و سریال، <span class="r">بدون دردسر.</span></h1>
-<p>اثر مورد علاقه‌ات را پیدا کن؛ داستان و بازیگرانش را ببین و در اپ فریم پخش کن.</p>
-<form class="searchBox" action="catalog.html" method="get"><input name="q" type="search" placeholder="اسم فیلم یا سریال را بنویس؛ فارسی یا انگلیسی…" autocomplete="off"><button class="btn" type="submit">جستجو</button></form></div>
-<section class="catRow" id="homeTrend"></section>
-<section class="catRow" id="homeAnime"></section>
-<section class="catRow" id="homePopS"></section>
-<section class="catRow" id="homePopM"></section>
-<section class="catRow" id="homeNew"></section>
-<div class="moreRow"><a class="btn ghost" href="catalog.html">مشاهده همه کاتالوگ</a></div>
+<form class="searchBox" action="catalog.html" method="get" id="mobileSearch"><input name="q" type="search" placeholder="اسم فیلم یا سریال را بنویس؛ فارسی یا انگلیسی…" autocomplete="off"><button class="btn" type="submit">جستجو</button></form>
+<div class="slider" id="slider"><p class="empty" style="padding:26px">در حال بارگذاری آثار برتر…</p></div>
+<div class="layout">
+<div>
+<div class="filters">
+<label>نوع<select id="fType"><option value="all">همه</option><option value="movie">فیلم</option><option value="tv">سریال</option></select></label>
+<label>ژانر<select id="fGenre"><option value="">همه ژانرها</option></select></label>
+<label>سال<select id="fYear"><option value="">همه سال‌ها</option></select></label>
+<label>امتیاز<select id="fRate"><option value="">هر امتیازی</option><option value="9">۹ به بالا</option><option value="8">۸ به بالا</option><option value="7">۷ به بالا</option><option value="6">۶ به بالا</option></select></label>
+</div>
+<div class="bigList" id="list"><p class="empty">در حال بارگذاری…</p></div>
+<div class="pager"><button id="prevBtn" type="button">قبلی</button><span id="pageInfo">صفحه ۱</span><button id="nextBtn" type="button">بعدی</button></div>
+</div>
+<aside class="side">
+<div class="sideBox"><h3>سریال‌های جدید</h3><div id="newSeries"><p class="empty">در حال بارگذاری…</p></div></div>
+<div class="sideBox"><h3>دسته‌بندی‌ها</h3><div class="catLinks" id="cats"></div></div>
+</aside>
+</div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
 <script src="site.js"></script><script>
-row(homeTrend,"ترند فیلم هفته","trending/movie/week",false);
-row(homeAnime,"انیمه‌های محبوب","discover/tv",true,{with_genres:16,with_original_language:"ja",sort_by:"popularity.desc","vote_count.gte":50});
-row(homePopS,"محبوب‌ترین سریال‌ها","tv/popular",true);
-row(homePopM,"محبوب‌ترین فیلم‌ها","movie/popular",false);
-row(homeNew,"تازه‌ترین فیلم‌ها","movie/now_playing",false);
+const $=id=>document.getElementById(id);
+let page=1,totalPages=1,slideTimer=null;
+const TV_GENRE={28:10759,12:10759,878:10765,14:10765,27:9648,10752:10768,37:37,53:9648,80:80};
+for(let y=new Date().getFullYear();y>=1960;y--){const o=document.createElement("option");o.value=y;o.textContent=fa(y);fYear.appendChild(o)}
+async function loadGenres(){
+  try{const d=await api("genre/movie/list");(d.genres||[]).forEach(g=>{
+    const o=document.createElement("option");o.value=g.id;o.textContent=g.name;fGenre.appendChild(o);
+    const b=document.createElement("button");b.type="button";b.textContent=g.name;
+    b.onclick=()=>{fGenre.value=g.id;page=1;loadList();window.scrollTo({top:slider.offsetTop+slider.offsetHeight,behavior:"smooth"})};
+    cats.appendChild(b);
+  })}catch(e){}
+}
+async function loadSlider(){
+  try{
+    const d=await api("trending/all/week");
+    const items=(d.results||[]).filter(x=>x.backdrop_path&&(x.media_type==="movie"||x.media_type==="tv")).slice(0,5);
+    slider.innerHTML=items.map((x,i)=>{const t=norm(x,x.media_type==="tv");return `<a class="slide${i?"":" on"}" href="title.html?id=${t.tv?"s":"m"}${t.id}" style="background-image:url(${IMG}w1280${t.backdrop})"><div class="slideInfo"><span class="rateBadge">★ ${fa((t.rate||0).toFixed(1))}</span><h2>${esc(t.title)}</h2><p>${esc(t.overview||"")}</p></div></a>`}).join("")+
+      `<div class="dots">${items.map((_,i)=>`<button type="button" class="${i?"":"on"}" data-i="${i}" aria-label="اسلاید ${fa(i+1)}"></button>`).join("")}</div>`;
+    let cur=0;const slides=[...slider.querySelectorAll(".slide")],dots=[...slider.querySelectorAll(".dots button")];
+    const go=i=>{cur=i;slides.forEach((s,j)=>s.classList.toggle("on",j===i));dots.forEach((s,j)=>s.classList.toggle("on",j===i))};
+    dots.forEach(b=>b.onclick=e=>{e.preventDefault();go(+b.dataset.i);restart()});
+    const restart=()=>{clearInterval(slideTimer);slideTimer=setInterval(()=>go((cur+1)%slides.length),5000)};
+    restart();
+  }catch(e){slider.innerHTML=`<p class="empty" style="padding:26px">اسلایدر بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`}
+}
+async function loadSide(){
+  try{const d=await api("tv/on_the_air");
+    newSeries.innerHTML=(d.results||[]).filter(x=>x.poster_path).slice(0,7).map(x=>{const t=norm(x,true);
+      return `<a class="sideItem" href="title.html?id=s${t.id}"><img loading="lazy" src="${IMG}w185${t.poster}" alt=""><span><b>${esc(t.title)}</b><span>${fa(t.year)} · ★ ${fa((t.rate||0).toFixed(1))}</span></span></a>`}).join("");
+  }catch(e){newSeries.innerHTML=`<p class="empty">بارگذاری نشد.</p>`}
+}
+function paramsFor(kind){
+  const p={sort_by:"popularity.desc",page,"vote_count.gte":30};
+  if(fGenre.value)p.with_genres=kind==="tv"?(TV_GENRE[fGenre.value]||fGenre.value):fGenre.value;
+  if(fYear.value)p[kind==="tv"?"first_air_date_year":"primary_release_year"]=fYear.value;
+  if(fRate.value)p["vote_average.gte"]=fRate.value;
+  return p;
+}
+async function bigCard(x){
+  const tv=x._tv,t=norm(x,tv);let det={};
+  try{det=await api(`${tv?"tv":"movie"}/${t.id}`,{append_to_response:"credits"})}catch(e){}
+  const genres=(det.genres||[]).map(g=>g.name).join("، ");
+  const runtime=det.runtime?fa(det.runtime)+" دقیقه":(det.number_of_seasons?fa(det.number_of_seasons)+" فصل":"");
+  const director=((det.credits||{}).crew||[]).find(c=>c.job==="Director")||((det.created_by||[])[0]);
+  const stars=((det.credits||{}).cast||[]).slice(0,4).map(c=>c.name).join("، ");
+  const country=((det.production_countries||[])[0]||{}).name||"";
+  return `<article class="bigCard">
+    <a class="bigPoster" href="title.html?id=${tv?"s":"m"}${t.id}">${t.poster?`<img loading="lazy" src="${IMG}w342${t.poster}" alt="">`:`<div class="noimg">FRAME</div>`}</a>
+    <div class="bigBody">
+      <h3><a href="title.html?id=${tv?"s":"m"}${t.id}">${esc(t.title)}</a></h3>
+      ${t.orig&&t.orig!==t.title?`<div class="orig">${esc(t.orig)}</div>`:""}
+      <div class="metaLine"><span>${tv?"سریال":"فیلم"}</span>${t.year?`<span>${fa(t.year)}</span>`:""}${runtime?`<span>${runtime}</span>`:""}${genres?`<span>${esc(genres)}</span>`:""}</div>
+      <div class="facts">
+      ${director?`<div><b>کارگردان:</b> ${esc(director.name)}</div>`:""}
+      ${stars?`<div><b>ستارگان:</b> ${esc(stars)}</div>`:""}
+      ${country?`<div><b>کشور:</b> ${esc(country)}</div>`:""}
+      </div>
+      <p class="bigStory">${esc(t.overview||det.overview||"خلاصه داستان این اثر هنوز نیامده است.")}</p>
+    </div>
+    <div class="bigRate"><b>${fa((t.rate||0).toFixed(1))}</b><span>امتیاز</span></div>
+  </article>`;
+}
+async function loadList(){
+  list.innerHTML=`<p class="empty">در حال بارگذاری…</p>`;
+  prevBtn.disabled=page<=1;pageInfo.textContent="صفحه "+fa(page);
+  try{
+    const kinds=fType.value==="all"?["movie","tv"]:[fType.value];
+    const res=await Promise.all(kinds.map(k=>api("discover/"+k,paramsFor(k))));
+    totalPages=Math.min(...res.map(r=>r.total_pages||1),500);
+    let items=res.flatMap((r,i)=>r.results.map(x=>({...x,_tv:kinds[i]==="tv"})));
+    items=items.filter(x=>x.poster_path).sort((a,b)=>(b.popularity||0)-(a.popularity||0)).slice(0,12);
+    list.innerHTML=items.length?(await Promise.all(items.map(bigCard))).join(""):`<p class="empty">با این فیلترها چیزی پیدا نشد.</p>`;
+    nextBtn.disabled=page>=totalPages;
+  }catch(e){list.innerHTML=`<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`;nextBtn.disabled=true}
+}
+[fType,fGenre,fYear,fRate].forEach(el=>el.addEventListener("change",()=>{page=1;loadList()}));
+prevBtn.onclick=()=>{if(page>1){page--;loadList()}};
+nextBtn.onclick=()=>{if(page<totalPages){page++;loadList()}};
+document.querySelectorAll("[data-type]").forEach(a=>a.onclick=e=>{e.preventDefault();fType.value=a.dataset.type;page=1;loadList();
+  document.querySelectorAll(".menu a").forEach(m=>m.classList.remove("on"));a.classList.add("on")});
+if(matchMedia("(min-width:701px)").matches)mobileSearch.style.display="none";
+loadGenres();loadSlider();loadSide();loadList();
 </script></body></html>
