@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>دانلود سریال | فریم</title><meta name="description" content="دانلود سریال در فریم؛ پوستر، داستان و بازیگران.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=9"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=10"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -18,16 +18,18 @@
 </div>
 </div></header>
 <main class="wrap">
-<div class="crumb">فریم ‹ <b>دانلود سریال</b></div>
-<h1 class="gridTitle"><span>دانلود سریال</span></h1>
+<div class="crumb" id="crumb">فریم ‹ <b>دانلود سریال</b></div>
+<h1 class="gridTitle" id="gridTitle"><span>دانلود سریال</span></h1>
 <div class="workGrid" id="grid"></div><p class="empty" id="status">در حال آماده‌سازی پوسترها…</p>
 <div class="pagerNums" id="pager"></div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=9"></script><script>
+<script src="site.js?v=10"></script><script>
 const TV=true;
 let page=Math.max(1,parseInt(new URLSearchParams(location.search).get("page")||"1")),total=1;
-const genre=new URLSearchParams(location.search).get("genre")||"";
+const GENRE_FA={28:"اکشن",12:"ماجراجویی",16:"انیمیشن",35:"کمدی",80:"جنایی",99:"مستند",18:"درام",10751:"خانوادگی",14:"فانتزی",36:"تاریخی",27:"ترسناک",10402:"موسیقی",9648:"رازآلود",10749:"عاشقانه",878:"علمی‌تخیلی",10770:"فیلم تلویزیونی",53:"هیجان‌انگیز",10752:"جنگی",37:"وسترن",10759:"اکشن و ماجراجویی",10762:"کودک",10763:"اخبار",10764:"ریالیتی",10765:"علمی‌تخیلی و فانتزی",10766:"سریال روزانه",10767:"تاک‌شو",10768:"جنگی و سیاسی"};
+const genre=(new URLSearchParams(location.search).get("genre")||"").replace(/[^0-9]/g,"");
+if(genre&&GENRE_FA[genre]){const gn=GENRE_FA[genre];gridTitle.innerHTML="<span>دانلود سریال "+gn+"</span>";crumb.innerHTML="فریم ‹ <b>دانلود سریال</b> ‹ <b>"+gn+"</b>";document.title="دانلود سریال "+gn+" | فریم"}
 const PER=18;
 function imgOk(src,ms=9000){return new Promise(res=>{const im=new Image();let done=false;const t=setTimeout(()=>{if(!done){done=true;res(false)}},ms);im.onload=()=>{if(!done){done=true;clearTimeout(t);res(im.naturalWidth>40)}};im.onerror=()=>{if(!done){done=true;clearTimeout(t);res(false)}};im.src=src})}
 async function posterOk(path){
