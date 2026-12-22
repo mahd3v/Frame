@@ -1,44 +1,47 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-<meta charset="utf-8">
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>فریم</title>
+<title>تماشا در فریم</title>
 <style>
-  body { margin:0; background:#000; color:#fff; font-family:Tahoma, Arial, sans-serif;
-         display:flex; flex-direction:column; align-items:center; justify-content:center;
-         min-height:100vh; text-align:center; padding:24px; box-sizing:border-box; }
-  .logo { font-size:44px; font-weight:bold; color:#e50914; letter-spacing:2px; }
-  p { color:#b3b3b3; font-size:16px; line-height:1.9; }
-  a.btn { display:block; width:100%; max-width:320px; margin:10px auto; padding:16px;
-          border-radius:999px; text-decoration:none; font-size:17px; font-weight:bold; }
-  .open { background:#e50914; color:#fff; }
-  .dl { background:#1c1c1c; color:#fff; border:1px solid #333; }
-</style>
-</head>
-<body>
-  <div class="logo">FRAME</div>
-  <p id="msg">در حال باز کردن فریم…</p>
-  <a class="btn open" id="openBtn" href="#">باز کردن در فریم</a>
-  <a class="btn dl" href="https://github.com/mahd3v/Frame/releases/latest">دانلود فریم</a>
+*{box-sizing:border-box}body{margin:0;background:#000;color:#fff;font-family:Tahoma,Arial,sans-serif;line-height:1.9}
+a{color:#fff}.wrap{max-width:980px;margin:0 auto;padding:0 20px}
+header{position:sticky;top:0;background:rgba(0,0,0,.85);backdrop-filter:blur(8px);border-bottom:1px solid #1c1c1c;z-index:5}
+.nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0}
+.logo{font-size:30px;font-weight:900;color:#e50914;letter-spacing:3px}
+.hero{text-align:center;padding:90px 20px 70px;background:radial-gradient(ellipse at 50% -10%,rgba(229,9,20,.35),transparent 60%)}
+.hero h1{font-size:52px;margin:0 0 10px}.hero h1 span{color:#e50914}
+.hero p{color:#cfcfcf;font-size:19px;max-width:640px;margin:0 auto 30px}
+.btn{display:inline-block;padding:16px 38px;border-radius:999px;text-decoration:none;font-size:18px;font-weight:bold;margin:6px}
+.red{background:#e50914}.dark{background:#1c1c1c;border:1px solid #333}
+.ver{color:#888;font-size:14px;margin-top:14px}
+section{padding:50px 0}h2{font-size:30px;text-align:center;margin:0 0 30px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:#111;border:1px solid #222;border-radius:20px;padding:24px}
+.card h3{margin:0 0 8px;color:#ff4d55;font-size:19px}.card p{margin:0;color:#bbb}
+.faq details{background:#111;border:1px solid #222;border-radius:16px;padding:16px 20px;margin-bottom:12px}
+.faq summary{cursor:pointer;font-weight:bold}.faq p{color:#bbb;margin:10px 0 0}
+footer{border-top:1px solid #1c1c1c;padding:30px 0;text-align:center;color:#888}
+@media(max-width:600px){.hero h1{font-size:36px}.hero{padding:60px 16px 50px}}
+
+.center{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.title{font-size:34px;font-weight:900;margin:18px 0 4px}.meta{color:#ffb400;font-size:17px}
+.msg{color:#bbb;margin:16px 0 8px}</style></head><body>
+<div class="center"><div class="logo" style="font-size:44px">FRAME</div>
+<div class="title" id="t">تماشا در فریم</div><div class="meta" id="m"></div>
+<p class="msg" id="msg">در حال باز کردن فریم…</p>
+<a class="btn red" id="open" href="#">باز کردن در فریم</a>
+<a class="btn dark" href="https://github.com/mahd3v/Frame/releases/latest">دانلود فریم</a>
+<a class="btn dark" href="./">سایت فریم</a></div>
 <script>
-  var id = new URLSearchParams(location.search).get('t') || '';
-  var deep = 'frame://t/' + encodeURIComponent(id);
-  document.getElementById('openBtn').href = deep;
-  if (id) {
-    var opened = false;
-    document.addEventListener('visibilitychange', function () {
-      if (document.hidden) opened = true;
-    });
-    location.href = deep;
-    setTimeout(function () {
-      if (!opened && !document.hidden) {
-        document.getElementById('msg').textContent =
-          'اگر فریم روی گوشی‌ات نیست، اول دانلودش کن:';
-        location.href = 'https://github.com/mahd3v/Frame/releases/latest';
-      }
-    }, 3000);
-  }
-</script>
-</body>
-</html>
+var q=new URLSearchParams(location.search);
+var id=q.get('t')||'',name=q.get('n')||'',year=q.get('y')||'',rate=q.get('r')||'';
+if(name)document.getElementById('t').textContent=name+(year?' ('+year+')':'');
+if(rate)document.getElementById('m').textContent='امتیاز '+rate+'/10';
+var deep='frame://t/'+encodeURIComponent(id);
+document.getElementById('open').href=deep;
+if(id){var opened=false;
+document.addEventListener('visibilitychange',function(){if(document.hidden)opened=true;});
+location.href=deep;
+setTimeout(function(){if(!opened&&!document.hidden)
+document.getElementById('msg').textContent='اگر فریم روی گوشی‌ات نیست، اول دانلودش کن:';},2500);}
+</script></body></html>

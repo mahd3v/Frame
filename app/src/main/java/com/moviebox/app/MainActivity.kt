@@ -2220,8 +2220,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             numeric.all { it.isDigit() })
             (if (movie.isTv) "s" else "m") + numeric else movie.id
         // لینک اینترنتی قابل کلیک؛ صفحه واسط برنامه را باز می‌کند یا به دانلود می‌رود
-        val webLink = "https://raw.githack.com/mahd3v/Frame/main/docs/frame.html?t=" +
-            java.net.URLEncoder.encode(shortId, "UTF-8")
+        val webLink = "https://mahd3v.github.io/Frame/t.html?t=" +
+            java.net.URLEncoder.encode(shortId, "UTF-8") +
+            "&n=" + java.net.URLEncoder.encode(movie.title, "UTF-8") +
+            (if (movie.year > 0) "&y=" + movie.year else "") +
+            (if (movie.rating > 0) "&r=" + String.format("%.1f", movie.rating) else "")
         val shareText = buildString {
             append(movie.title)
             if (movie.year > 0) append(" (${movie.year})")
