@@ -38,7 +38,7 @@ const acct={
   if(!this.validEmail(email))return"ایمیل واقعی را درست وارد کن";
   const av=await this.req("/rest/v1/rpc/username_available",{method:"POST",body:{p_username:u}});
   if(av.ok&&av.t.trim()==="false")return"این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن";
-  const r=await this.req("/auth/v1/signup",{method:"POST",body:{email,password:p,
+  const r=await this.req("/auth/v1/signup?redirect_to="+encodeURIComponent("https://doodkesh.tech/account.html"),{method:"POST",body:{email,password:p,
    data:{username:u,display_name:(name||"").trim()||u}}});
   if(!r.ok)return this.err(r);
   if(!r.j||!r.j.access_token){const ids=r.j&&r.j.user&&r.j.user.identities;
@@ -70,7 +70,7 @@ const acct={
   return null},
  async recover(email){const e=this.norm(email);
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)||e.endsWith("@frame.app"))return"ایمیل واقعی حسابت را وارد کن";
-  const r=await this.req("/auth/v1/recover?redirect_to="+encodeURIComponent(location.origin+"/account.html"),
+  const r=await this.req("/auth/v1/recover?redirect_to="+encodeURIComponent("https://doodkesh.tech/account.html"),
    {method:"POST",body:{email:e}});
   return r.ok?null:this.err(r)},
  async resetPassword(token,p){if(p.length<6)return"رمز عبور حداقل ۶ حرف باشد";

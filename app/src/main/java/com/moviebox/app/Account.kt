@@ -452,7 +452,7 @@ object Account {
             JSONObject().put("p_username", username))
         if (avail.ok && avail.text.trim() == "false")
             return "این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن"
-        val r = request(c, "POST", "/auth/v1/signup", JSONObject()
+        val r = request(c, "POST", "/auth/v1/signup?redirect_to=frame%3A%2F%2Femail-confirmed", JSONObject()
             .put("email", email).put("password", password)
             .put("data", JSONObject().put("username", username)
                 .put("display_name", name.trim().ifBlank { username })))

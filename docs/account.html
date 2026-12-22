@@ -1,39 +1,47 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>حساب کاربری | فریم</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=12"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=13"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
 <div class="brandBtns"><a class="pillBtn" href="about.html">قابلیت‌ها و پرسش‌ها</a><a class="pillBtn red" href="download.html">دانلود اپلیکیشن</a></div>
 </div>
 <div class="navRow"><nav class="menu2">
-<a href="./"><span>خانه<small>HOME</small></span></a>
-<a href="movies.html"><span>فیلم<small>MOVIES</small></span></a>
-<a href="series.html"><span>سریال<small>SERIES</small></span></a>
-<a href="artists.html"><span>هنرمندان<small>ARTISTS</small></span></a>
-<a href="download.html"><span>اپلیکیشن<small>APP</small></span></a>
-</nav></div>
+<a href="./"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg><span>خانه<small>HOME</small></span></a>
+<a href="movies.html"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 15h4M17 10h4M17 15h4"/></svg><span>فیلم<small>MOVIES</small></span></a>
+<a href="series.html"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/></svg><span>سریال<small>SERIES</small></span></a>
+<a href="artists.html"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>هنرمندان<small>ARTISTS</small></span></a>
+<a href="download.html"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>اپلیکیشن<small>APP</small></span></a>
+</nav>
+<form class="headSearch2" action="catalog.html" method="get"><input name="q" type="search" placeholder="جستجو کنید…" autocomplete="off"><button type="submit" aria-label="جستجو"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button></form>
+</div>
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span></div></footer>
-<script src="site.js?v=12"></script><script src="account.js?v=3"></script><script>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
+<script src="site.js?v=12"></script><script src="account.js?v=4"></script><script>
 const main=document.getElementById("main");
 const posterUrl=p=>!p?"":(p.startsWith("http")?p:IMG+"w342"+p);
 function grid(items,cont){
- if(!items.length)return `<p class="empty">هنوز چیزی نیست.</p>`;
- return `<div class="workGrid">${items.map((x,i)=>{
+ if(!items.length)return `<div class="acctEmpty">
+   <span class="acctEmptyIcon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 15h4M17 10h4M17 15h4"/></svg></span>
+   <b>${cont?"هنوز تماشایی شروع نشده":"لیستت هنوز خالی است"}</b>
+   <p>${cont?"هر فیلمی را در اپ یا سایت شروع کنی، ادامه‌اش همین‌جا می‌آید.":"اثرهای محبوبت را نشان کن تا همیشه دم دستت باشند."}</p>
+   <a class="btn small" href="movies.html">دیدن فیلم‌ها</a></div>`;
+ return `<div class="workGrid acctGrid">${items.map((x,i)=>{
   const m=cont?x.movie:x; if(!m||!m.id)return"";
   const raw=(m.isTv?"s":"m")+String(m.id).replace(/^[ms]/,"");
   const meta=cont?esc(x.epLabel||""):(m.year?fa(m.year):"");
   const pct=cont&&x.durationMs?Math.min(100,Math.round(x.positionMs/x.durationMs*100)):0;
-  return `<div class="workCard"><a href="title.html?id=${raw}" style="color:#fff;text-decoration:none">
-   <span class="workPoster">${m.poster?`<img loading="lazy" src="${posterUrl(m.poster)}" alt="">`:""}</span>
+  return `<div class="workCard acctCard"><a href="title.html?id=${raw}">
+   <span class="workPoster">${m.poster?`<img loading="lazy" src="${posterUrl(m.poster)}" alt="">`:`<span class="acctNoPoster">FRAME</span>`}
+   <span class="acctType">${m.isTv?"سریال":"فیلم"}</span>
+   ${pct?`<span class="acctProgress"><i style="width:${pct}%"></i></span>`:""}</span>
    <span class="workName">${esc(m.title||"بدون نام")}</span>
    <span class="workMeta">${meta}${pct?" · "+fa(pct)+"٪ دیده شده":""}</span></a>
-   <button class="miniBtn" data-del="${cont?"c":"f"}:${i}" type="button">حذف</button></div>`}).join("")}</div>`;
+   <button class="acctDel" data-del="${cont?"c":"f"}:${i}" type="button" aria-label="حذف از لیست" title="حذف">×</button></div>`}).join("")}</div>`;
 }
 function authView(mode){
- main.innerHTML=`<div class="authBox">
+ main.innerHTML=`<div class="authBox"><span class="authMark">F</span>
   <h1>${mode==="reg"?"ثبت‌نام در فریم":"ورود به فریم"}</h1>
   <p class="authHint">حساب سایت و اپ یکی است. ثبت‌نام با نام کاربری، ایمیل واقعی و رمز است؛ ورود با نام کاربری یا ایمیل کار می‌کند و لیست من و ادامه تماشا بین سایت و اپ سینک می‌شود.</p>
   <div class="authTabs">
@@ -60,7 +68,7 @@ function authView(mode){
  fPass.onkeydown=e=>{if(e.key==="Enter")fGo.click()};
 }
 function forgotView(){
- main.innerHTML=`<div class="authBox"><h1>بازیابی رمز</h1>
+ main.innerHTML=`<div class="authBox"><span class="authMark">F</span><h1>بازیابی رمز</h1>
   <p class="authHint">ایمیل واقعی حسابت را وارد کن تا لینک ساخت رمز تازه برایت بیاید.</p>
   <label>ایمیل<input id="rEmail" dir="ltr" autocomplete="email" placeholder="email@example.com"></label>
   <p class="authErr" id="rErr"></p>
@@ -73,7 +81,7 @@ function forgotView(){
   rErr.textContent=e||"اگر این ایمیل روی حسابی باشد، لینک بازیابی برایش ارسال شد؛ ایمیلت را چک کن";};
 }
 function resetView(token){
- main.innerHTML=`<div class="authBox"><h1>رمز تازه</h1>
+ main.innerHTML=`<div class="authBox"><span class="authMark">F</span><h1>رمز تازه</h1>
   <label>رمز عبور تازه<input id="nPass" type="password" dir="ltr" autocomplete="new-password"></label>
   <p class="authErr" id="nErr"></p>
   <button class="btn authGo" id="nGo" type="button">ثبت رمز تازه</button></div>`;
@@ -90,30 +98,60 @@ async function profileView(){
  const favs=Array.isArray(p.favorites)?p.favorites:[];
  const cont=Array.isArray(p.continue_watching)?p.continue_watching:[];
  main.innerHTML=`
- <div class="artistHead">
-  ${p.avatar?`<img class="artistPhoto" src="${p.avatar}" alt="">`:`<div class="artistPhoto artistLetter">${esc((p.display_name||p.username||"?").slice(0,1))}</div>`}
-  <div class="artistInfo"><h1 style="text-align:right">${esc(p.display_name||p.username)}</h1>
-  <div class="artistBadges"><span dir="ltr">@${esc(p.username)}</span>
-  <span>${fa(favs.length)} علاقه‌مندی</span><span>${fa(cont.length)} ادامه تماشا</span></div></div>
- </div>
- <div class="acctActions">
-  <label class="inlineLab">اسم نمایشی<input id="pName" value="${esc(p.display_name||"")}"></label>
-  <button class="btn small" id="saveName" type="button">ذخیره اسم</button>
-  <button class="btn small ghost" id="logoutBtn" type="button">خروج از حساب</button>
- </div>
- <p class="authErr" id="pMsg"></p>
- <section class="syncBox">
-  <h2>اتصال به اپ و سینک</h2>
-  <p>در اپ فریم با همین نام کاربری و رمز وارد شو؛ لیست من و ادامه تماشا بین سایت، گوشی و تلویزیون خودکار سینک می‌شود.</p>
-  <div class="actions"><a class="btn" href="frame://">باز کردن اپ فریم</a>
-  <a class="btn ghost" href="download.html">دانلود اپ</a></div>
-  <label class="inlineLab">کد اتصال تلویزیون<input id="tvCode" dir="ltr" placeholder="کد ۸ حرفی روی تلویزیون"></label>
-  <button class="btn small" id="tvGo" type="button">وصل کردن تلویزیون</button>
+ <div class="acctPage">
+ <section class="acctHero">
+  <div class="acctHeroMain">
+   <span class="acctAvatarWrap">${p.avatar?`<img class="acctAvatar" src="${p.avatar}" alt="">`:`<span class="acctAvatar acctLetter">${esc((p.display_name||p.username||"?").slice(0,1))}</span>`}<i></i></span>
+   <div class="acctHeroInfo">
+    <span class="acctKicker">حساب کاربری فریم</span>
+    <h1>${esc(p.display_name||p.username)}</h1>
+    <span class="acctUser" dir="ltr">@${esc(p.username)}</span>
+   </div>
+  </div>
+  <div class="acctStats">
+   <a href="#favSec"><b>${fa(favs.length)}</b><span>علاقه‌مندی</span></a>
+   <a href="#contSec"><b>${fa(cont.length)}</b><span>ادامه تماشا</span></a>
+   <span class="acctSyncStat"><b><i></i>سینک فعال</b><span>همه دستگاه‌ها</span></span>
+  </div>
  </section>
- <h2 class="worksTitle">لیست من <span>علاقه‌مندی‌ها</span></h2>
- <div id="favGrid">${grid(favs,false)}</div>
- <h2 class="worksTitle">ادامه تماشا</h2>
- <div id="contGrid">${grid(cont,true)}</div>`;
+ <p class="authErr acctMsg" id="pMsg"></p>
+ <div class="acctLayout">
+  <div class="acctMainCol">
+   <section class="acctSection" id="contSec">
+    <div class="acctSecHead"><div><h2>ادامه تماشا</h2><p>از همان‌جا که رها کردی ادامه بده</p></div><span>${fa(cont.length)} اثر</span></div>
+    <div id="contGrid">${grid(cont,true)}</div>
+   </section>
+   <section class="acctSection" id="favSec">
+    <div class="acctSecHead"><div><h2>لیست من</h2><p>علاقه‌مندی‌هایی که نشان کرده‌ای</p></div><span>${fa(favs.length)} اثر</span></div>
+    <div id="favGrid">${grid(favs,false)}</div>
+   </section>
+  </div>
+  <aside class="acctSideCol">
+   <section class="acctPanel acctSyncPanel">
+    <span class="acctPanelTag">اتصال و سینک</span>
+    <h2>فریم روی همه دستگاه‌ها</h2>
+    <p>با همین حساب در اپ وارد شو؛ لیست من و ادامه تماشا بین سایت، گوشی و تلویزیون خودکار یکی می‌شود.</p>
+    <div class="acctDeviceRow">
+     <a class="btn" href="frame://">باز کردن اپ فریم</a>
+     <a class="btn ghost" href="download.html">دانلود اپ</a>
+    </div>
+    <div class="acctTvBox">
+     <label for="tvCode">اتصال تلویزیون</label>
+     <p>کد ۸ حرفی روی تلویزیون را اینجا وارد کن.</p>
+     <div class="acctTvRow"><input id="tvCode" dir="ltr" placeholder="ABCD1234" maxlength="10" autocomplete="off">
+     <button class="btn small" id="tvGo" type="button">وصل کردن</button></div>
+    </div>
+   </section>
+   <section class="acctPanel">
+    <span class="acctPanelTag">تنظیمات حساب</span>
+    <h2>مشخصات تو</h2>
+    <label class="acctField">اسم نمایشی<input id="pName" value="${esc(p.display_name||"")}" maxlength="60"></label>
+    <button class="btn acctSave" id="saveName" type="button">ذخیره اسم</button>
+    <button class="acctLogout" id="logoutBtn" type="button">خروج از حساب</button>
+   </section>
+  </aside>
+ </div>
+ </div>`;
  saveName.onclick=async()=>{const e=await acct.patch({display_name:pName.value.trim().slice(0,60)});
   pMsg.textContent=e||"ذخیره شد";if(!e)profileView()};
  logoutBtn.onclick=()=>acct.logout();
@@ -129,6 +167,15 @@ async function profileView(){
   if(e){pMsg.textContent=e;b.disabled=false;return}profileView();});
 }
 const hashP=new URLSearchParams(location.hash.slice(1));
+const qP=new URLSearchParams(location.search);
+const linkErr=hashP.get("error_description")||qP.get("error_description");
 if(hashP.get("type")==="recovery"&&hashP.get("access_token"))resetView(hashP.get("access_token"));
-else acct.user?profileView():authView("login");
+else if((hashP.get("type")==="signup"||hashP.get("type")==="email_change")&&hashP.get("access_token")){
+ acct.s={access_token:hashP.get("access_token"),refresh_token:hashP.get("refresh_token")||"",user:null};
+ history.replaceState(null,"","account.html");
+ acct.req("/auth/v1/user",{auth:true}).then(r=>{if(r.ok&&r.j){acct.s={...acct.s,user:r.j};profileView()}
+  else{acct.s=null;authView("login");document.getElementById("fErr").textContent="ایمیلت تأیید شد؛ حالا وارد شو"}});
+}
+else{acct.user?profileView():authView("login");
+ if(linkErr){const e=document.getElementById("fErr");if(e)e.textContent="لینک ایمیل معتبر نیست یا منقضی شده؛ دوباره درخواست بده"}}
 </script></body></html>
