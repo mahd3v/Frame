@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم | فیلم و سریال، ساده و حرفه‌ای</title><meta name="description" content="فریم؛ اپ فارسی فیلم و سریال با پخش و دانلود مستقیم، بازیگران با عکس و داستان تمیز.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=10"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=11"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -62,10 +62,12 @@
 </div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=10"></script><script>
+<script src="site.js?v=11"></script><script>
 const $=id=>document.getElementById(id);
 let page=1,totalPages=1,heroTimer=null,fType="all",personId="";
-const TV_GENRE={28:10759,12:10759,878:10765,14:10765,27:9648,10752:10768,37:37,53:9648,80:80};
+const TV_GENRE={28:"10759",12:"10759",16:"16",35:"35",80:"80",99:"99",18:"18",10751:"10751",14:"10765",878:"10765",10752:"10768",37:"37",10759:"10759",10762:"10762",10763:"10763",10764:"10764",10765:"10765",10766:"10766",10767:"10767",10768:"10768"};
+const MOVIE_GENRE={28:"28",12:"12",16:"16",35:"35",80:"80",99:"99",18:"18",10751:"10751",14:"14",36:"36",27:"27",10402:"10402",9648:"9648",10749:"10749",878:"878",10770:"10770",53:"53",10752:"10752",37:"37",10759:"28|12",10765:"878|14",10768:"10752"};
+const TV_TYPE={10764:3,10767:5,10763:1,99:0};
 function rangeLbl(){yearLbl.textContent=fYearMin.value+" - "+fYearMax.value;rateLbl.textContent=(+fRateMin.value).toFixed(1)+" - "+(+fRateMax.value).toFixed(1)}
 [fYearMin,fYearMax,fRateMin,fRateMax].forEach(el=>el.addEventListener("input",()=>{
   if(+fYearMin.value>+fYearMax.value)[fYearMin.value,fYearMax.value]=[fYearMax.value,fYearMin.value];
@@ -73,16 +75,19 @@ function rangeLbl(){yearLbl.textContent=fYearMin.value+" - "+fYearMax.value;rate
   rangeLbl()}));rangeLbl();
 fTypeSeg.querySelectorAll("button").forEach(b=>b.onclick=()=>{fType=b.dataset.v;fTypeSeg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));page=1;loadList()});
 const GENRE_FA={28:"اکشن",12:"ماجراجویی",16:"انیمیشن",35:"کمدی",80:"جنایی",99:"مستند",18:"درام",10751:"خانوادگی",14:"فانتزی",36:"تاریخی",27:"ترسناک",10402:"موسیقی",9648:"رازآلود",10749:"عاشقانه",878:"علمی‌تخیلی",10770:"فیلم تلویزیونی",53:"هیجان‌انگیز",10752:"جنگی",37:"وسترن",10759:"اکشن و ماجراجویی",10762:"کودک",10763:"اخبار",10764:"ریالیتی",10765:"علمی‌تخیلی و فانتزی",10766:"سریال روزانه",10767:"تاک‌شو",10768:"جنگی و سیاسی"};
-async function loadGenres(){
-  try{let d;try{d=await api("genre/movie/list")}catch(e){d={genres:[28,12,16,35,80,99,18,10751,14,36,27,10402,9648,10749,878,53,10752,37].map(id=>({id}))}}(d.genres||[]).forEach(g=>{g.name=GENRE_FA[g.id]||g.name||"ژانر";
-    const o=document.createElement("option");o.value=g.id;o.textContent=g.name;fGenre.appendChild(o);
-    const b=document.createElement("a");b.href="movies.html?genre="+g.id;b.innerHTML=esc(g.name)+"<span>‹</span>";
+const MOVIE_CATS=[28,12,16,35,80,99,18,10751,14,36,27,10402,9648,10749,878,53,10752,37,10770];
+const TV_CATS=[10759,16,35,80,99,18,10751,10762,9648,10763,10764,10765,10766,10767,10768,37];
+function loadGenres(){
+  MOVIE_CATS.forEach(id=>{
+    const o=document.createElement("option");o.value=id;o.textContent=GENRE_FA[id];fGenre.appendChild(o);
+    const b=document.createElement("a");b.href="movies.html?genre="+id;b.innerHTML=esc(GENRE_FA[id])+"<span>‹</span>";
     cats.appendChild(b);
-  })}catch(e){}
-  try{let d;try{d=await api("genre/tv/list")}catch(e){d={genres:[10759,16,35,80,99,18,10751,10762,9648,10765,10766,10767,10768,37].map(id=>({id}))}}(d.genres||[]).slice(0,14).forEach(g=>{g.name=GENRE_FA[g.id]||g.name||"ژانر";
-    const b=document.createElement("a");b.href="series.html?genre="+g.id;b.innerHTML=esc(g.name)+"<span>‹</span>";
+  });
+  TV_CATS.forEach(id=>{
+    if(!MOVIE_CATS.includes(id)){const o=document.createElement("option");o.value=id;o.textContent=GENRE_FA[id]+" (سریال)";fGenre.appendChild(o)}
+    const b=document.createElement("a");b.href="series.html?genre="+id;b.innerHTML=esc(GENRE_FA[id])+"<span>‹</span>";
     catsTv.appendChild(b);
-  })}catch(e){}
+  });
 }
 async function loadHero(){
   try{
@@ -131,8 +136,15 @@ async function loadDub(){
 }
 function paramsFor(kind){
   const p={sort_by:kind==="tv"&&fSort.value==="primary_release_date.desc"?"first_air_date.desc":fSort.value,page,"vote_count.gte":fSort.value==="vote_average.desc"?300:(kind==="tv"?150:30)};
-  if(kind==="tv")p.without_genres="10767,10764,10763,10766";
-  if(fGenre.value)p.with_genres=kind==="tv"?(TV_GENRE[fGenre.value]||fGenre.value):fGenre.value;
+  let mapped="";
+  if(fGenre.value){mapped=(kind==="tv"?TV_GENRE:MOVIE_GENRE)[fGenre.value]||"";if(!mapped)return null;p.with_genres=mapped}
+  if(kind==="tv"){
+    const special=[10767,10764,10763,10766];
+    const without=special.filter(g=>String(g)!==mapped);
+    if([10764,10767,10763,10766,99].includes(+mapped))without.push(16);
+    p.without_genres=without.join(",");
+    if(TV_TYPE[mapped]!==undefined)p.with_type=TV_TYPE[mapped];
+  }
   if(+fYearMin.value>1960||+fYearMax.value<2026){p[(kind==="tv"?"first_air_date":"primary_release_date")+".gte"]=fYearMin.value+"-01-01";p[(kind==="tv"?"first_air_date":"primary_release_date")+".lte"]=fYearMax.value+"-12-31"}
   if(+fRateMin.value>0)p["vote_average.gte"]=fRateMin.value;
   if(+fRateMax.value<10)p["vote_average.lte"]=fRateMax.value;
@@ -183,7 +195,8 @@ async function loadList(){
   list.innerHTML=`<p class="empty">در حال بارگذاری…</p>`;
   prevBtn.disabled=page<=1;pageInfo.textContent="صفحه "+fa(page);
   try{
-    const kinds=fType==="all"?["movie","tv"]:[fType];
+    const kinds=(fType==="all"?["movie","tv"]:[fType]).filter(k=>paramsFor(k));
+    if(!kinds.length){list.innerHTML=`<p class="empty">این ژانر برای این نوع اثر وجود ندارد.</p>`;nextBtn.disabled=true;return}
     const res=await Promise.all(kinds.map(k=>api("discover/"+k,paramsFor(k))));
     totalPages=Math.min(...res.map(r=>r.total_pages||1),500);
     let items=res.flatMap((r,i)=>r.results.map(x=>({...x,_tv:kinds[i]==="tv"})));
