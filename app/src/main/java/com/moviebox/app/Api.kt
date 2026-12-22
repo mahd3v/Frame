@@ -152,70 +152,9 @@ object Api {
         return null
     }
 
-    /**
-     * کاتالوگ آماده صفحه خانه؛ وقتی TMDB بدون فیلترشکن باز نمی‌شود خانه خالی نمی‌ماند.
-     * ترتیب آینه‌ها: اول آروان (داخل ایران، بدون فیلترشکن باز می‌شود)، بعد آینه‌های
-     * jsDelivr، و در آخر کاتالوگ داخلی خود اپ (assets/catalog/home.json) تا حتی
-     * بدون اینترنت هم خانه بالا بیاید.
-     */
-    fun catalogHome(ctx: Context? = null): List<Pair<String, List<Movie>>> {
-        val urls = listOf(
-            "https://frame-catalog.s3.ir-central1.arvanstorage.ir/home.json",
-            "https://cdn.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
-            "https://fastly.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
-            "https://gcore.jsdelivr.net/gh/mahd3v/Frame@beta/catalog/home.json",
-        )
-        for (url in urls) {
-            val body = get(url, callTimeoutSec = 12) ?: continue
-            val rows = parseCatalog(body)
-            if (rows.isNotEmpty()) return rows
-        }
-        // هیچ آینه‌ای جواب نداد؛ کاتالوگ داخلی اپ
-        if (ctx != null) {
-            val body = runCatching {
-                ctx.assets.open("catalog/home.json").bufferedReader().use { it.readText() }
-            }.getOrNull()
-            if (!body.isNullOrBlank()) {
-                val rows = parseCatalog(body)
-                if (rows.isNotEmpty()) return rows
-            }
-        }
-        return emptyList()
-    }
-
-    private fun parseCatalog(body: String): List<Pair<String, List<Movie>>> =
-        runCatching {
-            val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
-            (0 until arr.length()).mapNotNull { i ->
-                val row = arr.optJSONObject(i) ?: return@mapNotNull null
-                val items = row.optJSONArray("items") ?: JSONArray()
-                val movies = (0 until items.length()).mapNotNull { j ->
-                    items.optJSONObject(j)?.let { m ->
-                        if (m.optString("id").isBlank() ||
-                            m.optString("title").isBlank()) return@let null
-                        Movie(
-                            id = m.optString("id"), title = m.optString("title"),
-                            year = m.optInt("year"), rating = m.finiteDouble("rating"),
-                            poster = m.optString("poster"), backdrop = m.optString("backdrop"),
-                            overview = m.optString("overview"), genres = emptyList(),
-                            imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
-                            popularity = m.finiteDouble("popularity"),
-                            originalTitle = m.optString("originalTitle"),
-                            genreIds = m.optJSONArray("genreIds")?.let { a ->
-                                (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
-                            originalLanguage = m.optString("originalLanguage"),
-                        )
-                    }
-                }
-                if (movies.isEmpty()) null else row.optString("title") to movies
-            }
-        }.getOrDefault(emptyList())
-
-
     // ---------- حالت دوگانه اتصال ----------
     // در صفحه لودینگ سنجیده می‌شود: اگر TMDB باز شد حالت عادی، وگرنه
-    // (اینترنت ایران بدون فیلترشکن) خانه از کاتالوگ خودمان (آروان/داخلی اپ)
-    // و جستجو از کاتالوگ منبع دوم می‌آید.
+    // (اینترنت ایران بدون فیلترشکن) خانه و جستجو از کاتالوگ منبع دوم می‌آید.
     @Volatile var iranMode: Boolean = false
         private set
     @Volatile var modeProbed: Boolean = false
@@ -342,9 +281,9 @@ object Api {
                 .take(4).toIntOrNull() ?: 0,
             rating = m.finiteDouble("vote_average"),
             poster = m.optString("poster_path").let {
-                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
             backdrop = m.optString("backdrop_path").let {
-                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w780$it" },
+                if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w1280$it" },
             overview = m.optString("overview"), genres = emptyList(), imdb = "",
             runtime = 0, isTv = isTv,
             popularity = m.finiteDouble("popularity"),
@@ -729,7 +668,7 @@ object Api {
             arr.optJSONObject(i)?.let { e ->
                 Episode(season, e.optInt("episode_number"), e.optString("name"),
                     e.optString("overview"),
-                    e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
+                    e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
                     e.finiteDouble("vote_average"))
             }
         }
@@ -832,7 +771,7 @@ object Api {
         if (e.optInt("episode_number") <= 0) return null
         return Episode(season, e.optInt("episode_number"), e.optString("name"),
             e.optString("overview"),
-            e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w342$it" },
+            e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
             e.finiteDouble("vote_average"))
     }
 

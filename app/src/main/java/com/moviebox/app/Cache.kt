@@ -378,11 +378,8 @@ object ImageCache {
     // اگر مسیر مستقیم TMDB یک بار شکست خورد، تا ۱۰ دقیقه بقیه مستقیم سراغ واسط می‌روند
     @Volatile private var tmdbDirectBadUntil = 0L
 
-    /** پوستر کارت ۱۳۲dp است؛ w500/w1280 بی‌جهت سنگین بود (w342/w780 تقریباً نصف حجم). */
-    fun normalize(url: String): String =
-        if (url.contains("image.tmdb.org"))
-            url.replace("/t/p/w500/", "/t/p/w342/").replace("/t/p/w1280/", "/t/p/w780/")
-        else url
+    /** کیفیت پوستر/بک‌دراپ دست نمی‌خورد؛ محمد سبک‌سازی را رد کرده است. */
+    fun normalize(url: String): String = url
 
     fun peek(url: String): Bitmap? =
         if (url.isBlank()) null else memory.get(normalize(url)) ?: memory.get(url)
@@ -484,7 +481,7 @@ object ImageCache {
 
     private fun loadOnce(c: Context, url: String, rawUrl: String): Bitmap? {
         memory.get(url)?.let { return it }
-        // کش دیسکی نسخه‌های قبلی (w500) هم خوانده می‌شود تا دوباره دانلود نشود
+        // کش دیسکی نسخه‌های قبلی هم خوانده می‌شود تا دوباره دانلود نشود
         (fromDisk(c, url) ?: if (rawUrl != url) fromDisk(c, rawUrl) else null)?.let {
             memory.put(url, it); return it
         }

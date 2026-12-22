@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -844,9 +846,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // کش هم اول روی چیدمان ثابت نشانده می‌شود؛ اگر کش قدیمی انیمه نداشته باشد،
     // جای ثابت انیمه از همان اول هست و با تازه‌سازی پر می‌شود.
     var rows by remember {
-        // کش قدیمی حالت بدون فیلترشکن (کاتالوگ منبع دوم، note="iran") دیگر
-        // نشان داده نمی‌شود؛ خانه آن حالت فقط کاتالوگ خودمان است.
-        val usable = cached?.takeIf { !Api.iranMode || it.note == "iran-catalog" }
+        // کش حالت دیگر (با/بدون فیلترشکن) نشان داده نمی‌شود.
+        val usable = cached?.takeIf {
+            it.note == (if (Api.iranMode) "iran" else "tmdb") }
         mutableStateOf(usable?.rows?.let { mergeFixedHomeRows(it, it) } ?: emptyList())
     }
     var loading by remember { mutableStateOf(rows.isEmpty()) }
@@ -873,7 +875,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         // زدن «تلاش دوباره» (reloadTick) همیشه تازه‌سازی را اجباری می‌کند.
         if (reloadTick == 0 && cached != null &&
             // کش حالت دیگر (با/بدون فیلترشکن) تازه حساب نمی‌شود
-            cached.note == (if (Api.iranMode) "iran-catalog" else "tmdb") &&
+            cached.note == (if (Api.iranMode) "iran" else "tmdb") &&
             cached.rows.any { it.first == ANIME_ROW_TITLE && it.second.isNotEmpty() } &&
             System.currentTimeMillis() - cached.at < FrameCache.HOME_FRESH_MS) {
             loading = false; return@LaunchedEffect
@@ -886,25 +888,12 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         try {
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
-                // حالت بدون فیلترشکن: خانه از کاتالوگ خودمان می‌آید
-                // (آروان، بعد jsDelivr، در آخر داخلی اپ)؛ نه کاتالوگ منبع دوم.
+                // حالت بدون فیلترشکن: خانه از کاتالوگ منبع دوم می‌آید.
                 if (Api.iranMode) {
-                    val catalog = Api.catalogHome(ctx)
-                    if (catalog.any { it.second.isNotEmpty() }) {
-                        // ادغام با کش قبلی نه؛ عنوان‌های منبع دوم نباید بمانند.
-                        val merged = mergeFixedHomeRows(catalog, emptyList())
-                        rows = merged
-                        FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                            "iran-catalog")
-                        return@withContext
-                    }
-                    // کاتالوگ خودمان نیامد؛ پشتیبان: کاتالوگ منبع دوم.
-                    // با note جدا کش می‌شود تا دفعه بعد اول باز کاتالوگ
-                    // خودمان امتحان شود، نه اینکه پشتیبان جا خوش کند.
                     val fallback = CCloud.catalogHome()
                     if (fallback.any { it.second.isNotEmpty() }) {
                         rows = fallback
-                        FrameCache.saveHome(ctx, fallback, "iran-fallback")
+                        FrameCache.saveHome(ctx, fallback, "iran")
                         return@withContext
                     }
                 }
@@ -938,18 +927,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         // فقط ردیف‌های پر کش می‌شوند؛ انیمهٔ کش‌شده در merged هست،
                         // پس کش هیچ‌وقت بدون انیمه بازنویسی نمی‌شود.
                         FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran-catalog" else "tmdb")
+                        "tmdb")
                         return@withContext
                     }
-                }
-                // TMDB جواب نداد (مثلاً بدون فیلترشکن)؛ کاتالوگ آماده از CDN
-                val catalog = Api.catalogHome(ctx)
-                if (catalog.any { it.second.isNotEmpty() }) {
-                    val merged = mergeFixedHomeRows(catalog, previousRows)
-                    rows = merged
-                    FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran-catalog" else "tmdb")
-                    return@withContext
                 }
                 val ytsRows = coroutineScope {
                     listOf(
@@ -965,7 +945,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     val merged = mergeFixedHomeRows(ytsRows, cachedAnime)
                     rows = merged
                     FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
-                        if (Api.iranMode) "iran-catalog" else "tmdb")
+                        "tmdb")
                 } else if (rows.isEmpty()) {
                     // هیچ داده‌ای نیامد؛ بخش ثابت انیمه با دکمه تلاش دوباره می‌ماند.
                     rows = mergeFixedHomeRows(emptyList(), previousRows)
@@ -1900,19 +1880,116 @@ fun episodeLabel(ep: Episode, withSeason: Boolean): String {
 }
 
 
-/** قرص تریلر: دقیقاً مثل موکاپ تأییدشده؛ یک خط، آیکن و متن وسط باکس */
+/** لبه پایینی منحنی بک‌دراپ: قوس رو به بالا در وسط، مثل طرح مرجع محمد. */
+val CurvedBackdropShape = GenericShape { size, _ ->
+    moveTo(0f, 0f)
+    lineTo(size.width, 0f)
+    lineTo(size.width, size.height)
+    quadraticBezierTo(size.width / 2f, size.height - 110f, 0f, size.height)
+    close()
+}
+
+/** دکمه تریلر طرح مرجع: لوزی قرمز وسط مرز بک‌دراپ و بدنه،
+ *  آیکون پخش سفید وسطش و «مشاهده تریلر» زیرش. */
 @Composable
-fun TrailerPill(onClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(50.dp).shadow(10.dp, RoundedCornerShape(50))
-        .clip(RoundedCornerShape(50))
-        .background(Brush.verticalGradient(listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610))))
-        .clickable { onClick() }, contentAlignment = Alignment.Center) {
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center) {
-            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("تریلر", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
+fun TrailerDiamond(onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp).clickable { onClick() },
+            contentAlignment = Alignment.Center) {
+            Box(Modifier.size(58.dp)
+                .graphicsLayer { rotationZ = 45f }
+                .shadow(16.dp, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(
+                    listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610)))))
+            Icon(Icons.Filled.PlayArrow, "مشاهده تریلر", tint = Color.White,
+                modifier = Modifier.size(30.dp))
+        }
+        Spacer(Modifier.height(2.dp))
+        Text("مشاهده تریلر", color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+    }
+}
+
+/** بخش «داستان» طرح مرجع: خلاصه با «بیشتر بخون» قرمز برای متن کامل. */
+@Composable
+fun StorySection(movie: Movie) {
+    if (movie.overview.isBlank()) return
+    var expanded by remember(movie.id) { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Text("داستان", color = Color.White, fontFamily = Vazir,
+            fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(movie.overview, color = Color.LightGray, fontFamily = Vazir,
+            fontSize = 15.sp, lineHeight = 27.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis)
+        if (movie.overview.length > 170) {
+            Spacer(Modifier.height(6.dp))
+            Text(if (expanded) "کمتر بخون" else "بیشتر بخون",
+                color = Color(0xFFFF3B47), fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier.clickable { expanded = !expanded }.padding(vertical = 4.dp))
+        }
+    }
+}
+
+/** بازیگران با آواتار دایره‌ای (حرف اول اسم) و «امتیاز تو» با ۵ ستاره،
+ *  مثل طرح مرجع؛ رأی همان سیستم شمرده‌شده موجود است (هر دستگاه یک رأی). */
+@Composable
+fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
+                         voteBusy: Boolean, onVote: () -> Unit) {
+    if (movie.cast.isNotEmpty()) {
+        Column(Modifier.padding(top = 20.dp)) {
+            Text("بازیگران", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 19.sp,
+                modifier = Modifier.padding(horizontal = 16.dp))
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(movie.cast.size) { i ->
+                    val name = movie.cast[i]
+                    Column(Modifier.width(72.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(64.dp).clip(CircleShape)
+                            .background(Color(0xFF232323))
+                            .border(1.dp, Color(0xFF333333), CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Text(name.trim().take(1), color = Color.White,
+                                fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                                fontSize = 24.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(name, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            lineHeight = 17.sp)
+                    }
+                }
+            }
+        }
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("امتیاز تو", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Spacer(Modifier.weight(1f))
+            Text(when {
+                voteBusy -> "در حال ثبت…"
+                voteCount != null -> "${faDigits(voteCount)} رأی"
+                else -> ""
+            }, color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            repeat(5) { i ->
+                IconButton(onClick = onVote, modifier = Modifier.size(48.dp)) {
+                    Icon(if (myVote) Icons.Filled.Star else Icons.Outlined.Star,
+                        "امتیاز", tint = Color(0xFFF5C518),
+                        modifier = Modifier.size(36.dp))
+                }
+            }
         }
     }
 }
@@ -1943,8 +2020,8 @@ fun PlayDownloadPills(sources: List<Source>, loading: Boolean, mode: String?,
                       onMode: (String?) -> Unit) {
     Column {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DetailActionBox("پخش آنلاین", Icons.Filled.PlayCircle,
-                active = mode == "play", modifier = Modifier.weight(1f)) {
+            DetailActionBox("پخش آنلاین", Icons.Filled.PlayArrow,
+                active = mode == "play", primary = true, modifier = Modifier.weight(1f)) {
                 onMode(if (mode == "play") null else "play")
             }
             DetailActionBox("دانلود مستقیم", Icons.Filled.Download,
@@ -1963,18 +2040,26 @@ fun PlayDownloadPills(sources: List<Source>, loading: Boolean, mode: String?,
  *  آیکن و متن وسط، بدون نوشته اضافه داخل باکس. */
 @Composable
 fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-                    active: Boolean = false, iconTint: Color = Color.White,
+                    active: Boolean = false, primary: Boolean = false,
+                    iconTint: Color = Color.White,
                     extra: String? = null, modifier: Modifier = Modifier,
                     onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(modifier.height(48.dp)
-        .then(if (active) Modifier.shadow(8.dp, shape) else Modifier)
+    val shape = RoundedCornerShape(16.dp)
+    Box(modifier.height(54.dp)
+        .then(if (primary || active) Modifier.shadow(8.dp, shape) else Modifier)
         .clip(shape)
         .background(
-            if (active) Brush.verticalGradient(
+            if (primary) Brush.verticalGradient(
                 listOf(Color(0xFFFF2E3A), Red, Color(0xFFB00610)))
-            else Brush.verticalGradient(listOf(Color(0xFF242424), Color(0xFF1B1B1B))))
-        .border(1.dp, if (active) Color(0xFFFF3B47) else Color(0xFF333333), shape)
+            else Brush.verticalGradient(
+                if (active) listOf(Color(0xFF333333), Color(0xFF262626))
+                else listOf(Color(0xFF242424), Color(0xFF1B1B1B))))
+        .border(1.dp, when {
+            active && primary -> Color.White.copy(alpha = 0.55f)
+            active -> Color(0xFFFF3B47)
+            primary -> Color(0xFFFF3B47)
+            else -> Color(0xFF333333)
+        }, shape)
         .clickable { onClick() }, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center) {
@@ -1988,27 +2073,6 @@ fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.Ima
                     fontFamily = Vazir, fontSize = 12.sp, maxLines = 1)
             }
         }
-    }
-}
-
-/** امتیاز و نظرها زیر دو باکس پخش/دانلود می‌مانند (خلاصه و بازیگران بالای صفحه‌اند).
- *  هر دو باکس دقیقاً هم‌اندازه و تک‌خطی، مثل موکاپ تأییدشده. */
-@Composable
-fun RatingCommentsSection(voteCount: Int?, myVote: Boolean, voteBusy: Boolean,
-                          onVote: () -> Unit, onComments: () -> Unit) {
-    Spacer(Modifier.height(12.dp))
-    Row(Modifier.padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DetailActionBox("امتیاز", Icons.Filled.Star,
-            iconTint = if (myVote) Color(0xFFF5C518) else Color.White,
-            extra = when {
-                voteBusy -> "در حال ثبت…"
-                voteCount != null -> "${faDigits(voteCount)} رأی"
-                else -> null
-            },
-            modifier = Modifier.weight(1f)) { onVote() }
-        DetailActionBox("نظرها", Icons.Filled.ChatBubble,
-            modifier = Modifier.weight(1f)) { onComments() }
     }
 }
 
@@ -2538,10 +2602,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     if (showRecap && selectedEp != null) RecapDialog(movie, selectedEp!!) { showRecap = false }
     LazyColumn(Modifier.fillMaxSize(), state = detailListState) {
         item {
-            Box(Modifier.fillMaxWidth().height(420.dp)) {
-                NetImage(movie.backdrop.ifBlank { movie.poster }, Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Transparent, Bg))))
+            // طرح مرجع محمد: بک‌دراپ با لبه پایینی منحنی و لوزی قرمز تریلر
+            // وسط مرز بک‌دراپ و بدنه. دکمه‌های بالای صفحه دست نخورده‌اند.
+            Box(Modifier.fillMaxWidth().height(376.dp)) {
+                Box(Modifier.fillMaxWidth().height(306.dp).clip(CurvedBackdropShape)) {
+                    NetImage(movie.backdrop.ifBlank { movie.poster }, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                        listOf(Color.Transparent, Bg.copy(alpha = 0.55f)))))
+                }
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
@@ -2560,62 +2628,61 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             modifier = Modifier.size(29.dp))
                     }
                 }
-                Row(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    NetImage(movie.poster, Modifier.width(96.dp).height(140.dp).clip(RoundedCornerShape(10.dp)))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.align(Alignment.Bottom)) {
-                        val detailTitleSize = when {
-                            movie.title.length > 34 -> 19.sp
-                            movie.title.length > 22 -> 21.sp
-                            else -> 24.sp
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 262.dp)) {
+                    TrailerDiamond { playTrailer() }
+                }
+            }
+            // عنوان درشت، پوستر کوچک سمت راست، بج IMDb، سال/نوع و چیپ‌های ژانر
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.Top) {
+                NetImage(movie.poster, Modifier.width(92.dp).height(138.dp)
+                    .clip(RoundedCornerShape(14.dp)))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    val detailTitleSize = when {
+                        movie.title.length > 34 -> 20.sp
+                        movie.title.length > 22 -> 23.sp
+                        else -> 27.sp
+                    }
+                    Text(movie.title, color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = detailTitleSize,
+                        lineHeight = detailTitleSize * 1.4f, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xFFF5C518))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            Text("IMDb " + String.format("%.1f", movie.rating) + "/10",
+                                color = Color.Black, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         }
-                        Text(movie.title, color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = detailTitleSize,
-                            lineHeight = detailTitleSize * 1.45f, maxLines = 2,
-                            overflow = TextOverflow.Ellipsis)
-                        Text("${if (movie.isTv) "سریال • " else ""}${movie.year}  ★ ${String.format("%.1f", movie.rating)}" +
-                            if (movie.runtime > 0) "  ${movie.runtime} دقیقه" else "",
-                            color = Silver, fontFamily = Vazir)
-                        Text(movie.genres.joinToString("، "), color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
+                        Text(if (movie.isTv) "سریال" else "فیلم", color = Silver,
+                            fontFamily = Vazir, fontSize = 14.sp)
+                        if (movie.year > 0) Text(faDigits(movie.year), color = Silver,
+                            fontFamily = Vazir, fontSize = 14.sp)
+                        if (movie.runtime > 0) Text("${faDigits(movie.runtime)} دقیقه",
+                            color = Silver, fontFamily = Vazir, fontSize = 14.sp)
+                    }
+                    if (movie.genres.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            movie.genres.forEach { g ->
+                                Box(Modifier.clip(RoundedCornerShape(50))
+                                    .background(Color(0xFF232323))
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                    Text(g, color = Color.White, fontFamily = Vazir,
+                                        fontSize = 13.sp, maxLines = 1)
+                                }
+                            }
+                        }
                     }
                 }
             }
-            // خلاصه داستان و بازیگران همان جای قبلی بالای صفحه‌اند (زیر عنوان،
-            // قبل از ردیف IMDb/سال/مدت/ژانر)؛ جابه‌جا نمی‌شوند.
-            if (movie.overview.isNotBlank())
-                Text(movie.overview, color = Color.LightGray, fontFamily = Vazir,
-                    modifier = Modifier.padding(16.dp), lineHeight = 26.sp)
-            if (movie.cast.isNotEmpty())
-                Text("بازیگران: " + movie.cast.joinToString("، "), color = Silver, fontFamily = Vazir,
-                    modifier = Modifier.padding(horizontal = 16.dp))
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFF5C518))
-                        .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("IMDb", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-                    }
-                    Text(String.format("%.1f", movie.rating) + "/10", color = Color.White,
-                        fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("سال", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                    Text("${movie.year}", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-                if (movie.runtime > 0) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("مدت", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                    Text("${movie.runtime} دقیقه", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("ژانر", color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-                    Text(movie.genres.firstOrNull() ?: "—", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-            }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp), color = Red)
+            StorySection(movie)
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Red)
             msg?.let { Text(it, color = Color(0xFFFFC46B), fontFamily = Vazir, modifier = Modifier.padding(16.dp)) }
         }
 
@@ -2627,7 +2694,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             item {
                 Column(Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrailerPill { playTrailer() }
                     PlayDownloadPills(epSources, epLoading, epBoxMode) { m ->
                         epBoxMode = m
                         if (m != null && !epLoading && epSources.none { it.isDirect })
@@ -2697,12 +2763,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (epLoading) LinearProgressIndicator(
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
-                RatingCommentsSection(voteCount, myVote, voteBusy, { toggleVote() }) {
-                    scope.launch {
-                        val total = detailListState.layoutInfo.totalItemsCount
-                        if (total > 3) detailListState.animateScrollToItem(total - 3)
-                    }
-                }
+                CastAndRatingSection(movie, voteCount, myVote, voteBusy) { toggleVote() }
             }
             // تیتر «قسمت‌ها» + تعداد؛ فقط وقتی باکس پخش/دانلود باز است
             if (epBoxMode != null && episodes.isNotEmpty()) {
@@ -2774,7 +2835,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 // خلاصه و بازیگران بالای صفحه‌اند؛ امتیاز و نظرها زیر دو باکس‌اند.
                 Column(Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrailerPill { playTrailer() }
                     PlayDownloadPills(sources, loading, movieBoxMode) { m ->
                         movieBoxMode = m
                     }
@@ -2788,12 +2848,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             only = movieBoxMode, linksOnly = true)
                     }
                 }
-                RatingCommentsSection(voteCount, myVote, voteBusy, { toggleVote() }) {
-                    scope.launch {
-                        val total = detailListState.layoutInfo.totalItemsCount
-                        if (total > 3) detailListState.animateScrollToItem(total - 3)
-                    }
-                }
+                CastAndRatingSection(movie, voteCount, myVote, voteBusy) { toggleVote() }
             }
         }
 

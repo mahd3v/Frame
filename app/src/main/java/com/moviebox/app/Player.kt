@@ -162,7 +162,9 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     var subYellow by remember { mutableStateOf(false) }
     var tracksVersion by remember { mutableIntStateOf(0) }
     var subtitlesOffByUser by remember { mutableStateOf(false) }
-    var seekFlash by remember { mutableStateOf<Pair<Boolean, Int>?>(null) } // راست؟، ثانیه
+    // راست؟، ثانیه، زمان نمایش — زمان باعث می‌شود هر دابل‌تپ یک رویداد تازه باشد
+    // و تایمر محو شدن همیشه از نو شروع شود (قبلاً مقدار تکراری تایمر را راه نمی‌انداخت)
+    var seekFlash by remember { mutableStateOf<Triple<Boolean, Int, Long>?>(null) }
     var gestureHint by remember { mutableStateOf<Pair<Boolean, Float>?>(null) } // روشنایی؟، مقدار
     var pipMode by remember { mutableStateOf(false) }
     var stallNote by remember { mutableStateOf<String?>(null) }
@@ -404,7 +406,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             osLoading = false; osLoaded = true
         }
     }
-    LaunchedEffect(seekFlash) {
+    LaunchedEffect(seekFlash?.third) {
         if (seekFlash != null) { delay(650); seekFlash = null }
     }
     LaunchedEffect(gestureHint) {
@@ -606,7 +608,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             else (pl.currentPosition + deltaMs).coerceAtLeast(0)
         pl.seekTo(target)
         position = target
-        seekFlash = (deltaMs > 0) to (deltaMs / 1000).toInt()
+        seekFlash = Triple(deltaMs > 0, (deltaMs / 1000).toInt(), System.nanoTime())
         showControls()
     }
 
@@ -749,7 +751,10 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
 
         // فلش دابل‌تپ
-        seekFlash?.let { (forward, secs) ->
+        seekFlash?.let { (forward, secs, _) ->
+            // جهت چیدمان اینجا باید چپ‌به‌راست باشد؛ در RTL جای جلو/عقب برعکس می‌شد
+            // و علامت +۱۰ سمت چپ تصویر می‌نشست
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(Modifier.fillMaxSize(), contentAlignment =
                 if (forward) BiasAlignment(0.65f, 0f) else BiasAlignment(-0.65f, 0f)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
@@ -760,6 +765,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                     Text("${if (forward) "+" else "-"}${kotlin.math.abs(secs)} ثانیه",
                         color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                 }
+            }
             }
         }
         // نشانگر روشنایی/صدا
