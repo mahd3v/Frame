@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>هنرمند | فریم</title><meta name="description" content="دانلود فیلم در فریم؛ پوستر، داستان و بازیگران.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=8"></head><body>
+<header><div class="wrap">
+<div class="brandRow">
+<a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
+<div class="brandBtns"><a class="pillBtn" href="about.html">قابلیت‌ها و پرسش‌ها</a><a class="pillBtn red" href="download.html">دانلود اپلیکیشن</a></div>
+</div>
+<div class="navRow">
+<nav class="menu2">
+<a href="./"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/></svg><span>خانه<small>HOME</small></span></a>
+<a href="movies.html"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 15h4M17 10h4M17 15h4"/></svg><span>فیلم<small>MOVIES</small></span></a>
+<a href="series.html"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/></svg><span>سریال<small>SERIES</small></span></a>
+<a href="artists.html" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/></svg><span>هنرمندان<small>ARTISTS</small></span></a>
+<a href="download.html"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg><span>اپلیکیشن<small>APP</small></span></a>
+</nav>
+<form class="headSearch2" action="catalog.html" method="get"><input name="q" type="search" placeholder="جستجو کنید…" autocomplete="off"><button type="submit" aria-label="جستجو"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button></form>
+</div>
+</div></header>
+<main class="wrap">
+<div class="crumb">فریم ‹ <a href="artists.html">هنرمندان</a> ‹ <b id="aname">…</b></div>
+<h1 class="gridTitle"><span id="atitle">آثار هنرمند</span></h1>
+<div class="posterGrid" id="grid"><p class="empty">در حال بارگذاری…</p></div>
+</main>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=8"></script><script>
+const id=new URLSearchParams(location.search).get("id");
+(async()=>{
+ try{
+  const [p,c]=await Promise.all([api("person/"+id),api("person/"+id+"/combined_credits")]);
+  aname.textContent=p.name;atitle.textContent="آثار "+p.name;document.title=p.name+" | فریم";
+  const seen=new Set();
+  const items=(c.cast||[]).filter(x=>x.poster_path&&!seen.has(x.id+(x.media_type||""))&&seen.add(x.id+(x.media_type||"")))
+    .sort((a,b)=>(b.popularity||0)-(a.popularity||0)).slice(0,60);
+  grid.innerHTML=items.map(x=>{const tv=x.media_type==="tv";const t=norm(x,tv);
+   return `<a class="pcard" href="title.html?id=${tv?"s":"m"}${t.id}"><img loading="lazy" src="${IMG}w342${t.poster}" alt=""><div class="pname">${esc(t.orig||t.title)} ${t.year}</div></a>`}).join("")||'<p class="empty">اثری پیدا نشد.</p>';
+ }catch(e){grid.innerHTML='<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>'}
+})();
+</script></body></html>
