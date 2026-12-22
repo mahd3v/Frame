@@ -68,7 +68,7 @@ object CastCache {
                         (o.optJSONArray("a")?.let { a ->
                             (0 until a.length()).map { a.optString(it) }
                         } ?: emptyList()))
-                        .map { norm(it) }.filter { it.isNotBlank() }.distinct(),
+                        .map { Titles.norm(it) }.filter { it.isNotBlank() }.distinct(),
                     cast = cast,
                 )
             }
@@ -98,8 +98,8 @@ object CastCache {
             entries.firstOrNull { it.kind == kind && it.id == tid }
                 ?.let { return it.cast }
         }
-        val wanted = listOf(movie.title, movie.originalTitle)
-            .map { norm(it) }.filter { it.isNotBlank() }.distinct()
+        // همه aliasهای چندزبانه: فارسی/انگلیسی/اصلی + شکل کوتاه
+        val wanted = Titles.normAliases(movie)
         if (wanted.isEmpty()) return emptyList()
         val candidates = entries.filter { e ->
             e.kind == kind && e.names.any { it in wanted } &&
@@ -114,22 +114,5 @@ object CastCache {
         return candidates.minByOrNull {
             if (movie.year > 0 && it.year > 0) kotlin.math.abs(it.year - movie.year) else 0
         }?.cast ?: emptyList()
-    }
-
-    private fun norm(t: String): String {
-        val ascii = t.map { c -> when (c) {
-            in '۰'..'۹' -> '0' + (c - '۰')
-            in '٠'..'٩' -> '0' + (c - '٠')
-            else -> c
-        } }.joinToString("")
-            .replace(Regex("\\(.*\\)"), " ")
-        var f = java.text.Normalizer.normalize(ascii.lowercase(), java.text.Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
-        f = f.replace("ı", "i").replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
-            .replace("ø", "o").replace("å", "a").replace("ð", "d").replace("þ", "th")
-            .replace("ł", "l").replace("đ", "d")
-            .replace("ي", "ی").replace("ك", "ک").replace("‌", " ")
-        return f.replace(Regex("[^a-z0-9\\u0600-\\u06FF]+"), " ").trim()
-            .replace(Regex("\\s+(19|20)\\d{2}$"), "")
     }
 }

@@ -861,7 +861,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     var loading by remember { mutableStateOf(rows.isEmpty()) }
     var reloading by remember { mutableStateOf(false) }
     var reloadTick by remember { mutableStateOf(0) }
-    var chipIdx by remember { mutableStateOf(FrameCache.homeChip.coerceIn(0, 3)) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
     var favorites by remember(refresh) { mutableStateOf(Library.favorites(ctx)) }
     var lastFetchAttempt by remember { mutableStateOf(0L) }
@@ -985,7 +984,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             }
         }
     }
-    val hero = rows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
+    // آیتم‌های غیرسینمایی کاتالوگ (آموزش زبان/به‌روزرسانی) حتی از کش قدیمی هم نیایند
+    val displayRows = rows.map { (t, movies) -> t to movies.filterNot { CCloud.isJunk(it) } }
+    val hero = displayRows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
@@ -1018,19 +1019,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         Text("$unread", color = Color.White, fontSize = 10.sp,
                             fontWeight = FontWeight.Bold)
                     }
-                }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                listOf("همه", "سریال‌ها", "فیلم‌ها", "تازه‌ها").forEachIndexed { i, label ->
-                    FilterChip(selected = chipIdx == i,
-                        onClick = { chipIdx = i; FrameCache.homeChip = i },
-                        label = { Text(label, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF3A3A3A),
-                            selectedLabelColor = Color.White,
-                            containerColor = Color(0xFF1F1F1F), labelColor = Color.White),
-                        border = null)
                 }
             }
         }
@@ -1112,18 +1100,13 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
         // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
-        if (chipIdx == 0) item {
+        item {
             AiRecommendationsRow(open, favorites, continueList)
         }
-        // چیدمان ثابت: انیمه در «همه» و «سریال‌ها» همیشه هست؛ اگر خالی باشد
+        // چیدمان ثابت ردیف‌ها؛ انیمه همیشه هست و اگر خالی باشد
         // عنوانش با دکمه تلاش دوباره می‌ماند و بی‌صدا حذف نمی‌شود.
-        items(rows.distinctBy { it.first }.filter { (t, movies) ->
-            (movies.isNotEmpty() || t == ANIME_ROW_TITLE) && when (chipIdx) {
-                1 -> t.contains("سریال") || t == ANIME_ROW_TITLE
-                2 -> t.contains("فیلم")
-                3 -> t.contains("ترند") || t.contains("تازه")
-                else -> true
-            }
+        items(displayRows.distinctBy { it.first }.filter { (t, movies) ->
+            movies.isNotEmpty() || t == ANIME_ROW_TITLE
         }, key = { it.first }) { (title, movies) ->
             if (title == ANIME_ROW_TITLE && movies.isEmpty()) {
                 RowTitle(title)
@@ -1154,7 +1137,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             }
         }
-        if (rows.none { it.second.isNotEmpty() } && chipIdx != 0 && chipIdx != 1) item {
+        if (displayRows.none { it.second.isNotEmpty() }) item {
             Text("فیلم‌ها نیامد؛ اینترنت را چک کن و اپ را دوباره باز کن.", color = Silver,
                 fontFamily = Vazir, modifier = Modifier.padding(24.dp))
         }
@@ -2142,10 +2125,21 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     LaunchedEffect(movie0.id) {
         bundledCast = withContext(Dispatchers.IO) {
             runCatching { CastCache.lookup(ctx, movie0) }.getOrDefault(emptyList())
+                .ifEmpty { CCloud.castFor(movie0) }
         }
     }
-    val movieForCast = if (bundledCast.isNotEmpty())
-        movie.copy(cast = bundledCast) else movie
+    LaunchedEffect(movie.englishTitle) {
+        if (bundledCast.isEmpty() && movie.englishTitle.isNotBlank()) {
+            bundledCast = withContext(Dispatchers.IO) {
+                runCatching { CastCache.lookup(ctx, movie) }.getOrDefault(emptyList())
+                    .ifEmpty { CCloud.castFor(movie) }
+            }
+        }
+    }
+    // بازیگر شبکه با عکس اولویت دارد؛ کش داخلی/کاتالوگ فقط وقتی شبکه نداد
+    val movieForCast = if (movie.cast.any { it.photo.isNotBlank() }) movie
+        else if (bundledCast.isNotEmpty()) movie.copy(cast = bundledCast)
+        else movie
     LaunchedEffect(movie0.id) {
         try {
             val st = withContext(Dispatchers.IO) { Account.fetchRating(ctx, movie0) }
@@ -2414,6 +2408,13 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             }
                         }
                         if (pre.isNotEmpty()) FrameCache.saveSources(pKey, pre)
+                        else scope.launch {
+                            // لینکی پیدا نشد: وضعیت قطعی «۰ لینک» بیاید،
+                            // نه «در حال بررسی» بی‌پایان.
+                            if (selectedEp == null ||
+                                (selectedEp?.season == pSeason &&
+                                    selectedEp?.number == pEpisode)) epLoading = false
+                        }
                         pre
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) { emptyList() }

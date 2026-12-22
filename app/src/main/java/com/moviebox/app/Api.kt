@@ -18,6 +18,7 @@ data class Movie(
     val torrents: List<Source> = emptyList(), val cast: List<CastMember> = emptyList(), val isTv: Boolean = false,
     val trailer: String = "", val popularity: Double = 0.0, val originalTitle: String = "",
     val genreIds: List<Int> = emptyList(), val originalLanguage: String = "",
+    val englishTitle: String = "",
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
@@ -81,6 +82,7 @@ object Prefs {
 
     /** کلید مؤثر TMDB: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun tmdbKey(c: Context): String = get(c, "tmdb_key").trim().ifBlank { DEFAULT_TMDB_KEY }
+    fun embeddedTmdbKey(): String = DEFAULT_TMDB_KEY
 
     /** کلید مؤثر OpenSubtitles: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun openSubtitlesKey(c: Context): String = get(c, "os_key").trim().ifBlank { DEFAULT_OPENSUBTITLES_KEY }
@@ -343,6 +345,9 @@ object Api {
                     .filter { it > 0 }
             } ?: emptyList(),
             originalLanguage = m.optString("original_language"),
+            englishTitle = title.takeIf { t ->
+                t.any { it.isLetter() } && t.none { it.code in 0x600..0x6FF }
+            } ?: "",
         )
     }
 
@@ -436,6 +441,40 @@ object Api {
         return en.ifEmpty { fallback }
     }
 
+    /** اسم انگلیسی عنوان از TMDB؛ کاتالوگ منبع دوم بیشتر عنوان‌ها را با
+     *  اسم انگلیسی نگه می‌دارد، درحالی‌که پاسخ فارسی فقط اسم فارسی و
+     *  اصلی (ژاپنی/ترکی/کره‌ای) را می‌دهد و جستجوی لینک گم می‌شد. */
+    fun englishTitle(key: String, kind: String, tid: String): String {
+        if (key.isBlank() || tid.isBlank()) return ""
+        val s = get("https://api.themoviedb.org/3/$kind/$tid?api_key=$key&language=en-US",
+            callTimeoutSec = 10) ?: return ""
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return ""
+        return j.optString("title").ifBlank { j.optString("name") }
+    }
+
+    /** همه اسم‌های جایگزین عنوان (انگلیسی/روماجی/فارسی/اصلی) برای alias. */
+    fun alternativeTitles(movie: Movie): List<String> {
+        if (!movie.id.startsWith("tmdb")) return emptyList()
+        val tid = movie.id.removePrefix("tmdb")
+        val kind = if (movie.isTv) "tv" else "movie"
+        val key = Prefs.embeddedTmdbKey()
+        val out = mutableListOf<String>()
+        englishTitle(key, kind, tid).takeIf { it.isNotBlank() }?.let { out += it }
+        val s = get("https://api.themoviedb.org/3/$kind/$tid/alternative_titles?api_key=$key",
+            callTimeoutSec = 10)
+        if (s != null) {
+            val j = runCatching { JSONObject(s) }.getOrNull()
+            val arr = j?.optJSONArray("results") ?: j?.optJSONArray("titles")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i)?.optString("title")?.trim().orEmpty()
+                // فقط اسم‌هایی که می‌توانند در کاتالوگ باشند: لاتین یا فارسی
+                if (t.isNotBlank() && t.none { it.code in 0x3040..0x30FF || it.code in 0x4E00..0x9FFF })
+                    out += t
+            }
+        }
+        return out.distinct()
+    }
+
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
@@ -460,6 +499,7 @@ object Api {
             genreIds = movie.genreIds.ifEmpty { genreIds },
             originalLanguage = movie.originalLanguage
                 .ifBlank { j.optString("original_language") },
+            englishTitle = movie.englishTitle.ifBlank { englishTitle(key, "movie", tid) },
         )
     }
 
@@ -711,6 +751,7 @@ object Api {
             genreIds = show.genreIds.ifEmpty { genreIds },
             originalLanguage = show.originalLanguage
                 .ifBlank { j.optString("original_language") },
+            englishTitle = show.englishTitle.ifBlank { englishTitle(key, "tv", tid) },
         ) to seasons.distinct().sorted().ifEmpty { listOf(1) }
     }
 

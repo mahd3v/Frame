@@ -32,6 +32,7 @@ object Library {
         // نام اصلی برای پیدا کردن منبع لازم است و قبلاً در علاقه‌مندی/ادامه تماشا گم می‌شد
         put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
         put("originalTitle", m.originalTitle)
+        put("englishTitle", m.englishTitle)
         put("genreIds", JSONArray(m.genreIds)); put("originalLanguage", m.originalLanguage)
     }
     private fun movieFrom(j: JSONObject) = Movie(
@@ -45,6 +46,7 @@ object Library {
         isTv = j.optBoolean("isTv"), trailer = j.optString("trailer"),
         popularity = j.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
         originalTitle = j.optString("originalTitle"),
+            englishTitle = j.optString("englishTitle"),
         genreIds = j.optJSONArray("genreIds")?.let { a ->
             (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
         originalLanguage = j.optString("originalLanguage"),

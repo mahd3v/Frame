@@ -188,28 +188,16 @@ object CCloud {
         // و منبع با آن هیچ نتیجه‌ای نمی‌دهد، ولی عنوان کوتاه
         // («Recep Ivedik 8») و عنوان فارسی با رقم لاتین هر دو hit دارند.
         // اول شکل‌های کوتاه موازی پرسیده می‌شوند؛ شکل کامل فقط پشتیبان است.
-        fun shortTitle(t: String): String =
-            t.split(Regex("\\s+[-–—:]\\s+")).firstOrNull()?.trim().orEmpty()
-        fun asciiTitle(t: String): String = normTitle(t)
-            .split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-        val shortOriginal = shortTitle(movie.originalTitle)
-        fun cleanQueries(list: List<String>): List<String> {
-            val seen = mutableSetOf<String>()
-            return list.map { it.trim() }.filter { it.isNotBlank() }
-                .filter { seen.add(normTitle(it)) }
-        }
-        val wave1 = cleanQueries(listOf(
-            shortOriginal, asciiTitle(shortOriginal),
-            movie.title, asciiDigits(movie.title),
-        ))
-        val wave2 = cleanQueries(listOf(
-            movie.originalTitle, asciiTitle(movie.originalTitle),
-        )).filter { q -> wave1.none { normTitle(it) == normTitle(q) } }
-        val allQueries = wave1 + wave2
+        // همه aliasهای چندزبانه عنوان (انگلیسی/اصلی/فارسی + شکل کوتاه و
+        // بدون لهجه) به ترتیب اولویت پرسیده می‌شوند.
+        val aliasList = Titles.aliases(movie)
+        val wave1 = aliasList.take(6)
+        val wave2 = aliasList.drop(6)
+        val allQueries = aliasList
         if (allQueries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
-        val wantedTitles = allQueries.map { normTitle(it) }
-            .filter { it.isNotBlank() }.distinct()
+        val wantedTitles = Titles.normAliases(movie)
+            .filter { it.isNotBlank() }.distinct().toMutableList()
         if (wantedTitles.isEmpty()) return null
         var best: JSONObject? = null
         var bestScore = -1
@@ -261,8 +249,7 @@ object CCloud {
                     if (score == 0) {
                         val desc = normTitle(item.optString("description"))
                         if (wantedTitles.any { desc.contains(it) }) score = 2
-                        else if (normTitle(query) == normTitle(movie.originalTitle) ||
-                            normTitle(query) == normTitle(shortOriginal)) score = 1
+                        else if (Titles.norm(query) in wantedTitles) score = 1
                         else continue
                     }
                     val year = item.optInt("year").takeIf { it > 0 }
@@ -291,6 +278,22 @@ object CCloud {
             // دوباره پرسیده شوند؛ موج دوم (عنوان کامل) فقط وقتی است که
             // موج اول کامل جواب داده ولی hit نداشته. سقف جستجو ~۲۴ ثانیه.
             if (failed1.isNotEmpty()) consider(failed1) else consider(wave2)
+        }
+        if (best == null && movie.id.startsWith("tmdb")) {
+            // اسم انگلیسی/روماجی/جایگزین از TMDB: عنوان‌هایی مثل انیمه که
+            // اسم فارسی و ژاپنی دارند ولی کاتالوگ با اسم انگلیسی نگهشان
+            // داشته، فقط با این aliasها پیدا می‌شوند.
+            val alt = Api.alternativeTitles(movie)
+            if (alt.isNotEmpty()) {
+                wantedTitles.addAll(Titles.normAliases(movie, alt))
+                val altQueries = Titles.aliases(movie, alt)
+                    .filter { q -> allQueries.none { Titles.norm(it) == Titles.norm(q) } }
+                    .take(6)
+                for (q in altQueries) {
+                    consider(listOf(q))
+                    if (bestScore >= 5) break
+                }
+            }
         }
         if (best != null) {
             if (searchCache.size > 200) searchCache.clear()
@@ -409,6 +412,13 @@ object CCloud {
         return parsed
     }
 
+    /** بازیگران از توضیح کاتالوگ (خط ستارگان/بازیگران) وقتی کش داخلی و
+     *  شبکه بازیگر ندادند؛ اسم‌ها واقعی‌اند، عکس ندارند. */
+    fun castFor(movie: Movie): List<CastMember> = runCatching {
+        val hit = search(movie) ?: return emptyList()
+        Api.parseCastFromDescription(hit.optString("description"))
+    }.getOrDefault(emptyList())
+
     fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> = runCatching {
         val hit = search(show) ?: return emptyList()
         val id = hit.optInt("id")
@@ -457,13 +467,36 @@ object CCloud {
         return t.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..600 } ?: 0
     }
 
+    /**
+     * آیتم‌های غیرسینمایی کاتالوگ (به‌روزرسانی/نصب نرم‌افزار، آموزش زبان،
+     * تبلیغ خود منبع) فیلم و سریال نیستند و نباید در ردیف‌های خانه بیایند؛
+     * با امتیاز ۱۰٫۰ همیشه اول «محبوب‌ترین‌ها» می‌نشستند. تطبیق بدون
+     * فاصله/نیم‌فاصله است تا «بروز رسانی» و «به‌روزرسانی» هر دو گرفته شوند.
+     * ژانر «آموزش زبان» و اسپم ژانری (ده‌ها دسته روی یک آیتم) هم نشانه‌اند.
+     */
+    fun isJunk(title: String, genres: List<String> = emptyList()): Boolean {
+        val t = title.lowercase()
+            .replace("‌", "").replace(" ", "").replace("-", "")
+        val junkTitle = listOf(
+            "بروزرسانی", "بهروزرسانی", "آموزشزبان", "آموزشانگلیسی",
+            "نسخهویندوز", "نصبنسخه", "نصبکنار", "نسخهقبلی",
+            "نرمافزار", "اپلیکیشن", "موویباکس", "moviebox",
+            "windowsupdate", "updatewindows",
+        ).any { t.contains(it) }
+        if (junkTitle) return true
+        if (genres.size > 20) return true
+        return genres.any {
+            val g = it.replace("‌", "").replace(" ", "")
+            g.contains("آموزشزبان")
+        }
+    }
+
+    fun isJunk(movie: Movie): Boolean = isJunk(movie.title, movie.genres)
+
     private fun parseItem(item: JSONObject, isTvHint: Boolean? = null): Movie? {
         val id = item.optInt("id")
         val title = item.optString("title").trim()
         if (id <= 0 || title.isBlank()) return null
-        // آیتم‌های تبلیغی/به‌روزرسانی خود منبع در کاتالوگ نیایند
-        if (title.contains("به روزرسانی") || title.contains("به‌روزرسانی") ||
-            title.contains("بروزرسانی")) return null
         val isTv = when (item.optString("type").trim().lowercase()) {
             "serie", "series", "tv" -> true
             "movie", "film" -> false
@@ -477,6 +510,7 @@ object CCloud {
                 g.trim().takeIf { it.isNotBlank() }?.let { genres += it }
             }
         }
+        if (isJunk(title, genres)) return null
         val rating = item.optDouble("imdb").takeIf { it.isFinite() && it > 0 }
             ?: item.optDouble("rating").takeIf { it.isFinite() && it > 0 } ?: 0.0
         val year = item.optInt("year").takeIf { it > 0 }
@@ -497,6 +531,9 @@ object CCloud {
             torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
             isTv = isTv, originalTitle = title,
             cast = Api.parseCastFromDescription(item.optString("description")),
+            englishTitle = title.takeIf { t ->
+                t.any { it.isLetter() } && t.none { it.code in 0x600..0x6FF }
+            } ?: "",
         )
     }
 
