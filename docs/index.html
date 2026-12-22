@@ -30,22 +30,15 @@
 </div>
 <div class="fRow">
 <label class="fGroup"><span class="fLabel">کشور</span><select id="fCountry"><option value="">همه</option><option value="US">آمریکا</option><option value="GB">انگلستان</option><option value="FR">فرانسه</option><option value="DE">آلمان</option><option value="IT">ایتالیا</option><option value="ES">اسپانیا</option><option value="KR">کره جنوبی</option><option value="JP">ژاپن</option><option value="TR">ترکیه</option><option value="IN">هند</option><option value="IR">ایران</option></select></label>
-<label class="fGroup"><span class="fLabel">رده سنی</span><select id="fAge"><option value="">همه</option><option value="family">خانوادگی</option><option value="adult">بزرگسال</option></select></label>
+<label class="fGroup"><span class="fLabel">رده سنی</span><select id="fAge"><option value="">همه</option><option value="family">خانوادگی</option><option value="teen">نوجوان</option><option value="adult">بزرگسال</option></select></label>
 <label class="fGroup"><span class="fLabel">ژانر</span><select id="fGenre"><option value="">همه</option></select></label>
 <div class="fGroup rangeGroup"><span class="fLabel">امتیاز <b id="rateLbl" dir="ltr"></b></span><div class="dual"><input id="fRateMin" type="range" min="0" max="10" step="0.5" value="0"><input id="fRateMax" type="range" min="0" max="10" step="0.5" value="10"></div></div>
 </div>
 <div class="fRow">
-<label class="fGroup"><span class="fLabel">کیفیت</span><select id="fQuality"><option value="">همه</option><option>1080p WEB-DL</option><option>720p WEB-DL</option><option>480p</option></select></label>
-<label class="fGroup"><span class="fLabel">شبکه</span><select id="fNetwork"><option value="">همه</option><option value="213">Netflix</option><option value="49">HBO</option><option value="1024">Amazon</option><option value="2739">Disney+</option><option value="2552">Apple TV+</option></select></label>
+<label class="fGroup"><span class="fLabel">شبکه (سریال)</span><select id="fNetwork"><option value="">همه</option><option value="213">Netflix</option><option value="49">HBO</option><option value="1024">Amazon</option><option value="2739">Disney+</option><option value="2552">Apple TV+</option></select></label>
 <label class="fGroup"><span class="fLabel">ترتیب</span><select id="fSort"><option value="popularity.desc">محبوب‌ترین‌ها</option><option value="vote_average.desc">بیشترین امتیاز</option><option value="primary_release_date.desc">جدیدترین‌ها</option><option value="vote_count.desc">بیشترین رأی</option></select></label>
-<div class="fGroup switches">
-<label class="sw"><input type="checkbox" id="swDub"><span></span>دوبله فارسی</label>
-<label class="sw"><input type="checkbox" id="swSub"><span></span>زیرنویس</label>
-<label class="sw"><input type="checkbox" id="swCensor"><span></span>سانسور شده</label>
-<label class="sw"><input type="checkbox" id="swOnline"><span></span>پخش آنلاین</label>
+<div class="fGroup fActions"><button class="btn small" type="submit">جستجو</button><button class="btn ghost small" type="button" id="fReset">حذف فیلترها</button></div>
 </div>
-</div>
-<div class="fRow fActions"><button class="btn small" type="submit">جستجو</button><button class="btn ghost small" type="button" id="fReset">حذف فیلترها</button></div>
 </form>
 
 <div class="layout">
@@ -55,7 +48,7 @@
 </div>
 <aside class="side">
 <div class="sideBox seriesBox"><div class="sideHead"><h3>سریال‌های جدید و محبوب</h3></div><div class="sideTabs"><button type="button" class="on" data-side="new">جدیدترین</button><button type="button" data-side="pop">محبوب‌ترین</button></div><div id="newSeries"><p class="empty">در حال بارگذاری…</p></div></div>
-<div class="sideBox"><div class="sideHead"><h3>فیلم‌های دوبله فارسی</h3><span>FA</span></div><div id="dubBox"><p class="empty">در حال بارگذاری…</p></div></div>
+<div class="sideBox"><div class="sideHead"><h3>محبوب‌ترین فیلم‌ها</h3><span>★</span></div><div id="dubBox"><p class="empty">در حال بارگذاری…</p></div></div>
 <div class="sideBox"><h3>دسته‌بندی فیلم‌ها</h3><div class="catLinks" id="cats"></div></div>
 <div class="sideBox"><h3>دسته‌بندی سریال‌ها</h3><div class="catLinks" id="catsTv"></div></div>
 </aside>
@@ -64,7 +57,7 @@
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
 <script src="site.js?v=12"></script><script src="account.js?v=4"></script><script>
 const $=id=>document.getElementById(id);
-let page=1,totalPages=1,heroTimer=null,fType="all",personId="";
+let page=1,totalPages=1,heroTimer=null,fType="all",actorId="",directorId="",personError="";const personCache={};
 const TV_GENRE={28:"10759",12:"10759",16:"16",35:"35",80:"80",99:"99",18:"18",10751:"10751",14:"10765",878:"10765",10752:"10768",37:"37",10759:"10759",10762:"10762",10763:"10763",10764:"10764",10765:"10765",10766:"10766",10767:"10767",10768:"10768"};
 const MOVIE_GENRE={28:"28",12:"12",16:"16",35:"35",80:"80",99:"99",18:"18",10751:"10751",14:"14",36:"36",27:"27",10402:"10402",9648:"9648",10749:"10749",878:"878",10770:"10770",53:"53",10752:"10752",37:"37",10759:"28|12",10765:"878|14",10768:"10752"};
 const TV_TYPE={10764:3,10767:5,10763:1,99:0};
@@ -149,9 +142,10 @@ function paramsFor(kind){
   if(+fRateMin.value>0)p["vote_average.gte"]=fRateMin.value;
   if(+fRateMax.value<10)p["vote_average.lte"]=fRateMax.value;
   if(fCountry.value)p.with_origin_country=fCountry.value;
-  if(fAge.value==="family")p.with_genres=(p.with_genres?p.with_genres+",":"")+(kind==="tv"?"10751":"10751");
+  if(fAge.value){const cert={movie:{family:"G|PG",teen:"PG-13",adult:"R|NC-17"},tv:{family:"TV-Y|TV-Y7|TV-G|TV-PG",teen:"TV-14",adult:"TV-MA"}}[kind][fAge.value];
+    p.certification_country="US";p.certification=cert}
   if(kind==="tv"&&fNetwork.value)p.with_networks=fNetwork.value;
-  if(personId)p.with_people=personId;
+  if(kind==="movie"){if(actorId)p.with_cast=actorId;if(directorId)p.with_crew=directorId}
   return p;
 }
 const votes=v=>v>=1000?fa((v/1000).toFixed(1).replace(/\.0$/,""))+"K":fa(v||0);
@@ -163,7 +157,6 @@ async function bigCard(x){
   const director=((det.credits||{}).crew||[]).find(c=>c.job==="Director")||((det.created_by||[])[0]);
   const stars=((det.credits||{}).cast||[]).slice(0,3).map(c=>c.name).join("، ");
   const country=((det.production_countries||det.origin_country||[])[0]||{}).name||((det.origin_country||[])[0]||"");
-  const quality=fQuality.value||"1080p WEB-DL";
   const fact=(ic,label,val)=>val?`<div class="fact"><span>${label} :</span><b>${esc(val)}</b><i>${ic}</i></div>`:"";
   return `<article class="bigCard2">
     <div class="posterCol">
@@ -173,7 +166,6 @@ async function bigCard(x){
     <div class="bigBody2">
       <h3><a href="title.html?id=${tv?"s":"m"}${t.id}">دانلود ${tv?"سریال":"فیلم"} <span dir="ltr">${esc(t.orig||t.title)} ${fa(t.year)}</span></a></h3>
       <div class="facts2">
-      ${fact("▣","کیفیت",quality)}
       ${fact("◷","زمان",runtime)}
       ${fact("▤","ژانر",genres)}
       ${fact("✎","کارگردان",director?director.name:"")}
@@ -187,30 +179,106 @@ async function bigCard(x){
       <div class="rateNum"><b>${fa((t.rate||0).toFixed(1))}</b><small>/10</small></div>
       <div class="voteNum">${votes(x.vote_count)} Votes</div>
       <span class="imdbTag">IMDb</span>
-      <span class="ccDiamond"><span>CC</span></span>
     </div>
   </article>`;
+}
+async function resolvePerson(name){
+  const key=name.trim().toLowerCase();if(!key)return "";
+  if(personCache[key]!==undefined)return personCache[key];
+  try{const d=await api("search/person",{query:name.trim(),language:"en-US"});
+    const hit=(d.results||[]).find(x=>x.name.toLowerCase()===key)||(d.results||[])[0];
+    personCache[key]=hit?hit.id:"";return personCache[key];
+  }catch(e){return ""}
+}
+async function resolvePersons(){
+  actorId=await resolvePerson(fActor.value);
+  directorId=await resolvePerson(fDirector.value);
+  personError="";
+  if(fActor.value.trim()&&!actorId)personError="بازیگری با این نام پیدا نشد؛ اسم را انگلیسی و کامل بنویس.";
+  else if(fDirector.value.trim()&&!directorId)personError="کارگردانی با این نام پیدا نشد؛ اسم را انگلیسی و کامل بنویس.";
+}
+function sortItems(items){
+  const date=x=>x.release_date||x.first_air_date||"";
+  const by={"popularity.desc":(a,b)=>(b.popularity||0)-(a.popularity||0),
+    "vote_average.desc":(a,b)=>(b.vote_average||0)-(a.vote_average||0),
+    "primary_release_date.desc":(a,b)=>date(b).localeCompare(date(a)),
+    "vote_count.desc":(a,b)=>(b.vote_count||0)-(a.vote_count||0)};
+  return items.sort(by[fSort.value]||by["popularity.desc"]);
+}
+function creditOk(x,tv){
+  if(!x.poster_path)return false;
+  const year=+((x.release_date||x.first_air_date||"").slice(0,4))||0;
+  if(year&&(+fYearMin.value>1960||+fYearMax.value<2026)&&(year<+fYearMin.value||year>+fYearMax.value))return false;
+  if(+fRateMin.value>0&&(x.vote_average||0)<+fRateMin.value)return false;
+  if(+fRateMax.value<10&&(x.vote_average||0)>+fRateMax.value)return false;
+  if(fGenre.value){const mapped=(tv?TV_GENRE:MOVIE_GENRE)[fGenre.value];if(!mapped)return false;
+    const want=mapped.split("|").map(Number);
+    if(!(x.genre_ids||[]).some(g=>want.includes(g)))return false}
+  return true;
+}
+async function personTvItems(){
+  // TMDB discover/tv فیلتر شخص ندارد؛ آثار تلویزیونی شخص مستقیم گرفته و فیلتر می‌شود
+  let sets=[];
+  if(actorId){const d=await api("person/"+actorId+"/combined_credits");
+    sets.push(new Map((d.cast||[]).filter(c=>c.media_type==="tv").map(c=>[c.id,c])))}
+  if(directorId){const d=await api("person/"+directorId+"/combined_credits");
+    sets.push(new Map((d.crew||[]).filter(c=>c.media_type==="tv"&&["Director","Creator","Executive Producer"].includes(c.job)).map(c=>[c.id,c])))}
+  if(!sets.length)return [];
+  let items=[...sets[0].values()];
+  for(const m of sets.slice(1))items=items.filter(x=>m.has(x.id));
+  items=items.filter(x=>creditOk(x,true));
+  if(![10767,10764,10763].includes(+fGenre.value))
+    items=items.filter(x=>!(x.genre_ids||[]).some(g=>[10767,10764,10763].includes(g)));
+  if(fCountry.value||fNetwork.value||fAge.value){
+    const checked=await Promise.all(items.slice(0,60).map(async x=>{
+      try{const det=await api("tv/"+x.id,{append_to_response:"content_ratings"});
+        if(fCountry.value&&!(det.origin_country||[]).includes(fCountry.value))return null;
+        if(fNetwork.value&&!(det.networks||[]).some(n=>String(n.id)===fNetwork.value))return null;
+        if(fAge.value){const us=((det.content_ratings||{}).results||[]).find(r=>r.iso_3166_1==="US");
+          const want={family:["TV-Y","TV-Y7","TV-G","TV-PG"],teen:["TV-14"],adult:["TV-MA"]}[fAge.value];
+          if(!us||!want.includes(us.rating))return null}
+        return x;
+      }catch(e){return null}}));
+    items=checked.filter(Boolean);
+  }
+  return items.map(x=>({...x,_tv:true}));
 }
 async function loadList(){
   list.innerHTML=`<p class="empty">در حال بارگذاری…</p>`;
   prevBtn.disabled=page<=1;pageInfo.textContent="صفحه "+fa(page);
   try{
+    await resolvePersons();
+    if(personError){list.innerHTML=`<p class="empty">${personError}</p>`;nextBtn.disabled=true;return}
     const kinds=(fType==="all"?["movie","tv"]:[fType]).filter(k=>paramsFor(k));
     if(!kinds.length){list.innerHTML=`<p class="empty">این ژانر برای این نوع اثر وجود ندارد.</p>`;nextBtn.disabled=true;return}
-    const res=await Promise.all(kinds.map(k=>api("discover/"+k,paramsFor(k))));
-    totalPages=Math.min(...res.map(r=>r.total_pages||1),500);
-    let items=res.flatMap((r,i)=>r.results.map(x=>({...x,_tv:kinds[i]==="tv"})));
-    items=items.filter(x=>x.poster_path).sort((a,b)=>(b.popularity||0)-(a.popularity||0)).slice(0,10);
+    let items=[],pages=[];
+    for(const k of kinds){
+      if(k==="tv"&&(actorId||directorId)){
+        const all=sortItems(await personTvItems());
+        pages.push(Math.max(1,Math.ceil(all.length/10)));
+        items.push(...all.slice((page-1)*10,page*10));
+      }else{
+        const r=await api("discover/"+k,paramsFor(k));
+        pages.push(r.total_pages||1);
+        items.push(...(r.results||[]).map(x=>({...x,_tv:k==="tv"})));
+      }
+    }
+    totalPages=Math.min(Math.max(...pages),500);
+    items=sortItems(items.filter(x=>x.poster_path)).slice(0,10);
     list.innerHTML=items.length?(await Promise.all(items.map(bigCard))).join(""):`<p class="empty">با این فیلترها چیزی پیدا نشد.</p>`;
     nextBtn.disabled=page>=totalPages;
   }catch(e){list.innerHTML=`<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`;nextBtn.disabled=true}
 }
-filterForm.addEventListener("submit",async e=>{e.preventDefault();page=1;personId="";
-  const name=(fActor.value||fDirector.value).trim();
-  if(name){try{const d=await api("search/person",{query:name});if(d.results&&d.results[0])personId=d.results[0].id}catch(err){}}
-  loadList();list.scrollIntoView({behavior:"smooth"})});
-fReset.onclick=()=>{filterForm.reset();personId="";fType="all";fTypeSeg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.v==="all"));rangeLbl();page=1;loadList()};
-[fGenre,fCountry,fAge,fQuality,fNetwork,fSort].forEach(el=>el.addEventListener("change",()=>{page=1;loadList()}));
+filterForm.addEventListener("submit",e=>{e.preventDefault();page=1;loadList();list.scrollIntoView({behavior:"smooth"})});
+fReset.onclick=()=>{filterForm.reset();actorId="";directorId="";personError="";fType="all";fTypeSeg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.v==="all"));rangeLbl();page=1;loadList()};
+[fGenre,fCountry,fAge,fSort].forEach(el=>el.addEventListener("change",()=>{page=1;loadList()}));
+fNetwork.addEventListener("change",()=>{if(fNetwork.value&&fType!=="tv"){fType="tv";
+  fTypeSeg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x.dataset.v==="tv"))}
+  page=1;loadList()});
+[fActor,fDirector].forEach(el=>el.addEventListener("change",()=>{page=1;loadList()}));
+let rangeTimer=null;
+[fYearMin,fYearMax,fRateMin,fRateMax].forEach(el=>el.addEventListener("change",()=>{
+  clearTimeout(rangeTimer);rangeTimer=setTimeout(()=>{page=1;loadList()},250)}));
 prevBtn.onclick=()=>{if(page>1){page--;loadList();list.scrollIntoView({behavior:"smooth"})}};
 nextBtn.onclick=()=>{if(page<totalPages){page++;loadList();list.scrollIntoView({behavior:"smooth"})}};
 document.querySelectorAll("[data-type]").forEach(a=>a.onclick=e=>{e.preventDefault();fType=a.dataset.type;
