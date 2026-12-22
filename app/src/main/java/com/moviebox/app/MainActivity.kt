@@ -1960,7 +1960,20 @@ fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
                             .background(Color(0xFF232323))
                             .border(1.dp, Color(0xFF333333), CircleShape),
                             contentAlignment = Alignment.Center) {
-                            if (member.photo.isNotBlank())
+                            val bundledBmp = remember(member.photo) {
+                                if (member.photo.startsWith("bundled:"))
+                                    CastCache.photoBytes(member.photo)?.let { bytes ->
+                                        android.graphics.BitmapFactory
+                                            .decodeByteArray(bytes, 0, bytes.size)
+                                    }
+                                else null
+                            }
+                            if (bundledBmp != null)
+                                Image(bundledBmp.asImageBitmap(), null,
+                                    Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop)
+                            else if (member.photo.isNotBlank() &&
+                                !member.photo.startsWith("bundled:"))
                                 NetImage(member.photo, Modifier.fillMaxSize(), name.trim().take(1))
                             else
                                 Text(name.trim().take(1), color = Color.White,
@@ -2110,6 +2123,15 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var voteCount by remember { mutableStateOf<Int?>(null) }
     var myVote by remember { mutableStateOf(false) }
     var voteBusy by remember { mutableStateOf(false) }
+    // کش داخلی بازیگران: اگر شبکه/کاتالوگ دوم بازیگر نداد، از داخل اپ بیاید
+    var bundledCast by remember { mutableStateOf<List<CastMember>>(emptyList()) }
+    LaunchedEffect(movie0.id) {
+        bundledCast = withContext(Dispatchers.IO) {
+            runCatching { CastCache.lookup(ctx, movie0) }.getOrDefault(emptyList())
+        }
+    }
+    val movieForCast = if (movie.cast.isEmpty() && bundledCast.isNotEmpty())
+        movie.copy(cast = bundledCast) else movie
     LaunchedEffect(movie0.id) {
         try {
             val st = withContext(Dispatchers.IO) { Account.fetchRating(ctx, movie0) }
@@ -2771,7 +2793,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (epLoading) LinearProgressIndicator(
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
-                CastAndRatingSection(movie, voteCount, myVote, voteBusy) { toggleVote() }
+                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
             }
             // تیتر «قسمت‌ها» + تعداد؛ فقط وقتی باکس پخش/دانلود باز است
             if (epBoxMode != null && episodes.isNotEmpty()) {
@@ -2856,7 +2878,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             only = movieBoxMode, linksOnly = true)
                     }
                 }
-                CastAndRatingSection(movie, voteCount, myVote, voteBusy) { toggleVote() }
+                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
             }
         }
 
