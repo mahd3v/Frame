@@ -18,7 +18,7 @@
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=14"></script><script src="account.js?v=5"></script><script>
+<script src="site.js?v=14"></script><script src="account.js?v=6"></script><script>
 const main=document.getElementById("main");
 const posterUrl=p=>{p=typeof p==="string"?p:"";return!p?"":(p.startsWith("http")?p:IMG+"w342"+p)};
 function grid(items,cont){
@@ -88,7 +88,7 @@ function resetView(token){
  nGo.onclick=async()=>{nErr.textContent="";nGo.disabled=true;
   const e=await acct.resetPassword(token,nPass.value);
   if(e){nErr.textContent=e;nGo.disabled=false;return}
-  history.replaceState(null,"","account.html");authView("login");
+  history.replaceState(null,"",location.hostname==="account.doodkesh.tech"?"/":"account.html");authView("login");
   document.getElementById("fErr").textContent="رمز تازه ثبت شد؛ حالا وارد شو";};
 }
 function profileError(){
@@ -215,7 +215,7 @@ const linkErr=hashP.get("error_description")||qP.get("error_description");
 if(hashP.get("type")==="recovery"&&hashP.get("access_token"))resetView(hashP.get("access_token"));
 else if((hashP.get("type")==="signup"||hashP.get("type")==="email_change")&&hashP.get("access_token")){
  acct.s={access_token:hashP.get("access_token"),refresh_token:hashP.get("refresh_token")||"",user:null};
- history.replaceState(null,"","account.html");
+ history.replaceState(null,"",location.hostname==="account.doodkesh.tech"?"/":"account.html");
  acct.req("/auth/v1/user",{auth:true}).then(r=>{if(r.ok&&r.j){acct.s={...acct.s,user:r.j};profileView().catch(()=>profileError())}
   else{acct.s=null;authView("login");document.getElementById("fErr").textContent="ایمیلت تأیید شد؛ حالا وارد شو"}});
 }
