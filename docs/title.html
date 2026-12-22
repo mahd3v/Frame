@@ -1,11 +1,10 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم</title><meta name="description" content="معرفی فیلم و سریال در فریم؛ داستان، بازیگران و باز کردن در اپ.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css"></head><body>
-<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="./#features">قابلیت‌ها</a><a href="./#versions">نسخه‌ها</a></nav><a class="btn small" data-dl="phone" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود فریم</a></div></header>
+<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav><a class="btn small" href="download.html">دانلود فریم</a></div></header>
 <main id="main"><div class="wrap"><p class="empty" style="padding:70px 0">در حال بارگذاری…</p></div></main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><a href="catalog.html">بازگشت به کاتالوگ</a></div></footer>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
 <script src="site.js"></script><script>
-latestDownloads();
 const raw=new URLSearchParams(location.search).get("id")||"";
 const tv=raw.startsWith("s"),id=raw.replace(/^[ms]/,""),kind=tv?"tv":"movie";
 async function load(){
@@ -37,7 +36,7 @@ async function load(){
         </div>
         <div class="actions">
           <a class="btn" href="frame://t/${raw}">باز کردن در اپ فریم</a>
-          <a class="btn ghost" data-dl="phone" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود اپ</a>
+          <a class="btn ghost" href="download.html">دانلود اپ</a>
           <button class="btn ghost" id="shareBtn" type="button">اشتراک‌گذاری</button>
         </div></div>
       </div></div>
@@ -48,8 +47,7 @@ async function load(){
       ${cast.length?`<h2 class="secTitle">بازیگران</h2><div class="castRail">${cast.map(p=>`<div class="person">${p.profile_path?`<img loading="lazy" src="${IMG}w185${p.profile_path}" alt="">`:`<div class="letter">${esc((p.name||"?").slice(0,1))}</div>`}<b>${esc(p.name||"")}</b>${p.character?`<span>${esc(p.character)}</span>`:""}</div>`).join("")}</div>`:""}
       <section class="catRow" id="related"></section>
     </div>`;
-    latestDownloads();
-    shareBtn.onclick=async()=>{
+        shareBtn.onclick=async()=>{
       const text=`${title}${t.year?" ("+t.year+")":""}\nبرای دریافت اپ فریم از لینک زیر استفاده نمایید:\n${shareUrl}`;
       if(navigator.share){try{await navigator.share({title,text,url:shareUrl});return}catch(e){}}
       try{await navigator.clipboard.writeText(text);shareBtn.textContent="لینک کپی شد"}catch(e){prompt("لینک اشتراک:",shareUrl)}
