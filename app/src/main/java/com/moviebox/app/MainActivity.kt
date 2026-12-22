@@ -2044,13 +2044,19 @@ fun sourceSummary(sources: List<Source>, loading: Boolean): String {
 fun PlayDownloadPills(sources: List<Source>, loading: Boolean, mode: String?,
                       onMode: (String?) -> Unit) {
     Column {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // طرح ۱ شیشه‌ای تأییدشده: پخش و دانلود داخل یک قاب شیشه‌ای واحد
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF171717))
+            .border(1.dp, Color(0xFF3A3A3A), RoundedCornerShape(18.dp))
+            .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             DetailActionBox("پخش آنلاین", Icons.Filled.PlayArrow,
-                active = mode == "play", primary = true, modifier = Modifier.weight(1f)) {
+                active = mode == "play", primary = mode != "download",
+                modifier = Modifier.weight(1f)) {
                 onMode(if (mode == "play") null else "play")
             }
-            DetailActionBox("دانلود مستقیم", Icons.Filled.Download,
-                active = mode == "download", modifier = Modifier.weight(1f)) {
+            DetailActionBox("دانلود", Icons.Filled.Download,
+                active = mode == "download", primary = mode == "download",
+                modifier = Modifier.weight(1f)) {
                 onMode(if (mode == "download") null else "download")
             }
         }
@@ -2069,8 +2075,8 @@ fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.Ima
                     iconTint: Color = Color.White,
                     extra: String? = null, modifier: Modifier = Modifier,
                     onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Box(modifier.height(54.dp)
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.height(50.dp)
         .then(if (primary || active) Modifier.shadow(8.dp, shape) else Modifier)
         .clip(shape)
         .background(
@@ -2766,28 +2772,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         seasons.forEach { s ->
-                            Box(Modifier.clip(RoundedCornerShape(8.dp))
+                            Box(Modifier.clip(RoundedCornerShape(12.dp))
                                 .background(if (s == season) Red else Color(0xFF1F1F1F))
                                 .border(1.dp, if (s == season) Red else Color(0xFF3A3A3A),
-                                    RoundedCornerShape(8.dp))
+                                    RoundedCornerShape(12.dp))
                                 .clickable { loadSeason(s) }
                                 .padding(horizontal = 16.dp, vertical = 7.dp)) {
                                 Text("فصل ${faDigits(s)}", color = Color.White, fontFamily = Vazir,
                                     fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                    // هدر دو مرحله‌ای شفاف
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        listOf(1 to "انتخاب قسمت").forEach { (step, label) ->
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(50))
-                                .background(if (flowStep == step) Red else Color(0xFF1F1F1F))
-                                .clickable { if (step == 1) flowStep = 1 }
-                                .padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                Text("${faDigits(step)}  $label", color = Color.White,
-                                    fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -2797,65 +2789,18 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                                 .clickable { flowStep = 1 })
                     }
-                    // برچسب قسمت انتخاب‌شده
                     val selEp = selectedEp
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1A1A1A))
-                        .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(Red))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (epBoxMode == "download" && downloadChecked.isNotEmpty())
-                                "${faDigits(downloadChecked.size)} قسمت برای دانلود انتخاب شد"
-                            else if (selEp != null)
-                                "قسمت انتخاب‌شده: قسمت ${faDigits(selEp.number)}" +
-                                    cleanEpisodeName(selEp).let { if (it.isBlank()) "" else " - $it" }
-                            else "قسمت انتخاب‌شده: در حال بارگذاری قسمت‌ها…",
-                            color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f))
-                        if (selEp != null && (selEp.number > 1 || selEp.season > 1)) {
-                            Row(Modifier.clickable { showRecap = true }.padding(4.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47),
-                                    modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("خلاصه قسمت قبل", color = Color.White, fontFamily = Vazir,
-                                    fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
+                    if (flowStep == 1 && selEp != null &&
+                        (selEp.number > 1 || selEp.season > 1)) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                            .clickable { showRecap = true }.padding(4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFFFF3B47),
+                                modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("خلاصه قسمت قبل", color = Silver, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
-                    }
-                    if (flowStep == 1) {
-                        val canContinue = if (epBoxMode == "download")
-                            downloadChecked.isNotEmpty() else selEp != null
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                            .height(54.dp).clip(RoundedCornerShape(16.dp))
-                            .background(if (canContinue) Red else Color(0xFF2A2A2A))
-                            .clickable(enabled = canContinue) {
-                                flowStep = 2
-                                // کیفیت‌ها از اولین قسمت انتخاب‌شده گرفته می‌شود
-                                if (epBoxMode == "download") {
-                                    val first = episodes.firstOrNull {
-                                        "${it.season}:${it.number}" in downloadChecked }
-                                    if (first != null && first.number != selEp?.number)
-                                        loadEpisode(first)
-                                }
-                                scope.launch { runCatching { detailListState.animateScrollToItem(1) } }
-                            }, contentAlignment = Alignment.Center) {
-                            Text(if (epBoxMode == "download")
-                                    "ادامه: انتخاب کیفیت (${faDigits(downloadChecked.size)} قسمت)"
-                                else "ادامه: انتخاب کیفیت",
-                                color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        }
-                        Text(if (epBoxMode == "download")
-                                "قسمت‌هایی را که می‌خواهی دانلود کنی تیک بزن."
-                            else "قسمتی را که می‌خواهی ببینی انتخاب کن.",
-                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp))
                     }
                     // لینک‌های پخش/دانلود قسمت انتخاب‌شده — فقط مرحله دوم
                     if (selEp != null && flowStep == 2) {
@@ -2910,22 +2855,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
             }
-            // تیتر «قسمت‌ها» + تعداد؛ فقط وقتی باکس پخش/دانلود باز است
-            if (epBoxMode != null && flowStep == 1 && episodes.isNotEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text("قسمت‌ها", color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                            Box(Modifier.padding(top = 5.dp).width(52.dp).height(3.dp).background(Red))
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text("${faDigits(episodes.size)} قسمت", color = Silver,
-                            fontFamily = Vazir, fontSize = 13.sp)
-                    }
-                }
-            }
             // همه قسمت‌ها در لیست‌اند؛ قسمت انتخاب‌شده با حاشیه قرمز مشخص است و
             // زدن روی هر قسمت فقط انتخاب را عوض می‌کند.
             if (epBoxMode != null && flowStep == 1) {
@@ -2936,59 +2865,71 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     val isSelected = if (epBoxMode == "download") isChecked
                         else selectedEp != null &&
                             ep.season == selectedEp!!.season && ep.number == selectedEp!!.number
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSelected) Color(0xFF2A0D10) else Color(0xFF1A1A1A))
-                        .border(1.dp, if (isSelected) Red else Color(0xFF2A2A2A),
-                            RoundedCornerShape(12.dp))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isSelected) Color(0xFF3A0A0E) else Color(0xFF1B1B1B))
+                        .border(1.dp, if (isSelected) Red else Color(0xFF2C2C2C),
+                            RoundedCornerShape(14.dp))
                         .clickable {
                             if (epBoxMode == "download") {
                                 downloadChecked = if (isChecked)
                                     downloadChecked - epKey else downloadChecked + epKey
                                 loadEpisode(ep)
                             } else selectEpisode(ep)
-                        }.padding(6.dp).height(64.dp),
-                        verticalAlignment = Alignment.Top) {
-                        if (epBoxMode == "download") {
-                            Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-                                .background(if (isChecked) Red else Color(0xFF2A2A2A))
-                                .border(1.dp, if (isChecked) Red else Color(0xFF444444),
-                                    RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center) {
-                                if (isChecked) Icon(Icons.Filled.Check, null,
-                                    tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                            Spacer(Modifier.width(8.dp))
+                        }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(38.dp).clip(CircleShape)
+                            .background(if (isSelected) Red else Color(0xFF2A2A2A)),
+                            contentAlignment = Alignment.Center) {
+                            if (epBoxMode == "download" && isChecked)
+                                Icon(Icons.Filled.Check, null, tint = Color.White,
+                                    modifier = Modifier.size(20.dp))
+                            else if (isSelected)
+                                Icon(Icons.Filled.PlayArrow, null, tint = Color.White,
+                                    modifier = Modifier.size(20.dp))
+                            else Text(faDigits(ep.number), color = Color.White,
+                                fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
-                        Box(Modifier.width(110.dp).height(64.dp)
-                            .clip(RoundedCornerShape(8.dp))) {
-                            NetImage(ep.still.ifBlank { movie.poster }, Modifier.fillMaxSize())
-                            Icon(Icons.Filled.PlayCircle, null, tint = Color.White,
-                                modifier = Modifier.align(Alignment.Center).size(36.dp))
-                        }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(episodeLabel(ep, withSeason = false),
-                                color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp, lineHeight = 22.sp, maxLines = 1,
+                            Text("قسمت ${faDigits(ep.number)}",
+                                color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+                            val sub = when {
+                                movie.runtime > 0 -> "${faDigits(movie.runtime)} دقیقه"
+                                cleanEpisodeName(ep).isNotBlank() -> cleanEpisodeName(ep)
+                                ep.rating > 0 -> "★ " + String.format("%.1f", ep.rating)
+                                else -> ""
+                            }
+                            if (sub.isNotBlank()) Text(sub, color = Silver,
+                                fontFamily = Vazir, fontSize = 12.sp, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
-                            if (ep.rating > 0)
-                                Text("★ " + String.format("%.1f", ep.rating), color = Silver,
-                                    fontFamily = Vazir, fontSize = 12.sp)
-                            if (ep.overview.isNotBlank())
-                                Text(ep.overview, color = Color.Gray, fontFamily = Vazir, fontSize = 11.sp,
-                                    lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            IconButton(onClick = { selectEpisode(ep, "play") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Filled.PlayCircle, "پخش", tint = Color.White,
-                                    modifier = Modifier.size(26.dp))
+                        if (isSelected) Text("انتخاب شد", color = Color(0xFFFF6B74),
+                            fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                item {
+                    val canContinue = if (epBoxMode == "download")
+                        downloadChecked.isNotEmpty() else selectedEp != null
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                        .height(56.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (canContinue) Red else Color(0xFF2A2A2A))
+                        .clickable(enabled = canContinue) {
+                            flowStep = 2
+                            if (epBoxMode == "download") {
+                                val first = episodes.firstOrNull {
+                                    "${it.season}:${it.number}" in downloadChecked }
+                                if (first != null && first.number != selectedEp?.number)
+                                    loadEpisode(first)
                             }
-                            IconButton(onClick = { selectEpisode(ep, "download") }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Filled.Download, "دانلود", tint = Silver,
-                                    modifier = Modifier.size(22.dp))
-                            }
-                        }
+                            scope.launch { runCatching { detailListState.animateScrollToItem(1) } }
+                        }, contentAlignment = Alignment.Center) {
+                        Text(if (epBoxMode == "download")
+                                "ادامه: انتخاب کیفیت (${faDigits(downloadChecked.size)} قسمت)"
+                            else "ادامه: انتخاب کیفیت",
+                            color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                 }
             }
