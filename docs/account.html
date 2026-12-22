@@ -18,9 +18,9 @@
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=13"></script><script src="account.js?v=4"></script><script>
+<script src="site.js?v=13"></script><script src="account.js?v=5"></script><script>
 const main=document.getElementById("main");
-const posterUrl=p=>!p?"":(p.startsWith("http")?p:IMG+"w342"+p);
+const posterUrl=p=>{p=typeof p==="string"?p:"";return!p?"":(p.startsWith("http")?p:IMG+"w342"+p)};
 function grid(items,cont){
  if(!items.length)return `<div class="acctEmpty">
    <span class="acctEmptyIcon"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M3 15h4M17 10h4M17 15h4"/></svg></span>
@@ -64,7 +64,7 @@ function authView(mode){
   const e=mode==="reg"?await acct.register(fUser.value,document.getElementById("fEmail").value,fPass.value,document.getElementById("fName").value)
                       :await acct.login(fUser.value,fPass.value);
   if(e){fErr.textContent=e;fGo.disabled=false;fGo.textContent=mode==="reg"?"ساخت حساب":"ورود";return}
-  profileView();};
+  profileView().catch(()=>profileError());};
  fPass.onkeydown=e=>{if(e.key==="Enter")fGo.click()};
 }
 function forgotView(){
@@ -91,10 +91,19 @@ function resetView(token){
   history.replaceState(null,"","account.html");authView("login");
   document.getElementById("fErr").textContent="رمز تازه ثبت شد؛ حالا وارد شو";};
 }
+function profileError(){
+ main.innerHTML=`<div class="authBox"><span class="authMark">F</span><h1>حساب بارگذاری نشد</h1>
+  <p class="authHint">ارتباط با سرور حساب برقرار نشد؛ اینترنت یا فیلترشکن را چک کن و دوباره تلاش کن.</p>
+  <button class="btn authGo" id="retryBtn" type="button">تلاش دوباره</button>
+  <button class="miniBtn" id="reloginBtn" type="button">خروج و ورود دوباره</button></div>`;
+ retryBtn.onclick=()=>profileView().catch(()=>profileError());
+ reloginBtn.onclick=()=>{acct.s=null;authView("login")};
+}
 async function profileView(){
  main.innerHTML=`<p class="empty" style="padding:60px 0">در حال گرفتن حساب…</p>`;
- const p=await acct.profile();
- if(!p){acct.s=null;authView("login");return}
+ let p=null;
+ try{p=await acct.profile()}catch(e){profileError();return}
+ if(!p){if(acct.user&&acct.lastNetErr){profileError();return}acct.s=null;authView("login");return}
  const favs=Array.isArray(p.favorites)?p.favorites:[];
  const cont=Array.isArray(p.continue_watching)?p.continue_watching:[];
  main.innerHTML=`
@@ -180,14 +189,14 @@ async function profileView(){
  if(ra)ra.onclick=()=>{pendingAvatar=null;
   const old=document.getElementById("pAvatarPreview"),n=document.createElement("span");
   n.id="pAvatarPreview";n.className="acctAvatarLetter";
-  n.textContent=(pName.value.trim()||"${esc(p.username||"?")}").slice(0,1);old.replaceWith(n);
+  n.textContent=(pName.value.trim()||p.username||"?").slice(0,1);old.replaceWith(n);
   ra.remove();pMsg.textContent="عکس حذف می‌شود؛ برای ثبت، ذخیره اطلاعات را بزن";};
  saveInfo.onclick=async()=>{saveInfo.disabled=true;saveInfo.textContent="در حال ذخیره…";
   const body={display_name:pName.value.trim().slice(0,60)};
   if(pendingAvatar!==undefined)body.avatar=pendingAvatar;
   const e=await acct.patch(body);
   if(e){pMsg.textContent=e;saveInfo.disabled=false;saveInfo.textContent="ذخیره اطلاعات";return}
-  pMsg.textContent="اطلاعات ذخیره شد";profileView()};
+  pMsg.textContent="اطلاعات ذخیره شد";profileView().catch(()=>profileError())};
  logoutBtn.onclick=()=>acct.logout();
  tvGo.onclick=async()=>{const code=tvCode.value.trim().toUpperCase().replace(/[-\s]/g,"");
   if(code.length!==8){pMsg.textContent="کد تلویزیون ۸ حرف است";return}
@@ -198,7 +207,7 @@ async function profileView(){
   const body=k==="f"?{favorites:favs.filter((_,j)=>j!=i)}
                     :{continue_watching:cont.filter((_,j)=>j!=i)};
   const e=await acct.patch(body);
-  if(e){pMsg.textContent=e;b.disabled=false;return}profileView();});
+  if(e){pMsg.textContent=e;b.disabled=false;return}profileView().catch(()=>profileError());});
 }
 const hashP=new URLSearchParams(location.hash.slice(1));
 const qP=new URLSearchParams(location.search);
@@ -207,9 +216,9 @@ if(hashP.get("type")==="recovery"&&hashP.get("access_token"))resetView(hashP.get
 else if((hashP.get("type")==="signup"||hashP.get("type")==="email_change")&&hashP.get("access_token")){
  acct.s={access_token:hashP.get("access_token"),refresh_token:hashP.get("refresh_token")||"",user:null};
  history.replaceState(null,"","account.html");
- acct.req("/auth/v1/user",{auth:true}).then(r=>{if(r.ok&&r.j){acct.s={...acct.s,user:r.j};profileView()}
+ acct.req("/auth/v1/user",{auth:true}).then(r=>{if(r.ok&&r.j){acct.s={...acct.s,user:r.j};profileView().catch(()=>profileError())}
   else{acct.s=null;authView("login");document.getElementById("fErr").textContent="ایمیلت تأیید شد؛ حالا وارد شو"}});
 }
-else{acct.user?profileView():authView("login");
+else{acct.user?profileView().catch(()=>profileError()):authView("login");
  if(linkErr){const e=document.getElementById("fErr");if(e)e.textContent="لینک ایمیل معتبر نیست یا منقضی شده؛ دوباره درخواست بده"}}
 </script></body></html>

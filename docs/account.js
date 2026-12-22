@@ -5,19 +5,29 @@ const acct={
  get s(){try{return JSON.parse(localStorage.getItem("frame_session")||"null")}catch(e){return null}},
  set s(v){v?localStorage.setItem("frame_session",JSON.stringify(v)):localStorage.removeItem("frame_session")},
  get user(){return this.s&&this.s.user},
+ async fetchT(url,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),12000);
+  try{return await fetch(url,{...opt,signal:c.signal})}finally{clearTimeout(t)}},
  async req(path,opt={}){const h={"apikey":SB_KEY,"Content-Type":"application/json",...(opt.headers||{})};
   if(opt.auth&&this.s)h.Authorization="Bearer "+this.s.access_token;
   else h.Authorization="Bearer "+SB_KEY;
   if(opt.prefer)h.Prefer=opt.prefer;
-  let r=await fetch(SB_URL+path,{method:opt.method||"GET",headers:h,body:opt.body?JSON.stringify(opt.body):undefined});
-  if(r.status===401&&opt.auth&&this.s&&await this.refresh()){h.Authorization="Bearer "+this.s.access_token;
-   r=await fetch(SB_URL+path,{method:opt.method||"GET",headers:h,body:opt.body?JSON.stringify(opt.body):undefined});}
+  const send=()=>this.fetchT(SB_URL+path,{method:opt.method||"GET",headers:h,body:opt.body?JSON.stringify(opt.body):undefined});
+  let r;
+  try{r=await send();
+   if(r.status===401&&opt.auth&&this.s){
+    if(await this.refresh()){h.Authorization="Bearer "+this.s.access_token;r=await send();}
+    else if(this.lastNetErr)return{ok:false,code:0,j:null,t:""};
+   }
+  }catch(e){this.lastNetErr=true;return{ok:false,code:0,j:null,t:""}}
+  this.lastNetErr=false;
   const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(e){}
   return{ok:r.ok,code:r.status,j,t}},
  async refresh(){if(!this.s||!this.s.refresh_token)return false;
-  const r=await fetch(SB_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
+  let r;
+  try{r=await this.fetchT(SB_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",
    headers:{"apikey":SB_KEY,"Content-Type":"application/json"},
-   body:JSON.stringify({refresh_token:this.s.refresh_token})});
+   body:JSON.stringify({refresh_token:this.s.refresh_token})});}
+  catch(e){this.lastNetErr=true;return false}
   if(!r.ok){this.s=null;return false}this.s=await r.json();return true},
  err(r){const m=((r.j&&(r.j.msg||r.j.message||r.j.error_description||r.j.error))||r.t||"").toLowerCase();
   if(m.includes("invalid login"))return"نام کاربری یا رمز عبور اشتباه است؛ اگر در اپ ایمیل بازیابی ثبت کرده‌ای، اینجا با همان ایمیل وارد شو";
@@ -74,9 +84,11 @@ const acct={
    {method:"POST",body:{email:e}});
   return r.ok?null:this.err(r)},
  async resetPassword(token,p){if(p.length<6)return"رمز عبور حداقل ۶ حرف باشد";
-  const r=await fetch(SB_URL+"/auth/v1/user",{method:"PUT",
+  let r;
+  try{r=await this.fetchT(SB_URL+"/auth/v1/user",{method:"PUT",
    headers:{"apikey":SB_KEY,"Authorization":"Bearer "+token,"Content-Type":"application/json"},
-   body:JSON.stringify({password:p})});
+   body:JSON.stringify({password:p})});}
+  catch(e){return"ارتباط برقرار نشد؛ اینترنت را چک کن و دوباره تلاش کن"}
   return r.ok?null:"لینک بازیابی معتبر نیست یا منقضی شده؛ دوباره درخواست بده"},
  async logout(){try{await this.req("/auth/v1/logout",{method:"POST",auth:true})}catch(e){}
   this.s=null;location.href="account.html"},
