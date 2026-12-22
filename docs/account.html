@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>حساب کاربری | فریم</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=15"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=16"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -142,18 +142,52 @@ async function profileView(){
      <button class="btn small" id="tvGo" type="button">وصل کردن</button></div>
     </div>
    </section>
-   <section class="acctPanel">
-    <span class="acctPanelTag">تنظیمات حساب</span>
-    <h2>مشخصات تو</h2>
-    <label class="acctField">اسم نمایشی<input id="pName" value="${esc(p.display_name||"")}" maxlength="60"></label>
-    <button class="btn acctSave" id="saveName" type="button">ذخیره اسم</button>
+   <section class="acctPanel" id="myInfo">
+    <span class="acctPanelTag">اطلاعات من</span>
+    <h2>اطلاعات من</h2>
+    <p>ایمیل و نام کاربری ثابت‌اند؛ اسم نمایشی و عکس پروفایل را می‌توانی عوض کنی.</p>
+    <label class="acctField">نام کاربری<input value="${esc(p.username||"")}" dir="ltr" readonly aria-readonly="true"></label>
+    <label class="acctField">ایمیل<input value="${esc((acct.user&&acct.user.email)||"")}" dir="ltr" readonly aria-readonly="true"></label>
+    <label class="acctField">اسم نمایشی<input id="pName" value="${esc(p.display_name||"")}" maxlength="60" autocomplete="name"></label>
+    <div class="acctAvatarEdit">
+     ${p.avatar?`<img id="pAvatarPreview" src="${p.avatar}" alt="عکس پروفایل">`:`<span id="pAvatarPreview" class="acctAvatarLetter">${esc((p.display_name||p.username||"?").slice(0,1))}</span>`}
+     <div><b>عکس پروفایل</b><span>عکس تازه انتخاب کن یا عکس فعلی را حذف کن.</span>
+      <div class="acctAvatarBtns"><label class="btn small ghost" for="pAvatar">انتخاب عکس</label>
+      ${p.avatar?`<button class="btn small ghost" id="removeAvatar" type="button">حذف عکس</button>`:""}</div>
+      <input id="pAvatar" type="file" accept="image/*" hidden>
+     </div>
+    </div>
+    <button class="btn acctSave" id="saveInfo" type="button">ذخیره اطلاعات</button>
     <button class="acctLogout" id="logoutBtn" type="button">خروج از حساب</button>
    </section>
   </aside>
  </div>
  </div>`;
- saveName.onclick=async()=>{const e=await acct.patch({display_name:pName.value.trim().slice(0,60)});
-  pMsg.textContent=e||"ذخیره شد";if(!e)profileView()};
+ let pendingAvatar=undefined;
+ pAvatar.onchange=()=>{const f=pAvatar.files&&pAvatar.files[0];if(!f)return;
+  if(!f.type.startsWith("image/")){pMsg.textContent="فایل عکس انتخاب کن";return}
+  const img=new Image(),url=URL.createObjectURL(f);
+  img.onload=()=>{const c=document.createElement("canvas");c.width=c.height=256;
+   const x=c.getContext("2d"),side=Math.min(img.width,img.height);
+   x.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,256,256);
+   pendingAvatar=c.toDataURL("image/jpeg",.82);URL.revokeObjectURL(url);
+   const old=document.getElementById("pAvatarPreview"),n=document.createElement("img");
+   n.id="pAvatarPreview";n.src=pendingAvatar;n.alt="عکس پروفایل";old.replaceWith(n);
+   pMsg.textContent="عکس انتخاب شد؛ برای ثبت، ذخیره اطلاعات را بزن";};
+  img.onerror=()=>{URL.revokeObjectURL(url);pMsg.textContent="این عکس خوانده نشد؛ عکس دیگری انتخاب کن"};
+  img.src=url;};
+ const ra=document.getElementById("removeAvatar");
+ if(ra)ra.onclick=()=>{pendingAvatar=null;
+  const old=document.getElementById("pAvatarPreview"),n=document.createElement("span");
+  n.id="pAvatarPreview";n.className="acctAvatarLetter";
+  n.textContent=(pName.value.trim()||"${esc(p.username||"?")}").slice(0,1);old.replaceWith(n);
+  ra.remove();pMsg.textContent="عکس حذف می‌شود؛ برای ثبت، ذخیره اطلاعات را بزن";};
+ saveInfo.onclick=async()=>{saveInfo.disabled=true;saveInfo.textContent="در حال ذخیره…";
+  const body={display_name:pName.value.trim().slice(0,60)};
+  if(pendingAvatar!==undefined)body.avatar=pendingAvatar;
+  const e=await acct.patch(body);
+  if(e){pMsg.textContent=e;saveInfo.disabled=false;saveInfo.textContent="ذخیره اطلاعات";return}
+  pMsg.textContent="اطلاعات ذخیره شد";profileView()};
  logoutBtn.onclick=()=>acct.logout();
  tvGo.onclick=async()=>{const code=tvCode.value.trim().toUpperCase().replace(/[-\s]/g,"");
   if(code.length!==8){pMsg.textContent="کد تلویزیون ۸ حرف است";return}
