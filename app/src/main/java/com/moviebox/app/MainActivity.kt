@@ -2386,6 +2386,10 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     }
     var selectedEp by remember { mutableStateOf<Episode?>(null) }
     var epBoxMode by remember { mutableStateOf<String?>(null) }
+    // طرح دو مرحله‌ای شفاف: ۱ انتخاب قسمت، ۲ انتخاب کیفیت
+    var flowStep by remember { mutableStateOf(1) }
+    var downloadChecked by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadBusy by remember { mutableStateOf(false) }
     var movieBoxMode by remember { mutableStateOf<String?>(null) }
     var epSources by remember { mutableStateOf<List<Source>>(emptyList()) }
     var epLoading by remember { mutableStateOf(movie0.isTv) }
@@ -2751,7 +2755,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 Column(Modifier.padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PlayDownloadPills(epSources, epLoading, epBoxMode) { m ->
-                        epBoxMode = m
+                        epBoxMode = m; flowStep = 1
                         if (m != null && !epLoading && epSources.none { it.isDirect })
                             selectedEp?.let { loadEpisode(it) }
                     }
@@ -2773,6 +2777,26 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             }
                         }
                     }
+                    // هدر دو مرحله‌ای شفاف
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        listOf(1 to "انتخاب قسمت", 2 to "انتخاب کیفیت").forEach { (step, label) ->
+                            Box(Modifier.weight(1f).clip(RoundedCornerShape(50))
+                                .background(if (flowStep == step) Red else Color(0xFF1F1F1F))
+                                .clickable { if (step == 1) flowStep = 1 }
+                                .padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                Text("${faDigits(step)}  $label", color = Color.White,
+                                    fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    if (flowStep == 2) {
+                        Text("‹ برگشت به انتخاب قسمت", color = Color(0xFFFF3B47), fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable { flowStep = 1 })
+                    }
                     // برچسب قسمت انتخاب‌شده
                     val selEp = selectedEp
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
@@ -2783,7 +2807,9 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(Red))
                         Spacer(Modifier.width(8.dp))
-                        Text(if (selEp != null)
+                        Text(if (epBoxMode == "download" && downloadChecked.isNotEmpty())
+                                "${faDigits(downloadChecked.size)} قسمت برای دانلود انتخاب شد"
+                            else if (selEp != null)
                                 "قسمت انتخاب‌شده: قسمت ${faDigits(selEp.number)}" +
                                     cleanEpisodeName(selEp).let { if (it.isBlank()) "" else " - $it" }
                             else "قسمت انتخاب‌شده: در حال بارگذاری قسمت‌ها…",
@@ -2802,27 +2828,91 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             }
                         }
                     }
-                    // لینک‌های پخش/دانلود قسمت انتخاب‌شده
-                    if (selEp != null) {
+                    if (flowStep == 1) {
+                        val canContinue = if (epBoxMode == "download")
+                            downloadChecked.isNotEmpty() else selEp != null
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                            .height(54.dp).clip(RoundedCornerShape(16.dp))
+                            .background(if (canContinue) Red else Color(0xFF2A2A2A))
+                            .clickable(enabled = canContinue) {
+                                flowStep = 2
+                                // کیفیت‌ها از اولین قسمت انتخاب‌شده گرفته می‌شود
+                                if (epBoxMode == "download") {
+                                    val first = episodes.firstOrNull {
+                                        "${it.season}:${it.number}" in downloadChecked }
+                                    if (first != null && first.number != selEp?.number)
+                                        loadEpisode(first)
+                                }
+                                scope.launch { runCatching { detailListState.animateScrollToItem(1) } }
+                            }, contentAlignment = Alignment.Center) {
+                            Text(if (epBoxMode == "download")
+                                    "ادامه: انتخاب کیفیت (${faDigits(downloadChecked.size)} قسمت)"
+                                else "ادامه: انتخاب کیفیت",
+                                color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                        Text(if (epBoxMode == "download")
+                                "قسمت‌هایی را که می‌خواهی دانلود کنی تیک بزن."
+                            else "قسمتی را که می‌خواهی ببینی انتخاب کن.",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    // لینک‌های پخش/دانلود قسمت انتخاب‌شده — فقط مرحله دوم
+                    if (selEp != null && flowStep == 2) {
                         Spacer(Modifier.height(6.dp))
                         Box(Modifier.padding(horizontal = 16.dp)) {
                             SourceBoxes(epSources, epLoading, movie.trailer,
                                 onPlay = { src -> play(PlayReq(movie, src, null, null,
                                     "فصل ${selEp.season} قسمت ${selEp.number}",
                                     selEp.season, selEp.number, sources = epSources)) },
-                                onDownload = { src -> startOfflineDownload(ctx,
-                                    "${movie.title} فصل ${selEp.season} قسمت ${selEp.number}",
-                                    src, scope, movie.poster) },
+                                onDownload = { src ->
+                                    // دانلود چند قسمت با همان کیفیت انتخاب‌شده
+                                    val targets = episodes.filter {
+                                        "${it.season}:${it.number}" in downloadChecked }
+                                    if (targets.size <= 1) {
+                                        startOfflineDownload(ctx,
+                                            "${movie.title} فصل ${selEp.season} قسمت ${selEp.number}",
+                                            src, scope, movie.poster)
+                                    } else if (!downloadBusy) {
+                                        downloadBusy = true
+                                        Toast.makeText(ctx,
+                                            "دانلود ${targets.size} قسمت با کیفیت ${src.quality} شروع شد؛ حجم تقریبی هر قسمت ${src.size}",
+                                            Toast.LENGTH_LONG).show()
+                                        scope.launch {
+                                            try {
+                                                val wantQ = Regex("(2160|1440|1080|720|576|480|360)")
+                                                    .find(src.quality)?.value
+                                                for (ep in targets) {
+                                                    val list = if (ep.number == selEp.number &&
+                                                        ep.season == selEp.season) epSources
+                                                    else withContext(Dispatchers.IO) {
+                                                        Api.episodeSources(movie, ep.season,
+                                                            ep.number, Prefs.torrentEnabled(ctx)) }
+                                                    val pick = list.firstOrNull { it.isDirect &&
+                                                        (wantQ == null || it.quality.contains(wantQ)) }
+                                                        ?: list.firstOrNull { it.isDirect }
+                                                    if (pick != null) startOfflineDownload(ctx,
+                                                        "${movie.title} فصل ${ep.season} قسمت ${ep.number}",
+                                                        pick, scope, movie.poster)
+                                                }
+                                            } finally { downloadBusy = false }
+                                        }
+                                    }
+                                },
                                 only = epBoxMode, linksOnly = true)
                         }
                     }
+                    if (flowStep == 2 && epBoxMode == "download" && downloadChecked.size > 1)
+                        Text("حجم کل تقریبی = حجم هر کیفیت × ${faDigits(downloadChecked.size)} قسمت",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     if (epLoading) LinearProgressIndicator(
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
                 CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
             }
             // تیتر «قسمت‌ها» + تعداد؛ فقط وقتی باکس پخش/دانلود باز است
-            if (epBoxMode != null && episodes.isNotEmpty()) {
+            if (epBoxMode != null && flowStep == 1 && episodes.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -2839,18 +2929,38 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             }
             // همه قسمت‌ها در لیست‌اند؛ قسمت انتخاب‌شده با حاشیه قرمز مشخص است و
             // زدن روی هر قسمت فقط انتخاب را عوض می‌کند.
-            if (epBoxMode != null) {
+            if (epBoxMode != null && flowStep == 1) {
                 items(episodes.distinctBy { it.season to it.number },
                 key = { "ep-${it.season}-${it.number}" }) { ep ->
-                    val isSelected = selectedEp != null &&
-                        ep.season == selectedEp!!.season && ep.number == selectedEp!!.number
+                    val epKey = "${ep.season}:${ep.number}"
+                    val isChecked = epKey in downloadChecked
+                    val isSelected = if (epBoxMode == "download") isChecked
+                        else selectedEp != null &&
+                            ep.season == selectedEp!!.season && ep.number == selectedEp!!.number
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (isSelected) Color(0xFF2A0D10) else Color(0xFF1A1A1A))
                         .border(1.dp, if (isSelected) Red else Color(0xFF2A2A2A),
                             RoundedCornerShape(12.dp))
-                        .clickable { selectEpisode(ep) }.padding(6.dp).height(64.dp),
+                        .clickable {
+                            if (epBoxMode == "download") {
+                                downloadChecked = if (isChecked)
+                                    downloadChecked - epKey else downloadChecked + epKey
+                                loadEpisode(ep)
+                            } else selectEpisode(ep)
+                        }.padding(6.dp).height(64.dp),
                         verticalAlignment = Alignment.Top) {
+                        if (epBoxMode == "download") {
+                            Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
+                                .background(if (isChecked) Red else Color(0xFF2A2A2A))
+                                .border(1.dp, if (isChecked) Red else Color(0xFF444444),
+                                    RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center) {
+                                if (isChecked) Icon(Icons.Filled.Check, null,
+                                    tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Box(Modifier.width(110.dp).height(64.dp)
                             .clip(RoundedCornerShape(8.dp))) {
                             NetImage(ep.still.ifBlank { movie.poster }, Modifier.fillMaxSize())
