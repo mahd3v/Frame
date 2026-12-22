@@ -1,0 +1,41 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>کاتالوگ فریم | فیلم و سریال</title><meta name="description" content="کاتالوگ فیلم و سریال فریم؛ محبوب‌ها، تازه‌ها و انیمه‌های پرطرفدار با جستجو.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css"></head><body>
+<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="./#features">قابلیت‌ها</a><a href="./#versions">نسخه‌ها</a><a href="./#faq">پرسش‌ها</a></nav><a class="btn small" data-dl="phone" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود فریم</a></div></header>
+<main class="wrap">
+<div class="pageHead"><h1>کاتالوگ فریم</h1><p>محبوب‌ها، تازه‌ها و انیمه‌ها را همین‌جا ببین؛ برای پخش و دانلود، اثر را در اپ باز کن.</p>
+<form class="searchBox" id="searchForm"><input id="q" type="search" placeholder="اسم فیلم یا سریال را بنویس؛ فارسی یا انگلیسی…" autocomplete="off"><button class="btn" type="submit">جستجو</button></form></div>
+<div id="results"></div>
+<div id="rows">
+<section class="catRow" id="rTrendM"></section>
+<section class="catRow" id="rTrendS"></section>
+<section class="catRow" id="rAnime"></section>
+<section class="catRow" id="rPopM"></section>
+<section class="catRow" id="rPopS"></section>
+<section class="catRow" id="rNewM"></section>
+</div>
+</main>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><a class="btn small" data-dl="phone" href="https://github.com/mahd3v/Frame/releases/download/v7.1/Frame-v7.1.apk">دانلود نسخه <span data-ver="phone">۷٫۱</span></a></div></footer>
+<script src="site.js"></script><script>
+latestDownloads();
+row(rTrendM,"ترند فیلم هفته","trending/movie/week",false);
+row(rTrendS,"ترند سریال هفته","trending/tv/week",true);
+row(rAnime,"انیمه‌های محبوب","discover/tv",true,{with_genres:16,with_original_language:"ja",sort_by:"popularity.desc","vote_count.gte":50});
+row(rPopM,"محبوب‌ترین فیلم‌ها","movie/popular",false);
+row(rPopS,"محبوب‌ترین سریال‌ها","tv/popular",true);
+row(rNewM,"تازه‌ترین فیلم‌ها","movie/now_playing",false);
+async function search(q){
+  if(!q){results.innerHTML="";rows.style.display="";return}
+  rows.style.display="none";
+  results.innerHTML=`<div class="rowHead" style="margin-top:26px"><h2>نتیجه جستجو برای «${esc(q)}»</h2></div><p class="empty">در حال جستجو…</p>`;
+  try{
+    const [m,s]=await Promise.all([api("search/movie",{query:q,include_adult:false}),api("search/tv",{query:q,include_adult:false})]);
+    const items=[...(m.results||[]).map(x=>({...x,_tv:false})),...(s.results||[]).map(x=>({...x,_tv:true}))]
+      .filter(x=>x.poster_path).sort((a,b)=>(b.popularity||0)-(a.popularity||0)).slice(0,40);
+    results.innerHTML=`<div class="rowHead" style="margin-top:26px"><h2>نتیجه جستجو برای «${esc(q)}»</h2></div>`+
+      (items.length?`<div class="gridResults">${items.map(card).join("")}</div>`:`<p class="empty">چیزی پیدا نشد؛ اسم را جور دیگری بنویس.</p>`);
+  }catch(e){results.innerHTML=`<p class="empty">جستجو انجام نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`}
+}
+searchForm.addEventListener("submit",e=>{e.preventDefault();const v=q.value.trim();history.replaceState(null,"","catalog.html"+(v?"?q="+encodeURIComponent(v):""));search(v)});
+const init=new URLSearchParams(location.search).get("q")||"";if(init){q.value=init;search(init)}
+</script></body></html>
