@@ -118,6 +118,36 @@ object Api {
         "udp://p4p.arenabg.com:1337", "udp://tracker.leechers-paradise.org:6969",
     )
 
+
+    /** تمیز کردن متن داستان کاتالوگ دوم: توضیحاتش پر از متادیتاست
+     *  (کیفیت/رزولوشن/وی‌ال‌سی/نام اصلی/حجم/فرمت…) و خلاصه واقعی زیر
+     *  تیتر «خلاصه داستان» است؛ فقط همان می‌ماند. اگر خلاصه‌ای نبود،
+     *  خطوط متادیتا حذف می‌شوند و اگر چیزی نماند خالی برمی‌گردد تا
+     *  بخش داستان اصلاً نشان داده نشود و صفحه تمیز بماند. */
+    fun cleanOverview(raw: String): String {
+        val text = raw.replace("\r\n", "\n").replace("\r", "\n").trim()
+        if (text.isBlank()) return ""
+        val marker = Regex("خلاصه\\s*(?:داستان|فیلم)?\\s*[:：]?")
+        val m = marker.find(text)
+        if (m != null) {
+            val after = text.substring(m.range.last + 1).trim()
+                .trimStart(':', '：', ' ', '\n')
+            val cut = after.split(Regex("\\n\\s*(درباره فیلم|درباره سریال|درباره انیمه|توضیحات)\\s*[:：]"))
+                .first().trim()
+            if (cut.length >= 20) return cut.replace(Regex("\\n{3,}"), "\n\n").trim()
+        }
+        val meta = Regex(
+            "^(کیفیت|رزولوشن|نام اصلی|نام پارسی|نام فارسی|امتیاز|ژانر|سال تولید|سال|محصول|رده سنی|زبان|فرمت|حجم|کارگردان|ستارگان|بازیگران|مدت|زمان|لینک|دانلود|زیرنویس|دوبله|پخش|وی ال سی|vlc|نام|عنوان)\\b.*",
+            RegexOption.IGNORE_CASE)
+        val kept = text.lineSequence().map { it.trim() }
+            .filter { it.isNotBlank() && !meta.containsMatchIn(it) }
+            .filter { !it.contains("وی ال سی") && !it.contains("نمایش می یابد") &&
+                !Regex("\\d{3,4}x\\d{3,4}").containsMatchIn(it) }
+            .toList()
+        val joined = kept.joinToString("\n").trim()
+        return if (joined.length >= 20) joined else ""
+    }
+
     fun magnet(hash: String, name: String): String {
         val tr = trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") }
         return "magnet:?xt=urn:btih:$hash&dn=" + URLEncoder.encode(name, "UTF-8") + tr

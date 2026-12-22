@@ -492,7 +492,7 @@ object CCloud {
             rating = rating,
             poster = poster,
             backdrop = imageUrl(item.optString("cover")).ifBlank { poster },
-            overview = item.optString("description"), genres = genres,
+            overview = Api.cleanOverview(item.optString("description")), genres = genres,
             imdb = "", runtime = parseRuntime(item.optString("duration")),
             torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
             isTv = isTv, originalTitle = title,

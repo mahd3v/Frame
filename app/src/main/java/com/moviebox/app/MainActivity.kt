@@ -1917,17 +1917,19 @@ fun TrailerDiamond(onClick: () -> Unit) {
 /** بخش «داستان» طرح مرجع: خلاصه با «بیشتر بخون» قرمز برای متن کامل. */
 @Composable
 fun StorySection(movie: Movie) {
-    if (movie.overview.isBlank()) return
+    // کش قدیمی ممکن است متن درهم کاتالوگ دوم را داشته باشد؛ هنگام نمایش هم تمیز شود
+    val overview = remember(movie.id, movie.overview) { Api.cleanOverview(movie.overview) }
+    if (overview.isBlank()) return
     var expanded by remember(movie.id) { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text("داستان", color = Color.White, fontFamily = Vazir,
             fontWeight = FontWeight.Bold, fontSize = 19.sp)
         Spacer(Modifier.height(8.dp))
-        Text(movie.overview, color = Color.LightGray, fontFamily = Vazir,
+        Text(overview, color = Color.LightGray, fontFamily = Vazir,
             fontSize = 15.sp, lineHeight = 27.sp,
             maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis)
-        if (movie.overview.length > 170) {
+        if (overview.length > 170) {
             Spacer(Modifier.height(6.dp))
             Text(if (expanded) "کمتر بخون" else "بیشتر بخون",
                 color = Color(0xFFFF3B47), fontFamily = Vazir,

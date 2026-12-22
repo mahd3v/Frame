@@ -2,6 +2,7 @@ package com.moviebox.app
 
 import android.content.Context
 import android.util.Base64
+import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
@@ -19,13 +20,15 @@ object CastCache {
     )
 
     @Volatile private var loaded = false
+    /** تشخیص داخلی (فقط لاگ): چند عنوان لود شد و آخرین تطبیق چه شد. */
+    @Volatile var lastStatus: String = "not-loaded"
+        private set
     private var entries: List<Entry> = emptyList()
     private var photos: Map<Int, ByteArray> = emptyMap()
 
     @Synchronized
     private fun ensureLoaded(ctx: Context) {
         if (loaded) return
-        loaded = true
         runCatching {
             val b64 = ctx.assets.open("cast_cache.txt").bufferedReader().readText()
             val zipBytes = Base64.decode(b64, Base64.DEFAULT)
@@ -61,12 +64,23 @@ object CastCache {
                 if (cast.isEmpty()) continue
                 out += Entry(
                     kind = o.optString("k"), id = o.optInt("id"), year = o.optInt("y"),
-                    names = listOf(o.optString("t"), o.optString("o"), o.optString("f"))
+                    names = (listOf(o.optString("t"), o.optString("o"), o.optString("f")) +
+                        (o.optJSONArray("a")?.let { a ->
+                            (0 until a.length()).map { a.optString(it) }
+                        } ?: emptyList()))
                         .map { norm(it) }.filter { it.isNotBlank() }.distinct(),
                     cast = cast,
                 )
             }
             entries = out
+            loaded = true
+            lastStatus = "loaded:${out.size} titles/${ph.size} photos"
+            Log.d("FrameCast", lastStatus)
+        }.onFailure {
+            // loaded نمی‌شود تا دفعه بعد دوباره تلاش کند؛ قبلاً یک خطای
+            // گذرا کش را برای همیشه خالی می‌کرد و بخش بازیگران نمی‌آمد.
+            lastStatus = "load-failed:${it.javaClass.simpleName}"
+            Log.w("FrameCast", lastStatus, it)
         }
     }
 
@@ -92,14 +106,24 @@ object CastCache {
                 (movie.year <= 0 || e.year <= 0 ||
                     kotlin.math.abs(e.year - movie.year) <= 1)
         }
-        if (candidates.isEmpty()) return emptyList()
+        if (candidates.isEmpty()) {
+            lastStatus = "miss:${movie.title}/${movie.year}"
+            Log.d("FrameCast", lastStatus)
+            return emptyList()
+        }
         return candidates.minByOrNull {
             if (movie.year > 0 && it.year > 0) kotlin.math.abs(it.year - movie.year) else 0
         }?.cast ?: emptyList()
     }
 
     private fun norm(t: String): String {
-        var f = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+        val ascii = t.map { c -> when (c) {
+            in '۰'..'۹' -> '0' + (c - '۰')
+            in '٠'..'٩' -> '0' + (c - '٠')
+            else -> c
+        } }.joinToString("")
+            .replace(Regex("\\(.*\\)"), " ")
+        var f = java.text.Normalizer.normalize(ascii.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
         f = f.replace("ı", "i").replace("ß", "ss").replace("æ", "ae").replace("œ", "oe")
             .replace("ø", "o").replace("å", "a").replace("ð", "d").replace("þ", "th")
