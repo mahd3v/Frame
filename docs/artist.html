@@ -26,7 +26,7 @@
 const id=new URLSearchParams(location.search).get("id");
 (async()=>{
  try{
-  const [p,c]=await Promise.all([api("person/"+id),api("person/"+id+"/combined_credits")]);
+  const [p,c]=await Promise.all([api("person/"+id,{language:"en-US"}),api("person/"+id+"/combined_credits")]);
   aname.textContent=p.name;atitle.textContent="آثار "+p.name;document.title=p.name+" | فریم";
   const seen=new Set();
   const items=(c.cast||[]).filter(x=>x.poster_path&&!seen.has(x.id+(x.media_type||""))&&seen.add(x.id+(x.media_type||"")))
