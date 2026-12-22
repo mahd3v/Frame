@@ -161,6 +161,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleDeepLink(intent)
+        // باندل اسم‌ها/بازیگران زود لود شود تا جستجوی لینک بدون
+        // فیلترشکن هم اسم اورجینال عنوان‌ها را داشته باشد.
+        // همگام و قبل از هر UI: باندل اسم‌ها لود و کش نسخه قبلی باطل شود؛
+        // قبلاً لود باندل در نخ جدا بود و جستجوی لینک گاهی قبل از آماده
+        // شدنش با اسم فارسی تنها می‌گشت و ۰ لینک می‌داد.
+        runCatching { CastCache.init(applicationContext) }
+        runCatching { FrameCache.clearIfUpdated(applicationContext) }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Red, background = Bg, surface = Card)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -2104,7 +2111,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     // تازه‌سازی بی‌صدا در پس‌زمینه است و اسپینر فقط بدون کش دیده می‌شود.
     val cachedDetail = remember { FrameCache.loadDetail(ctx, movie0) }
     val cachedSources = remember { FrameCache.loadSources("movie:${movie0.id}") }
-    var movie by remember { mutableStateOf(cachedDetail?.first ?: movie0) }
+    var movie by remember { mutableStateOf(
+        CastCache.enrich(ctx, cachedDetail?.first ?: movie0)) }
     var sources by remember { mutableStateOf(cachedSources ?: movie0.torrents) }
     // کش جزئیات بدون لینک مستقیم نباید باکس را «۰ لینک» نشان بدهد؛
     // تا وقتی منبع‌ها گرفته نشده‌اند وضعیت درست «در حال بررسی» است.
@@ -2124,8 +2132,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var bundledCast by remember { mutableStateOf<List<CastMember>>(emptyList()) }
     LaunchedEffect(movie0.id) {
         bundledCast = withContext(Dispatchers.IO) {
-            runCatching { CastCache.lookup(ctx, movie0) }.getOrDefault(emptyList())
-                .ifEmpty { CCloud.castFor(movie0) }
+            runCatching { CastCache.lookup(ctx, movie) }.getOrDefault(emptyList())
+                .ifEmpty { CCloud.castFor(movie) }
         }
     }
     LaunchedEffect(movie.englishTitle) {
@@ -2395,7 +2403,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 prefetchKey = pKey
                 prefetchJob = scope.async(Dispatchers.IO) {
                     try {
-                        val pre = Api.episodeSources(cachedDetail?.first ?: movie0, pSeason, pEpisode,
+                        val pre = Api.episodeSources(movie, pSeason, pEpisode,
                             Prefs.torrentEnabled(ctx)) { partial ->
                             if (partial.isNotEmpty()) {
                                 FrameCache.saveSources(pKey, partial)
@@ -2429,11 +2437,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 val key = Prefs.tmdbKey(ctx)
                 // حالت بدون فیلترشکن یا عنوان کاتالوگ منبع دوم: فصل/قسمت از همان منبع
                 if (Api.iranMode || movie0.id.startsWith("cc")) {
-                    val ss = CCloud.seriesSeasons(movie0)
+                    val ss = CCloud.seriesSeasons(movie)
                     if (ss.isNotEmpty()) {
                         seasons = ss
                         if (season !in ss) season = ss.first()
-                        val eps = CCloud.seriesEpisodes(movie0, season)
+                        val eps = CCloud.seriesEpisodes(movie, season)
                         if (eps.isNotEmpty()) episodes = eps
                         loading = false
                         if (episodes.isEmpty()) epLoading = false
@@ -2498,7 +2506,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 }
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
                 if (!sourcesFresh) {
-                    jobs += async { pushPartial(CCloud.movieSources(cachedDetail?.first ?: movie0)) }
+                    jobs += async { pushPartial(CCloud.movieSources(movie)) }
                     jobs += async {
                         val imdb = (cachedDetail?.first ?: movie0).imdb
                         if (imdb.isNotBlank()) pushPartial(

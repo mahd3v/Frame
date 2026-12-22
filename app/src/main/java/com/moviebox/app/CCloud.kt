@@ -90,6 +90,10 @@ object CCloud {
     private val seasonsFailAt = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private const val FAIL_CACHE_MS = 120_000L
 
+    /** با آپدیت برنامه کش حافظه‌ای جستجو باطل می‌شود. */
+    fun clearMemoryCaches() { searchCache.clear(); searchFailAt.clear() }
+
+
     /**
      * درخواست با مسابقهٔ موازی سه سرور: اولین پاسخ موفق ملاک است.
      * قبلاً سرورها پشت سر هم امتحان می‌شدند؛ با فیلترشکن، سرور ایرانی
@@ -190,13 +194,17 @@ object CCloud {
         // اول شکل‌های کوتاه موازی پرسیده می‌شوند؛ شکل کامل فقط پشتیبان است.
         // همه aliasهای چندزبانه عنوان (انگلیسی/اصلی/فارسی + شکل کوتاه و
         // بدون لهجه) به ترتیب اولویت پرسیده می‌شوند.
-        val aliasList = Titles.aliases(movie)
+        // aliasهای باندل داخلی هم اضافه شوند: بدون فیلترشکن اسم انگلیسی
+        // از TMDB گرفته نمی‌شود و عنوان فارسی به‌تنهایی ۰ لینک می‌دهد.
+        val bundled = runCatching { CastCache.aliasesFor(movie) }
+            .getOrDefault(emptyList())
+        val aliasList = Titles.aliases(movie, bundled)
         val wave1 = aliasList.take(6)
         val wave2 = aliasList.drop(6)
         val allQueries = aliasList
         if (allQueries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
-        val wantedTitles = Titles.normAliases(movie)
+        val wantedTitles = Titles.normAliases(movie, bundled)
             .filter { it.isNotBlank() }.distinct().toMutableList()
         if (wantedTitles.isEmpty()) return null
         var best: JSONObject? = null

@@ -35,7 +35,7 @@ object Library {
         put("englishTitle", m.englishTitle)
         put("genreIds", JSONArray(m.genreIds)); put("originalLanguage", m.originalLanguage)
     }
-    private fun movieFrom(j: JSONObject) = Movie(
+    private fun movieFrom(j: JSONObject) = CastCache.enrichLoaded(Movie(
         id = j.optString("id"), title = j.optString("title"), year = j.optInt("year"),
         rating = j.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
         poster = j.optString("poster"),
@@ -50,7 +50,7 @@ object Library {
         genreIds = j.optJSONArray("genreIds")?.let { a ->
             (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
         originalLanguage = j.optString("originalLanguage"),
-    )
+    ))
 
     // هویت ادامه تماشا: آی‌دی فیلم و سریال می‌توانند یکی باشند، پس نوع هم جزو هویت است
     private fun sameContinue(a: ContinueEntry, b: ContinueEntry) =
@@ -65,6 +65,27 @@ object Library {
         runCatching { JSONArray(prefs(c).getString(key, "[]")) }.getOrDefault(JSONArray())
     private fun writeArr(c: Context, key: String, arr: JSONArray) =
         prefs(c).edit().putString(key, arr.toString()).apply()
+
+    /** مهاجرت بعد از آپدیت: علاقه‌مندی/ادامه تماشا حذف نمی‌شوند، ولی
+     *  عنوان‌هایی که در نسخه قدیمی بدون اسم اورجینال/انگلیسی ذخیره شده‌اند
+     *  از باندل داخلی کامل و بازنویسی می‌شوند تا لینک/بازیگرانشان بیاید. */
+    @Synchronized
+    fun migrateTitles(c: Context) {
+        val favs = favorites(c)
+        if (favs.isNotEmpty())
+            writeArr(c, "favorites", JSONArray().apply { favs.forEach { put(movieJson(it)) } })
+        val cont = continueList(c)
+        if (cont.isNotEmpty()) writeArr(c, "continue", JSONArray().apply {
+            cont.forEach { x ->
+                put(JSONObject().apply {
+                    put("movie", movieJson(x.movie)); put("epLabel", x.epLabel)
+                    put("magnet", x.magnet); put("sourceName", x.sourceName)
+                    put("positionMs", x.positionMs); put("durationMs", x.durationMs)
+                    put("season", x.season); put("episode", x.episode)
+                })
+            }
+        })
+    }
 
     // ---------- علاقه‌مندی‌ها ----------
     @Synchronized

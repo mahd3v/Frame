@@ -67,9 +67,23 @@ object FrameCache {
                 else -> 0
             }
             if (last != BuildConfig.VERSION_CODE) {
-                runCatching { File(c.filesDir, "frame-cache").deleteRecursively() }
+                val dir = File(c.filesDir, "frame-cache")
+                runCatching { dir.deleteRecursively() }
                 lists.clear(); details.clear(); episodesCache.clear(); sourcesCache.clear(); home = null
-                prefs.edit().putInt("cache_version_code", BuildConfig.VERSION_CODE).apply()
+                searchQuery = ""; searchResults = emptyList(); searchShowResults = false
+                // کش حافظه‌ای جستجوی منبع دوم («پیدا نشد» قدیمی) هم باطل شود
+                runCatching { CCloud.clearMemoryCaches() }
+                // علاقه‌مندی/ادامه تماشا می‌مانند ولی اسم اورجینالشان از باندل
+                // کامل و بازنویسی می‌شود تا کش قدیمی بدون اسم اورجینال نماند
+                runCatching { Library.migrateTitles(c) }
+                // فقط وقتی پاک‌سازی واقعاً انجام شد نسخه ثبت شود؛ وگرنه
+                // اجرای بعدی دوباره تلاش می‌کند (قبلاً apply و ثبت بی‌قید بود
+                // و کش کهنه برای همیشه می‌ماند). commit یعنی همین حالا روی دیسک.
+                if (!dir.exists()) {
+                    prefs.edit().putInt("cache_version_code", BuildConfig.VERSION_CODE).commit()
+                } else {
+                    versionChecked = false
+                }
             }
         }
     }
@@ -172,7 +186,7 @@ object FrameCache {
             return (0 until a.length()).map { a.optString(it) }
         }
         val ta = j.optJSONArray("torrents") ?: JSONArray()
-        return Movie(
+        return CastCache.enrichLoaded(Movie(
             id = j.optString("id"), title = j.optString("title"), year = j.optInt("year"),
             rating = j.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
             poster = j.optString("poster"),
@@ -186,7 +200,7 @@ object FrameCache {
             genreIds = j.optJSONArray("genreIds")?.let { a ->
                 (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
             originalLanguage = j.optString("originalLanguage"),
-        )
+        ))
     }
 
     fun sourceJson(s: Source) = JSONObject().apply {
