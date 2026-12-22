@@ -496,6 +496,7 @@ object CCloud {
             imdb = "", runtime = parseRuntime(item.optString("duration")),
             torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
             isTv = isTv, originalTitle = title,
+            cast = Api.parseCastFromDescription(item.optString("description")),
         )
     }
 

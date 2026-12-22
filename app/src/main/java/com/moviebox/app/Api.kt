@@ -148,6 +148,22 @@ object Api {
         return if (joined.length >= 20) joined else ""
     }
 
+    /** اسم بازیگران از متن توضیح کاتالوگ دوم (خط «ستارگان:» یا «بازیگران:»)؛
+     *  برای عنوان‌هایی که نه کش داخلی دارند نه شبکه، تا بخش بازیگران با
+     *  دایره حرف اول اسم بیاید. اگر خطی نبود خالی برمی‌گردد. */
+    fun parseCastFromDescription(raw: String): List<CastMember> {
+        val text = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val line = text.lineSequence().map { it.trim() }.firstOrNull {
+            Regex("^(ستارگان|بازیگران|هنرپیشگان)\\s*[:：]").containsMatchIn(it)
+        } ?: return emptyList()
+        val namesPart = line.substringAfter(':').substringAfter('：').trim()
+        return namesPart.split(Regex("[,،;؛|/]"))
+            .map { it.trim().trim('.', ' ').replace(Regex("\\s+"), " ") }
+            .filter { it.length in 2..60 && it.any { c -> c.isLetter() } }
+            .distinct().take(12)
+            .map { CastMember(it, "") }
+    }
+
     fun magnet(hash: String, name: String): String {
         val tr = trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") }
         return "magnet:?xt=urn:btih:$hash&dn=" + URLEncoder.encode(name, "UTF-8") + tr

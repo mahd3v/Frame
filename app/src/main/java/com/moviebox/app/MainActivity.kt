@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -210,7 +211,8 @@ sealed class Screen {
 }
 
 @Composable
-fun NetImage(url: String, modifier: Modifier, fallbackText: String = "") {
+fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
+             alignment: Alignment = Alignment.Center) {
     val ctx = LocalContext.current
     // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه
     var bmp by remember(url) { mutableStateOf(ImageCache.peek(url)) }
@@ -220,7 +222,8 @@ fun NetImage(url: String, modifier: Modifier, fallbackText: String = "") {
         }
     }
     val b = bmp
-    if (b != null) Image(b.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+    if (b != null) Image(b.asImageBitmap(), null, modifier,
+        contentScale = ContentScale.Crop, alignment = alignment)
     else Box(modifier.background(Card), contentAlignment = Alignment.Center) {
         if (fallbackText.isNotBlank())
             Text(fallbackText, color = Color.White, fontFamily = Vazir,
@@ -1944,7 +1947,9 @@ fun StorySection(movie: Movie) {
 @Composable
 fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
                          voteBusy: Boolean, onVote: () -> Unit) {
-    if (movie.cast.isNotEmpty()) {
+    // کادر بازیگران برای همه عنوان‌ها می‌آید؛ اگر هیچ اسمی در هیچ منبعی
+    // نبود، دایره‌های خالی با حرف اول عنوان می‌مانند و اسم جعلی ساخته نمی‌شود.
+    run {
         Column(Modifier.padding(top = 20.dp)) {
             Text("بازیگران", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 19.sp,
@@ -1953,37 +1958,44 @@ fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
             androidx.compose.foundation.lazy.LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(movie.cast.size) { i ->
-                    val member = movie.cast[i]
-                    val name = member.name
+                items(maxOf(movie.cast.size, 4)) { i ->
+                    val member = movie.cast.getOrNull(i)
+                    val name = member?.name ?: ""
                     Column(Modifier.width(76.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(64.dp).clip(CircleShape)
                             .background(Color(0xFF232323))
                             .border(1.dp, Color(0xFF333333), CircleShape),
                             contentAlignment = Alignment.Center) {
-                            val bundledBmp = remember(member.photo) {
-                                if (member.photo.startsWith("bundled:"))
-                                    CastCache.photoBytes(member.photo)?.let { bytes ->
+                            val bundledBmp = remember(member?.photo) {
+                                if (member?.photo?.startsWith("bundled:") == true)
+                                    CastCache.photoBytes(member!!.photo)?.let { bytes ->
                                         android.graphics.BitmapFactory
                                             .decodeByteArray(bytes, 0, bytes.size)
                                     }
                                 else null
                             }
                             if (bundledBmp != null)
+                                // کراپ بالا‌محور: صورت‌ها بالای عکس‌اند و با کراپ وسط
+                                // نصف صورت بیرون دایره می‌ماند
                                 Image(bundledBmp.asImageBitmap(), null,
                                     Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop)
-                            else if (member.photo.isNotBlank() &&
-                                !member.photo.startsWith("bundled:"))
-                                NetImage(member.photo, Modifier.fillMaxSize(), name.trim().take(1))
+                                    contentScale = ContentScale.Crop,
+                                    alignment = BiasAlignment(0f, -0.65f))
+                            else if (!member?.photo.isNullOrBlank() &&
+                                member?.photo?.startsWith("bundled:") != true)
+                                NetImage(member!!.photo, Modifier.fillMaxSize(),
+                                    name.trim().take(1),
+                                    alignment = BiasAlignment(0f, -0.65f))
                             else
-                                Text(name.trim().take(1), color = Color.White,
+                                Text(name.trim().take(1)
+                                    .ifBlank { movie.title.trim().take(1) },
+                                    color = Color.White,
                                     fontFamily = Vazir, fontWeight = FontWeight.Bold,
                                     fontSize = 24.sp)
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(name, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                        Text(name.ifBlank { "—" }, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             lineHeight = 17.sp)
@@ -2132,7 +2144,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             runCatching { CastCache.lookup(ctx, movie0) }.getOrDefault(emptyList())
         }
     }
-    val movieForCast = if (movie.cast.isEmpty() && bundledCast.isNotEmpty())
+    val movieForCast = if (bundledCast.isNotEmpty())
         movie.copy(cast = bundledCast) else movie
     LaunchedEffect(movie0.id) {
         try {
