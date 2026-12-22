@@ -370,7 +370,9 @@ object Account {
         return when {
             "invalid login credentials" in low -> "نام کاربری یا رمز عبور اشتباه است"
             "already registered" in low || "already exists" in low ->
-                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
+                "این ایمیل قبلاً ثبت شده؛ وارد شو یا ایمیل دیگری بده"
+            "database error" in low ->
+                "این نام کاربری یا ایمیل قبلاً گرفته شده؛ دیگری انتخاب کن"
             "email not confirmed" in low ->
                 "تأیید ایمیل در Supabase روشن است؛ در داشبورد Authentication > Providers > Email گزینه Confirm email را خاموش کن"
             "duplicate" in low || "unique" in low || "profiles_username" in low ->
@@ -437,9 +439,13 @@ object Account {
         return null
     }
 
-    fun register(c: Context, usernameRaw: String, password: String, name: String): String? {
+    fun register(c: Context, usernameRaw: String, emailRaw: String,
+                 password: String, name: String): String? {
         val username = normalizeUsername(usernameRaw)
         validate(username, password)?.let { return it }
+        val email = emailRaw.trim().lowercase()
+        if (!email.contains("@") || !email.substringAfter("@").contains(".") ||
+            email.endsWith("@frame.app")) return "ایمیل واقعی را درست وارد کن"
         if (!isConfigured(c)) return errorOf(Resp(0, ""))
         // چک یکتا بودن نام کاربری قبل از ساخت حساب (اگر تابع SQL باشد)
         val avail = request(c, "POST", "/rest/v1/rpc/username_available",
@@ -447,7 +453,7 @@ object Account {
         if (avail.ok && avail.text.trim() == "false")
             return "این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن"
         val r = request(c, "POST", "/auth/v1/signup", JSONObject()
-            .put("email", "$username@frame.app").put("password", password)
+            .put("email", email).put("password", password)
             .put("data", JSONObject().put("username", username)
                 .put("display_name", name.trim().ifBlank { username })))
         if (!r.ok || r.obj == null) return errorOf(r)
@@ -455,11 +461,11 @@ object Account {
         if (str(obj, "access_token").isBlank()) {
             val identities = obj.optJSONObject("user")?.optJSONArray("identities")
             return if (identities != null && identities.length() == 0)
-                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
-            else "حساب ساخته شد ولی نشست نیامد؛ تأیید ایمیل را در Supabase خاموش کن و وارد شو"
+                "این ایمیل قبلاً ثبت شده؛ وارد شو یا ایمیل دیگری بده"
+            else "حساب ساخته شد؛ ایمیلت را برای تأیید چک کن و بعد وارد شو"
         }
         saveSession(c, obj)
-        Prefs.set(c, "recovery_email", "")
+        Prefs.set(c, "recovery_email", email)
         ensureProfile(c, username, name.trim())?.let { clearSession(c); return it }
         return null
     }
@@ -490,6 +496,11 @@ object Account {
         }
         val username = normalizeUsername(usernameRaw)
         if (!usernameRe.matches(username)) return "نام کاربری را درست وارد کن"
+        // حساب‌های تازه با ایمیل واقعی ساخته می‌شوند؛ ایمیل از روی نام کاربری و رمز پیدا می‌شود
+        val rpc = request(c, "POST", "/rest/v1/rpc/login_email_for_username",
+            JSONObject().put("p_username", username).put("p_password", password))
+        val found = if (rpc.ok) rpc.text.trim().trim('"') else ""
+        if (found.contains("@")) return loginWithEmail(c, found, password, username)
         val err = loginWithEmail(c, "$username@frame.app", password, username)
         if (err == "نام کاربری یا رمز عبور اشتباه است") {
             val recovery = Prefs.get(c, "recovery_email").trim().lowercase()
@@ -783,6 +794,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var regEmail by remember { mutableStateOf("") }
     var showForgot by remember { mutableStateOf(false) }
     var forgotEmail by remember { mutableStateOf("") }
     var recoveryEmail by remember { mutableStateOf("") }
@@ -802,7 +814,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         busy = true; msg = null
         scope.launch {
             val err = withContext(Dispatchers.IO) {
-                if (registerMode) Account.register(ctx, username, password, displayName)
+                if (registerMode) Account.register(ctx, username, regEmail, password, displayName)
                 else Account.login(ctx, username, password)
             }
             if (err != null) { msg = err; busy = false; return@launch }
@@ -909,7 +921,12 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 AccountField(displayName, { displayName = it }, "اسم نمایشی")
                 Spacer(Modifier.height(10.dp))
             }
-            AccountField(username, { username = it }, "نام کاربری (انگلیسی)", ltr = true)
+            AccountField(username, { username = it },
+                if (registerMode) "نام کاربری (انگلیسی)" else "نام کاربری یا ایمیل", ltr = true)
+            if (registerMode) {
+                Spacer(Modifier.height(10.dp))
+                AccountField(regEmail, { regEmail = it }, "ایمیل", ltr = true)
+            }
             Spacer(Modifier.height(10.dp))
             AccountField(password, { password = it }, "رمز عبور", password = true)
             Spacer(Modifier.height(12.dp))

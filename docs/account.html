@@ -16,7 +16,7 @@
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span></div></footer>
-<script src="site.js?v=12"></script><script src="account.js?v=2"></script><script>
+<script src="site.js?v=12"></script><script src="account.js?v=3"></script><script>
 const main=document.getElementById("main");
 const posterUrl=p=>!p?"":(p.startsWith("http")?p:IMG+"w342"+p);
 function grid(items,cont){
@@ -35,13 +35,14 @@ function grid(items,cont){
 function authView(mode){
  main.innerHTML=`<div class="authBox">
   <h1>${mode==="reg"?"ثبت‌نام در فریم":"ورود به فریم"}</h1>
-  <p class="authHint">حساب سایت و اپ یکی است؛ با همان نام کاربری و رمز اپ وارد شو تا لیست من و ادامه تماشا سینک شود. اگر در اپ ایمیل بازیابی ثبت کرده‌ای، با همان ایمیل وارد شو.</p>
+  <p class="authHint">حساب سایت و اپ یکی است. ثبت‌نام با نام کاربری، ایمیل واقعی و رمز است؛ ورود با نام کاربری یا ایمیل کار می‌کند و لیست من و ادامه تماشا بین سایت و اپ سینک می‌شود.</p>
   <div class="authTabs">
    <button type="button" id="tabLogin" class="${mode!=="reg"?"on":""}">ورود</button>
    <button type="button" id="tabReg" class="${mode==="reg"?"on":""}">ثبت‌نام</button>
   </div>
   ${mode==="reg"?`<label>اسم نمایشی<input id="fName" autocomplete="name" placeholder="مثلاً مهدی"></label>`:""}
   <label>${mode==="reg"?"نام کاربری":"نام کاربری یا ایمیل"}<input id="fUser" dir="ltr" autocomplete="username" placeholder="${mode==="reg"?"username":"username یا ایمیل"}"></label>
+  ${mode==="reg"?`<label>ایمیل<input id="fEmail" dir="ltr" autocomplete="email" placeholder="email@example.com"></label>`:""}
   <label>رمز عبور<input id="fPass" type="password" dir="ltr" autocomplete="${mode==="reg"?"new-password":"current-password"}"></label>
   <button class="miniBtn" id="showPass" type="button">نمایش رمز</button>
   <p class="authErr" id="fErr"></p>
@@ -52,7 +53,7 @@ function authView(mode){
  showPass.onclick=()=>{const s=fPass.type==="password";fPass.type=s?"text":"password";showPass.textContent=s?"پنهان کردن رمز":"نمایش رمز"};
  const fb=document.getElementById("forgotBtn");if(fb)fb.onclick=()=>forgotView();
  fGo.onclick=async()=>{fErr.textContent="";fGo.disabled=true;fGo.textContent="صبر کن…";
-  const e=mode==="reg"?await acct.register(fUser.value,fPass.value,document.getElementById("fName").value)
+  const e=mode==="reg"?await acct.register(fUser.value,document.getElementById("fEmail").value,fPass.value,document.getElementById("fName").value)
                       :await acct.login(fUser.value,fPass.value);
   if(e){fErr.textContent=e;fGo.disabled=false;fGo.textContent=mode==="reg"?"ساخت حساب":"ورود";return}
   profileView();};

@@ -819,23 +819,29 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             }
             }
         }
-        // نشانگر روشنایی/صدا
+        // نشانگر روشنایی/صدا: عمودی؛ روشنایی سمت چپ، صدا سمت راست
         gestureHint?.let { (isBrightness, value) ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 18.dp, vertical = 10.dp)) {
-                    Icon(if (isBrightness) Icons.Filled.BrightnessHigh else Icons.Filled.VolumeUp,
-                        null, tint = Color.White)
-                    Spacer(Modifier.width(10.dp))
-                    Box(Modifier.width(130.dp).height(5.dp).clip(RoundedCornerShape(3.dp))
-                        .background(Color.White.copy(alpha = 0.3f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(value.coerceIn(0f, 1f))
-                            .background(Silver))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.fillMaxSize(), contentAlignment =
+                    if (isBrightness) Alignment.CenterStart else Alignment.CenterEnd) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 10.dp, vertical = 14.dp)) {
+                        Icon(if (isBrightness) Icons.Filled.BrightnessHigh
+                             else Icons.Filled.VolumeUp, null, tint = Color.White)
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.width(5.dp).height(130.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.3f))) {
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .fillMaxHeight(value.coerceIn(0f, 1f)).background(Silver))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("${(value * 100).toInt()}٪", color = Color.White,
+                            fontFamily = Vazir, fontSize = 12.sp)
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text("${(value * 100).toInt()}٪", color = Color.White, fontFamily = Vazir)
                 }
             }
         }
@@ -1296,6 +1302,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
                 .clickable { sheet = Sheet.NONE })
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+              Box(Modifier.fillMaxSize()) {
                 Column(Modifier.align(Alignment.CenterStart)
                     .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
                     .width(340.dp).fillMaxHeight(0.92f)
@@ -1357,6 +1364,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                         }
                     }
                 }
+              }
             }
         }
     }
