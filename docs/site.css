@@ -257,3 +257,47 @@ footer{border-top:1px solid #1c1c20;padding:34px 0;color:var(--mut);margin-top:5
 @media(max-width:430px){.fRow{grid-template-columns:1fr 1fr}}
 .dlDiamond span,.ccDiamond span{transform:rotate(-45deg);display:block}
 .ccDiamond{line-height:1}
+/* --- series sidebar beside cards, like sample v6 --- */
+.layout{grid-template-columns:308px minmax(0,1fr);gap:22px;align-items:start}
+.layout>.side{grid-column:1;grid-row:1}
+.layout>div:first-child{grid-column:2;grid-row:1;min-width:0}
+.side{position:sticky;top:118px}
+@media(max-width:1023px){.layout{grid-template-columns:228px minmax(0,1fr);gap:16px}}
+@media(max-width:700px){
+ .layout{grid-template-columns:112px minmax(0,1fr);gap:10px;padding-top:14px}
+ .side{top:104px;gap:12px}
+ .sideBox{padding:11px 9px;border-radius:15px}
+ .sideBox h3{font-size:13px;line-height:1.7;margin-bottom:9px}
+ .sideTabs{padding:3px;margin-bottom:10px;border-radius:10px}
+ .sideTabs button{font-size:11px;padding:7px 2px;border-radius:8px}
+ .sideBig{border-radius:12px}
+ .sideBigInfo{inset-inline:9px;bottom:9px}
+ .sideBigInfo b{font-size:13px}
+ .sideBigInfo span{font-size:10.5px}
+ .epItem{flex-direction:column;align-items:stretch;gap:6px;padding:7px 0}
+ .epItem img{width:100%;aspect-ratio:16/9;border-radius:8px}
+ .epTxt b{font-size:11.5px;white-space:normal}
+ .epTxt span{font-size:10.5px;line-height:1.7}
+ .catLinks{grid-template-columns:1fr;gap:6px}
+ .catLinks button{font-size:11.5px;padding:8px 10px;border-radius:9px}
+ .bigList{gap:12px}
+ .bigCard2{position:relative;grid-template-columns:64px minmax(0,1fr);gap:10px;padding:12px 11px;border-radius:16px}
+ .bigPoster2 img,.bigPoster2 .noimg{width:64px;border-radius:10px}
+ .trailerBtn{font-size:11px;padding:8px 2px;border-radius:9px}
+ .bigBody2{padding-inline-end:36px}
+ .bigBody2 h3{font-size:13.5px;text-align:right;margin-bottom:9px}
+ .facts2{font-size:11px;gap:5px}
+ .fact b{white-space:normal}
+ .bigCard2 .bigStory{font-size:11.5px;line-height:1.9;margin-top:9px;-webkit-line-clamp:2}
+ .rateCol{position:absolute;top:10px;inset-inline-end:9px;gap:4px}
+ .rateNum b{font-size:16px}.rateNum small{font-size:10px}
+ .voteNum{font-size:9px}
+ .rateCol .imdbTag{font-size:10px;padding:1px 6px}
+ .ccDiamond{width:30px;height:30px;font-size:10px;margin-top:8px;border-radius:8px}
+ .cardFoot{margin-top:9px;gap:10px}
+ .moreLink{font-size:12px}
+ .dlDiamond{width:30px;height:30px;font-size:15px;border-radius:8px}
+ .pager{gap:8px}.pager button{padding:9px 13px;font-size:13px}.pager span{font-size:13px}
+}
+@media(max-width:380px){.layout{grid-template-columns:100px minmax(0,1fr);gap:8px}.bigBody2{padding-inline-end:32px}}
+@media(max-width:700px){.bigBody2{padding-inline-end:46px}.bigBody2 h3{font-size:12.5px;line-height:1.9}.fact span{white-space:nowrap}.rateCol{width:42px}.voteNum{font-size:8.5px}}
