@@ -14,16 +14,71 @@ import java.util.concurrent.TimeUnit
  * خروجی‌اش فقط Sourceهای «بخش ایران» است و در هر خطا بی‌سروصدا خالی برمی‌گردد.
  */
 object CCloud {
-    private val hosts = listOf(
+    // هر دو سرور زنده روی یک IP ایرانی‌اند؛ سرور سوم (windowsdiba.info)
+    // دامنه‌اش حذف شده (NXDOMAIN) و فقط اتصال اضافه و کندی می‌ساخت.
+    private val httpsHosts = listOf(
         "https://server-hi-speed-iran.info",
         "https://hostinnegar.com",
-        "https://windowsdiba.info",
+    )
+    // پشتیبان HTTP: اگر TLS/SNI روی مسیر فیلترشکن گوشی گیر کند، همین سرور
+    // روی HTTP هم جواب می‌دهد (تست زنده: ۲۰۰ در ~۱٫۴ ثانیه).
+    private val httpHosts = listOf(
+        "http://server-hi-speed-iran.info",
+        "http://hostinnegar.com",
     )
     private const val KEY = "4F5A9C3D9A86FA54EACEDDD635185"
+
+    // DNS امن (DoH) برای دامنه‌های منبع: روی گوشی با فیلترشکن، DNS ممکن است
+    // نشت کند و دامنه‌های ایرانی فیلتر/مسموم شوند؛ آن‌وقت هیچ درخواستی به
+    // سرور نمی‌رسد و «۰ لینک» می‌ماند، درحالی‌که از سندباکس همه‌چیز جواب
+    // می‌دهد. اول DoH (با IP مستقیم، بدون نیاز به DNS)، بعد DNS سیستم.
+    private val dohCache = java.util.concurrent.ConcurrentHashMap<String, List<java.net.InetAddress>>()
+    private val dohClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+    private fun dohLookup(host: String): List<java.net.InetAddress> {
+        dohCache[host]?.let { return it }
+        for (endpoint in listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query")) {
+            try {
+                val req = Request.Builder()
+                    .url("$endpoint?name=$host&type=A")
+                    .header("accept", "application/dns-json").build()
+                dohClient.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) return@use
+                    val answers = JSONObject(r.body?.string().orEmpty())
+                        .optJSONArray("Answer") ?: return@use
+                    val ips = mutableListOf<java.net.InetAddress>()
+                    for (i in 0 until answers.length()) {
+                        val a = answers.optJSONObject(i) ?: continue
+                        if (a.optInt("type") == 1)
+                            runCatching { ips += java.net.InetAddress.getByName(a.optString("data")) }
+                    }
+                    if (ips.isNotEmpty()) { dohCache[host] = ips; return ips }
+                }
+            } catch (e: Exception) { /* اندپوینت بعدی */ }
+        }
+        return emptyList()
+    }
+    private val sourceDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            if (hostname.endsWith("server-hi-speed-iran.info") ||
+                hostname.endsWith("hostinnegar.com")) {
+                val doh = dohLookup(hostname)
+                if (doh.isNotEmpty()) return doh
+            }
+            return okhttp3.Dns.SYSTEM.lookup(hostname)
+        }
+    }
+    // مهلت‌ها مثل کلاینت اصلی منبع بلندتر شدند: سرور ایرانی از مسیر
+    // فیلترشکن گوشی کند است (از سندباکس هم ۱٫۴ تا ۳٫۱ ثانیه طول کشید) و
+    // مهلت کلی ۱۲ ثانیه‌ای قبلی روی گوشی درخواست سالم را می‌کشت.
     private val http = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(12, TimeUnit.SECONDS)
+        .dns(sourceDns)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(18, TimeUnit.SECONDS)
         .build()
 
     // کش جلسه: آیدی/نتیجه جستجو و فصل‌ها تا قسمت بعدی دوباره جستجو نشود.
@@ -34,6 +89,10 @@ object CCloud {
     private val searchFailAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val seasonsFailAt = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private const val FAIL_CACHE_MS = 120_000L
+
+    /** با آپدیت برنامه کش حافظه‌ای جستجو باطل می‌شود. */
+    fun clearMemoryCaches() { searchCache.clear(); searchFailAt.clear() }
+
 
     /**
      * درخواست با مسابقهٔ موازی سه سرور: اولین پاسخ موفق ملاک است.
@@ -53,6 +112,13 @@ object CCloud {
     }
 
     private fun getOnce(path: String): String? {
+        // اول مسابقهٔ دو سرور HTTPS؛ اگر هر دو روی مسیر گوشی شکست خوردند،
+        // همان‌ها روی HTTP امتحان می‌شوند تا گیر TLS/SNI دور زده شود.
+        return raceHosts(httpsHosts, path, 16_000L)
+            ?: raceHosts(httpHosts, path, 12_000L)
+    }
+
+    private fun raceHosts(hosts: List<String>, path: String, budgetMs: Long): String? {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(hosts.size)
         val completion = java.util.concurrent.ExecutorCompletionService<String?>(pool)
         try {
@@ -66,7 +132,7 @@ object CCloud {
                     }
                 } catch (e: Exception) { null }
             }) }
-            val deadline = System.currentTimeMillis() + 12_000L
+            val deadline = System.currentTimeMillis() + budgetMs
             repeat(hosts.size) {
                 val remaining = deadline - System.currentTimeMillis()
                 if (remaining <= 0) return null
@@ -126,28 +192,20 @@ object CCloud {
         // و منبع با آن هیچ نتیجه‌ای نمی‌دهد، ولی عنوان کوتاه
         // («Recep Ivedik 8») و عنوان فارسی با رقم لاتین هر دو hit دارند.
         // اول شکل‌های کوتاه موازی پرسیده می‌شوند؛ شکل کامل فقط پشتیبان است.
-        fun shortTitle(t: String): String =
-            t.split(Regex("\\s+[-–—:]\\s+")).firstOrNull()?.trim().orEmpty()
-        fun asciiTitle(t: String): String = normTitle(t)
-            .split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-        val shortOriginal = shortTitle(movie.originalTitle)
-        fun cleanQueries(list: List<String>): List<String> {
-            val seen = mutableSetOf<String>()
-            return list.map { it.trim() }.filter { it.isNotBlank() }
-                .filter { seen.add(normTitle(it)) }
-        }
-        val wave1 = cleanQueries(listOf(
-            movie.title, asciiDigits(movie.title),
-            shortOriginal, asciiTitle(shortOriginal),
-        ))
-        val wave2 = cleanQueries(listOf(
-            movie.originalTitle, asciiTitle(movie.originalTitle),
-        )).filter { q -> wave1.none { normTitle(it) == normTitle(q) } }
-        val allQueries = wave1 + wave2
+        // همه aliasهای چندزبانه عنوان (انگلیسی/اصلی/فارسی + شکل کوتاه و
+        // بدون لهجه) به ترتیب اولویت پرسیده می‌شوند.
+        // aliasهای باندل داخلی هم اضافه شوند: بدون فیلترشکن اسم انگلیسی
+        // از TMDB گرفته نمی‌شود و عنوان فارسی به‌تنهایی ۰ لینک می‌دهد.
+        val bundled = runCatching { CastCache.aliasesFor(movie) }
+            .getOrDefault(emptyList())
+        val aliasList = Titles.aliases(movie, bundled)
+        val wave1 = aliasList.take(6)
+        val wave2 = aliasList.drop(6)
+        val allQueries = aliasList
         if (allQueries.isEmpty()) return null
         val wantedType = if (movie.isTv) "serie" else "movie"
-        val wantedTitles = allQueries.map { normTitle(it) }
-            .filter { it.isNotBlank() }.distinct()
+        val wantedTitles = Titles.normAliases(movie, bundled)
+            .filter { it.isNotBlank() }.distinct().toMutableList()
         if (wantedTitles.isEmpty()) return null
         var best: JSONObject? = null
         var bestScore = -1
@@ -199,8 +257,7 @@ object CCloud {
                     if (score == 0) {
                         val desc = normTitle(item.optString("description"))
                         if (wantedTitles.any { desc.contains(it) }) score = 2
-                        else if (normTitle(query) == normTitle(movie.originalTitle) ||
-                            normTitle(query) == normTitle(shortOriginal)) score = 1
+                        else if (Titles.norm(query) in wantedTitles) score = 1
                         else continue
                     }
                     val year = item.optInt("year").takeIf { it > 0 }
@@ -215,12 +272,36 @@ object CCloud {
             }
             return failed
         }
-        val failed1 = consider(wave1)
+        // کوئری‌ها ترتیبی و با توقف زودهنگام: عنوان اصلی اول پرسیده می‌شود
+        // (عنوان‌های ترکی فقط با همان پیدا می‌شوند) و اگر hit قوی آمد،
+        // بقیه اصلاً پرسیده نمی‌شوند؛ قبلاً همه موازی روی یک سرور ایرانی
+        // از مسیر فیلترشکن گوشی رقابت می‌کردند و همه تایم‌اوت می‌شدند.
+        val failed1 = mutableListOf<String>()
+        for (q in wave1) {
+            failed1 += consider(listOf(q))
+            if (bestScore >= 5) break
+        }
         if (best == null) {
             // اگر بخشی از موج اول به‌خاطر شبکه جواب نگرفته، فقط همان‌ها
             // دوباره پرسیده شوند؛ موج دوم (عنوان کامل) فقط وقتی است که
             // موج اول کامل جواب داده ولی hit نداشته. سقف جستجو ~۲۴ ثانیه.
             if (failed1.isNotEmpty()) consider(failed1) else consider(wave2)
+        }
+        if (best == null && movie.id.startsWith("tmdb")) {
+            // اسم انگلیسی/روماجی/جایگزین از TMDB: عنوان‌هایی مثل انیمه که
+            // اسم فارسی و ژاپنی دارند ولی کاتالوگ با اسم انگلیسی نگهشان
+            // داشته، فقط با این aliasها پیدا می‌شوند.
+            val alt = Api.alternativeTitles(movie)
+            if (alt.isNotEmpty()) {
+                wantedTitles.addAll(Titles.normAliases(movie, alt))
+                val altQueries = Titles.aliases(movie, alt)
+                    .filter { q -> allQueries.none { Titles.norm(it) == Titles.norm(q) } }
+                    .take(6)
+                for (q in altQueries) {
+                    consider(listOf(q))
+                    if (bestScore >= 5) break
+                }
+            }
         }
         if (best != null) {
             if (searchCache.size > 200) searchCache.clear()
@@ -339,6 +420,13 @@ object CCloud {
         return parsed
     }
 
+    /** بازیگران از توضیح کاتالوگ (خط ستارگان/بازیگران) وقتی کش داخلی و
+     *  شبکه بازیگر ندادند؛ اسم‌ها واقعی‌اند، عکس ندارند. */
+    fun castFor(movie: Movie): List<CastMember> = runCatching {
+        val hit = search(movie) ?: return emptyList()
+        Api.parseCastFromDescription(hit.optString("description"))
+    }.getOrDefault(emptyList())
+
     fun episodeSources(show: Movie, season: Int, episode: Int): List<Source> = runCatching {
         val hit = search(show) ?: return emptyList()
         val id = hit.optInt("id")
@@ -387,13 +475,36 @@ object CCloud {
         return t.filter { it.isDigit() }.toIntOrNull()?.takeIf { it in 1..600 } ?: 0
     }
 
+    /**
+     * آیتم‌های غیرسینمایی کاتالوگ (به‌روزرسانی/نصب نرم‌افزار، آموزش زبان،
+     * تبلیغ خود منبع) فیلم و سریال نیستند و نباید در ردیف‌های خانه بیایند؛
+     * با امتیاز ۱۰٫۰ همیشه اول «محبوب‌ترین‌ها» می‌نشستند. تطبیق بدون
+     * فاصله/نیم‌فاصله است تا «بروز رسانی» و «به‌روزرسانی» هر دو گرفته شوند.
+     * ژانر «آموزش زبان» و اسپم ژانری (ده‌ها دسته روی یک آیتم) هم نشانه‌اند.
+     */
+    fun isJunk(title: String, genres: List<String> = emptyList()): Boolean {
+        val t = title.lowercase()
+            .replace("‌", "").replace(" ", "").replace("-", "")
+        val junkTitle = listOf(
+            "بروزرسانی", "بهروزرسانی", "آموزشزبان", "آموزشانگلیسی",
+            "نسخهویندوز", "نصبنسخه", "نصبکنار", "نسخهقبلی",
+            "نرمافزار", "اپلیکیشن", "موویباکس", "moviebox",
+            "windowsupdate", "updatewindows",
+        ).any { t.contains(it) }
+        if (junkTitle) return true
+        if (genres.size > 20) return true
+        return genres.any {
+            val g = it.replace("‌", "").replace(" ", "")
+            g.contains("آموزشزبان")
+        }
+    }
+
+    fun isJunk(movie: Movie): Boolean = isJunk(movie.title, movie.genres)
+
     private fun parseItem(item: JSONObject, isTvHint: Boolean? = null): Movie? {
         val id = item.optInt("id")
         val title = item.optString("title").trim()
         if (id <= 0 || title.isBlank()) return null
-        // آیتم‌های تبلیغی/به‌روزرسانی خود منبع در کاتالوگ نیایند
-        if (title.contains("به روزرسانی") || title.contains("به‌روزرسانی") ||
-            title.contains("بروزرسانی")) return null
         val isTv = when (item.optString("type").trim().lowercase()) {
             "serie", "series", "tv" -> true
             "movie", "film" -> false
@@ -407,6 +518,7 @@ object CCloud {
                 g.trim().takeIf { it.isNotBlank() }?.let { genres += it }
             }
         }
+        if (isJunk(title, genres)) return null
         val rating = item.optDouble("imdb").takeIf { it.isFinite() && it > 0 }
             ?: item.optDouble("rating").takeIf { it.isFinite() && it > 0 } ?: 0.0
         val year = item.optInt("year").takeIf { it > 0 }
@@ -422,10 +534,14 @@ object CCloud {
             rating = rating,
             poster = poster,
             backdrop = imageUrl(item.optString("cover")).ifBlank { poster },
-            overview = item.optString("description"), genres = genres,
+            overview = Api.cleanOverview(item.optString("description")), genres = genres,
             imdb = "", runtime = parseRuntime(item.optString("duration")),
             torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
             isTv = isTv, originalTitle = title,
+            cast = Api.parseCastFromDescription(item.optString("description")),
+            englishTitle = title.takeIf { t ->
+                t.any { it.isLetter() } && t.none { it.code in 0x600..0x6FF }
+            } ?: "",
         )
     }
 
@@ -438,7 +554,7 @@ object CCloud {
             .filter { seen.add(it.id + it.isTv) }
     }
 
-    /** ردیف‌های خانه در حالت بدون فیلترشکن، موازی از کاتالوگ منبع دوم. */
+    /** ردیف‌های خانه از کاتالوگ منبع دوم؛ فقط پشتیبان وقتی کاتالوگ خودمان نیامد. */
     fun catalogHome(): List<Pair<String, List<Movie>>> {
         val specs = listOf(
             Triple("جدیدترین فیلم‌ها", "/api/movie/by/filtres/0/created/0/$KEY", false),

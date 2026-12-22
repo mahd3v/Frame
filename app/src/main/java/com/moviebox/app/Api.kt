@@ -15,15 +15,17 @@ data class Movie(
     val id: String, val title: String, val year: Int, val rating: Double,
     val poster: String, val backdrop: String, val overview: String,
     val genres: List<String>, val imdb: String, val runtime: Int,
-    val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
+    val torrents: List<Source> = emptyList(), val cast: List<CastMember> = emptyList(), val isTv: Boolean = false,
     val trailer: String = "", val popularity: Double = 0.0, val originalTitle: String = "",
     val genreIds: List<Int> = emptyList(), val originalLanguage: String = "",
+    val englishTitle: String = "",
 )
 data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
     val peers: Int, val magnet: String, val provider: String,
     val url: String = "", val headers: Map<String, String> = emptyMap(),
 ) { val isDirect get() = url.isNotBlank() }
+data class CastMember(val name: String, val photo: String = "")
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
 object Prefs {
@@ -80,6 +82,7 @@ object Prefs {
 
     /** کلید مؤثر TMDB: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun tmdbKey(c: Context): String = get(c, "tmdb_key").trim().ifBlank { DEFAULT_TMDB_KEY }
+    fun embeddedTmdbKey(): String = DEFAULT_TMDB_KEY
 
     /** کلید مؤثر OpenSubtitles: کلید تنظیمات اگر وارد شده باشد، وگرنه کلید پیش‌فرض اپ. */
     fun openSubtitlesKey(c: Context): String = get(c, "os_key").trim().ifBlank { DEFAULT_OPENSUBTITLES_KEY }
@@ -117,6 +120,52 @@ object Api {
         "udp://p4p.arenabg.com:1337", "udp://tracker.leechers-paradise.org:6969",
     )
 
+
+    /** تمیز کردن متن داستان کاتالوگ دوم: توضیحاتش پر از متادیتاست
+     *  (کیفیت/رزولوشن/وی‌ال‌سی/نام اصلی/حجم/فرمت…) و خلاصه واقعی زیر
+     *  تیتر «خلاصه داستان» است؛ فقط همان می‌ماند. اگر خلاصه‌ای نبود،
+     *  خطوط متادیتا حذف می‌شوند و اگر چیزی نماند خالی برمی‌گردد تا
+     *  بخش داستان اصلاً نشان داده نشود و صفحه تمیز بماند. */
+    fun cleanOverview(raw: String): String {
+        val text = raw.replace("\r\n", "\n").replace("\r", "\n").trim()
+        if (text.isBlank()) return ""
+        val marker = Regex("خلاصه\\s*(?:داستان|فیلم)?\\s*[:：]?")
+        val m = marker.find(text)
+        if (m != null) {
+            val after = text.substring(m.range.last + 1).trim()
+                .trimStart(':', '：', ' ', '\n')
+            val cut = after.split(Regex("\\n\\s*(درباره فیلم|درباره سریال|درباره انیمه|توضیحات)\\s*[:：]"))
+                .first().trim()
+            if (cut.length >= 20) return cut.replace(Regex("\\n{3,}"), "\n\n").trim()
+        }
+        val meta = Regex(
+            "^(کیفیت|رزولوشن|نام اصلی|نام پارسی|نام فارسی|امتیاز|ژانر|سال تولید|سال|محصول|رده سنی|زبان|فرمت|حجم|کارگردان|ستارگان|بازیگران|مدت|زمان|لینک|دانلود|زیرنویس|دوبله|پخش|وی ال سی|vlc|نام|عنوان)\\b.*",
+            RegexOption.IGNORE_CASE)
+        val kept = text.lineSequence().map { it.trim() }
+            .filter { it.isNotBlank() && !meta.containsMatchIn(it) }
+            .filter { !it.contains("وی ال سی") && !it.contains("نمایش می یابد") &&
+                !Regex("\\d{3,4}x\\d{3,4}").containsMatchIn(it) }
+            .toList()
+        val joined = kept.joinToString("\n").trim()
+        return if (joined.length >= 20) joined else ""
+    }
+
+    /** اسم بازیگران از متن توضیح کاتالوگ دوم (خط «ستارگان:» یا «بازیگران:»)؛
+     *  برای عنوان‌هایی که نه کش داخلی دارند نه شبکه، تا بخش بازیگران با
+     *  دایره حرف اول اسم بیاید. اگر خطی نبود خالی برمی‌گردد. */
+    fun parseCastFromDescription(raw: String): List<CastMember> {
+        val text = raw.replace("\r\n", "\n").replace("\r", "\n")
+        val line = text.lineSequence().map { it.trim() }.firstOrNull {
+            Regex("^(ستارگان|بازیگران|هنرپیشگان)\\s*[:：]").containsMatchIn(it)
+        } ?: return emptyList()
+        val namesPart = line.substringAfter(':').substringAfter('：').trim()
+        return namesPart.split(Regex("[,،;؛|/]"))
+            .map { it.trim().trim('.', ' ').replace(Regex("\\s+"), " ") }
+            .filter { it.length in 2..60 && it.any { c -> c.isLetter() } }
+            .distinct().take(12)
+            .map { CastMember(it, "") }
+    }
+
     fun magnet(hash: String, name: String): String {
         val tr = trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") }
         return "magnet:?xt=urn:btih:$hash&dn=" + URLEncoder.encode(name, "UTF-8") + tr
@@ -152,53 +201,9 @@ object Api {
         return null
     }
 
-    /**
-     * کاتالوگ آماده صفحه خانه از CDN عمومی jsDelivr؛ وقتی TMDB بدون فیلترشکن
-     * باز نمی‌شود خانه خالی نمی‌ماند. چند آینه jsDelivr به ترتیب امتحان می‌شوند.
-     */
-    fun catalogHome(): List<Pair<String, List<Movie>>> {
-        val urls = listOf(
-            "https://cdn.jsdelivr.net/gh/mahd3v/Frame@main/catalog/home.json",
-            "https://fastly.jsdelivr.net/gh/mahd3v/Frame@main/catalog/home.json",
-            "https://gcore.jsdelivr.net/gh/mahd3v/Frame@main/catalog/home.json",
-        )
-        for (url in urls) {
-            val body = get(url, callTimeoutSec = 15) ?: continue
-            val rows = runCatching {
-                val arr = JSONObject(body).optJSONArray("rows") ?: JSONArray()
-                (0 until arr.length()).mapNotNull { i ->
-                    val row = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val items = row.optJSONArray("items") ?: JSONArray()
-                    val movies = (0 until items.length()).mapNotNull { j ->
-                        items.optJSONObject(j)?.let { m ->
-                            if (m.optString("id").isBlank() ||
-                                m.optString("title").isBlank()) return@let null
-                            Movie(
-                                id = m.optString("id"), title = m.optString("title"),
-                                year = m.optInt("year"), rating = m.finiteDouble("rating"),
-                                poster = m.optString("poster"), backdrop = m.optString("backdrop"),
-                                overview = m.optString("overview"), genres = emptyList(),
-                                imdb = "", runtime = 0, isTv = m.optBoolean("isTv"),
-                                popularity = m.finiteDouble("popularity"),
-                                originalTitle = m.optString("originalTitle"),
-                                genreIds = m.optJSONArray("genreIds")?.let { a ->
-                                    (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
-                                originalLanguage = m.optString("originalLanguage"),
-                            )
-                        }
-                    }
-                    if (movies.isEmpty()) null else row.optString("title") to movies
-                }
-            }.getOrNull()
-            if (!rows.isNullOrEmpty()) return rows
-        }
-        return emptyList()
-    }
-
-
     // ---------- حالت دوگانه اتصال ----------
     // در صفحه لودینگ سنجیده می‌شود: اگر TMDB باز شد حالت عادی، وگرنه
-    // (اینترنت ایران بدون فیلترشکن) خانه و جستجو از کاتالوگ منبع دوم می‌آیند.
+    // (اینترنت ایران بدون فیلترشکن) خانه و جستجو از کاتالوگ منبع دوم می‌آید.
     @Volatile var iranMode: Boolean = false
         private set
     @Volatile var modeProbed: Boolean = false
@@ -340,6 +345,9 @@ object Api {
                     .filter { it > 0 }
             } ?: emptyList(),
             originalLanguage = m.optString("original_language"),
+            englishTitle = title.takeIf { t ->
+                t.any { it.isLetter() } && t.none { it.code in 0x600..0x6FF }
+            } ?: "",
         )
     }
 
@@ -407,6 +415,66 @@ object Api {
         fastHttp.newCall(req).execute().use { it.code in 200..399 }
     } catch (e: Exception) { false }
 
+
+    /** بازیگران با اسم لاتین و عکس: پاسخ فارسی اسم انیمه‌ها را ژاپنی/کره‌ای
+     *  و فیلم‌ها را فارسی می‌دهد؛ محمد اسم انگلیسی خواست، پس credits جدا
+     *  با en-US گرفته می‌شود. اگر نشد، همان cast پاسخ اصلی می‌ماند. */
+    private fun parseCast(ca: JSONArray): List<CastMember> {
+        val out = mutableListOf<CastMember>()
+        for (i in 0 until minOf(12, ca.length())) {
+            val c = ca.optJSONObject(i) ?: continue
+            val name = c.optString("name").ifBlank { c.optString("original_name") }
+            if (name.isBlank()) continue
+            val pp = c.optString("profile_path")
+            out += CastMember(name,
+                if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w185$pp" else "")
+        }
+        return out
+    }
+
+    private fun latinCast(key: String, kind: String, tid: String,
+                          fallback: List<CastMember>): List<CastMember> {
+        val s = get("https://api.themoviedb.org/3/$kind/$tid/credits?api_key=$key&language=en-US",
+            callTimeoutSec = 10) ?: return fallback
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return fallback
+        val en = parseCast(j.optJSONArray("cast") ?: JSONArray())
+        return en.ifEmpty { fallback }
+    }
+
+    /** اسم انگلیسی عنوان از TMDB؛ کاتالوگ منبع دوم بیشتر عنوان‌ها را با
+     *  اسم انگلیسی نگه می‌دارد، درحالی‌که پاسخ فارسی فقط اسم فارسی و
+     *  اصلی (ژاپنی/ترکی/کره‌ای) را می‌دهد و جستجوی لینک گم می‌شد. */
+    fun englishTitle(key: String, kind: String, tid: String): String {
+        if (key.isBlank() || tid.isBlank()) return ""
+        val s = get("https://api.themoviedb.org/3/$kind/$tid?api_key=$key&language=en-US",
+            callTimeoutSec = 10) ?: return ""
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return ""
+        return j.optString("title").ifBlank { j.optString("name") }
+    }
+
+    /** همه اسم‌های جایگزین عنوان (انگلیسی/روماجی/فارسی/اصلی) برای alias. */
+    fun alternativeTitles(movie: Movie): List<String> {
+        if (!movie.id.startsWith("tmdb")) return emptyList()
+        val tid = movie.id.removePrefix("tmdb")
+        val kind = if (movie.isTv) "tv" else "movie"
+        val key = Prefs.embeddedTmdbKey()
+        val out = mutableListOf<String>()
+        englishTitle(key, kind, tid).takeIf { it.isNotBlank() }?.let { out += it }
+        val s = get("https://api.themoviedb.org/3/$kind/$tid/alternative_titles?api_key=$key",
+            callTimeoutSec = 10)
+        if (s != null) {
+            val j = runCatching { JSONObject(s) }.getOrNull()
+            val arr = j?.optJSONArray("results") ?: j?.optJSONArray("titles")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val t = arr.optJSONObject(i)?.optString("title")?.trim().orEmpty()
+                // فقط اسم‌هایی که می‌توانند در کاتالوگ باشند: لاتین یا فارسی
+                if (t.isNotBlank() && t.none { it.code in 0x3040..0x30FF || it.code in 0x4E00..0x9FFF })
+                    out += t
+            }
+        }
+        return out.distinct()
+    }
+
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
@@ -421,11 +489,8 @@ object Api {
             g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
             g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
         }
-        val cast = mutableListOf<String>()
-        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length()))
-            ca.optJSONObject(i)?.optString("name")
-                ?.takeIf { it.isNotBlank() }?.let { cast += it }
+        val cast = latinCast(key, "movie", tid,
+            parseCast(j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()))
         return movie.copy(
             title = movie.title.ifBlank { j.optString("title") },
             imdb = j.optString("imdb_id").ifBlank { j.optJSONObject("external_ids")?.optString("imdb_id") ?: "" }, runtime = j.optInt("runtime"), genres = genres, cast = cast,
@@ -434,6 +499,7 @@ object Api {
             genreIds = movie.genreIds.ifEmpty { genreIds },
             originalLanguage = movie.originalLanguage
                 .ifBlank { j.optString("original_language") },
+            englishTitle = movie.englishTitle.ifBlank { englishTitle(key, "movie", tid) },
         )
     }
 
@@ -667,11 +733,8 @@ object Api {
             g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
             g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
         }
-        val cast = mutableListOf<String>()
-        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length()))
-            ca.optJSONObject(i)?.optString("name")
-                ?.takeIf { it.isNotBlank() }?.let { cast += it }
+        val cast = latinCast(key, "tv", tid,
+            parseCast(j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()))
         val seasons = mutableListOf<Int>()
         val sa = j.optJSONArray("seasons") ?: JSONArray()
         for (i in 0 until sa.length()) {
@@ -688,6 +751,7 @@ object Api {
             genreIds = show.genreIds.ifEmpty { genreIds },
             originalLanguage = show.originalLanguage
                 .ifBlank { j.optString("original_language") },
+            englishTitle = show.englishTitle.ifBlank { englishTitle(key, "tv", tid) },
         ) to seasons.distinct().sorted().ifEmpty { listOf(1) }
     }
 

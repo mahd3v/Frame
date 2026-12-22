@@ -17,6 +17,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="frame" android:host="reset-password" />
+                <data android:scheme="frame" android:host="email-confirmed" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

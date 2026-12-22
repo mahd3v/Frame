@@ -259,11 +259,39 @@ object Account {
     fun setRecoveryEmail(c: Context, email: String): String? {
         val e = email.trim().lowercase()
         if (!e.contains("@") || e.endsWith("@frame.app")) return "ایمیل واقعی وارد کن"
-        val r = request(c, "PUT", "/auth/v1/user", JSONObject().put("email", e), auth = true)
+        val r = request(c, "PUT",
+            "/auth/v1/user?redirect_to=frame%3A%2F%2Femail-confirmed",
+            JSONObject().put("email", e), auth = true)
         // تغییر ایمیل حساب یعنی ورود با username@frame.app دیگر کار نمی‌کند؛
         // ایمیل روی همین گوشی می‌ماند تا ورود بعدی با همان ایمیل هم ممکن باشد
         if (r.ok) Prefs.set(c, "recovery_email", e)
         return if (r.ok) null else errorOf(r)
+    }
+
+    /** تأیید ایمیل از دیپ‌لینک frame://email-confirmed: خود تأیید روی سرور
+     *  هنگام کلیک روی لینک ایمیل انجام شده؛ اینجا نشست تازه ذخیره و ایمیل
+     *  واقعی حساب به‌عنوان ایمیل بازیابی ثبت می‌شود. پیام نمایشی برمی‌گردد. */
+    fun confirmEmailDeepLink(c: Context): String? {
+        val errMsg = Prefs.get(c, "pending_email_error")
+        if (errMsg.isNotBlank()) {
+            Prefs.set(c, "pending_email_error", "")
+            return "تأیید ایمیل انجام نشد: $errMsg"
+        }
+        if (Prefs.get(c, "pending_email_confirmed") != "1") return null
+        val access = Prefs.get(c, "pending_email_access")
+        val refresh = Prefs.get(c, "pending_email_refresh")
+        listOf("pending_email_confirmed", "pending_email_access", "pending_email_refresh")
+            .forEach { Prefs.set(c, it, "") }
+        if (access.isNotBlank()) Prefs.set(c, "account_token", access)
+        if (refresh.isNotBlank()) Prefs.set(c, "account_refresh", refresh)
+        // ایمیل واقعی فعلی حساب را از سرور بگیر و ایمیل بازیابی را همان بگذار
+        val r = request(c, "GET", "/auth/v1/user", auth = true)
+        val email = str(r.obj, "email").lowercase()
+        if (email.isNotBlank() && !email.endsWith("@frame.app"))
+            Prefs.set(c, "recovery_email", email)
+        val uidNew = str(r.obj, "id")
+        if (uidNew.isNotBlank()) Prefs.set(c, "account_uid", uidNew)
+        return "ایمیلت تأیید شد؛ از این به بعد لینک بازیابی رمز به همین ایمیل می‌آید"
     }
 
     /** گذاشتن رمز جدید با توکن لینک بازیابی. */
@@ -760,6 +788,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var recoveryEmail by remember { mutableStateOf("") }
     var showRecoveryEmail by remember { mutableStateOf(false) }
     var resetToken by remember { mutableStateOf(Prefs.get(ctx, "pending_reset_token")) }
+    // برگشت از لینک تأیید ایمیل: نتیجه داخل اپ نشان داده می‌شود
+    LaunchedEffect(Unit) {
+        val m = withContext(Dispatchers.IO) { Account.confirmEmailDeepLink(ctx) }
+        if (m != null) { msg = m; loggedIn = Account.isLoggedIn(ctx) }
+    }
     var newPassword by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf(Account.name(ctx)) }
     var avatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
@@ -1032,11 +1065,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ${BuildConfig.VERSION_NAME}",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه بتا ${BuildConfig.VERSION_NAME}",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
-            updateMsg ?: "بررسی نسخه جدید فریم",
+            "در نسخه بتا خاموش است",
             trailing = {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(Red))
                 Spacer(Modifier.width(7.dp))
@@ -1296,7 +1329,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 scope.launch {
                     val err = withContext(Dispatchers.IO) { Account.setRecoveryEmail(ctx, recoveryEmail) }
                     busy = false; showRecoveryEmail = false
-                    msg = err ?: "ایمیل بازیابی ثبت شد؛ اگر ایمیل تأیید آمد، آن را تأیید کن"
+                    msg = err ?: "ایمیل تأیید برایت ارسال شد؛ روی لینک Confirm بزن تا به فریم برگردی و ایمیلت تأیید شود"
                 }
             }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
                 Text("ثبت ایمیل", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },
