@@ -2781,7 +2781,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        listOf(1 to "انتخاب قسمت", 2 to "انتخاب کیفیت").forEach { (step, label) ->
+                        listOf(1 to "انتخاب قسمت").forEach { (step, label) ->
                             Box(Modifier.weight(1f).clip(RoundedCornerShape(50))
                                 .background(if (flowStep == step) Red else Color(0xFF1F1F1F))
                                 .clickable { if (step == 1) flowStep = 1 }
@@ -2909,7 +2909,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (epLoading) LinearProgressIndicator(
                         Modifier.fillMaxWidth().padding(16.dp), color = Red)
                 }
-                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
             }
             // تیتر «قسمت‌ها» + تعداد؛ فقط وقتی باکس پخش/دانلود باز است
             if (epBoxMode != null && flowStep == 1 && episodes.isNotEmpty()) {
@@ -2992,6 +2991,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         }
                     }
                 }
+            }
+            // بازیگران و امتیاز بعد از لیست قسمت‌ها می‌آیند تا انتخاب قسمت
+            // بلافاصله زیر دکمه ادامه دیده شود و زیر بخش بازیگران گم نشود.
+            item {
+                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
             }
         } else {
             item {
