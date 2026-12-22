@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم | فیلم و سریال، ساده و حرفه‌ای</title><meta name="description" content="فریم؛ اپ فارسی فیلم و سریال با پخش و دانلود مستقیم، بازیگران با عکس و داستان تمیز.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=3"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=4"></head><body>
 <header><div class="wrap topbar"><a class="logo" href="./">FR<b>A</b>ME</a>
 <nav class="menu"><a href="./" class="on">خانه</a><a href="#" data-type="movie">فیلم</a><a href="#" data-type="tv">سریال</a><a href="download.html" class="appBtn">اپلیکیشن</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav>
 <form class="headSearch" action="catalog.html" method="get"><input name="q" type="search" placeholder="جستجو…" autocomplete="off"></form>
@@ -20,13 +20,13 @@
 <div class="pager"><button id="prevBtn" type="button">قبلی</button><span id="pageInfo">صفحه ۱</span><button id="nextBtn" type="button">بعدی</button></div>
 </div>
 <aside class="side">
-<div class="sideBox"><h3>سریال‌های جدید</h3><div id="newSeries"><p class="empty">در حال بارگذاری…</p></div></div>
-<div class="sideBox"><h3>دسته‌بندی‌ها</h3><div class="catLinks" id="cats"></div></div>
+<div class="sideBox seriesBox"><div class="sideHead"><h3>سریال‌ها</h3><span>جدید و محبوب</span></div><div class="sideTabs"><button type="button" class="on" data-side="new">جدیدترین</button><button type="button" data-side="pop">محبوب‌ترین</button></div><div id="newSeries"><p class="empty">در حال بارگذاری…</p></div></div>
+<div class="sideBox"><h3>دسته‌بندی سریال‌ها</h3><div class="catLinks" id="cats"></div></div>
 </aside>
 </div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=3"></script><script>
+<script src="site.js?v=4"></script><script>
 const $=id=>document.getElementById(id);
 let page=1,totalPages=1,slideTimer=null;
 const TV_GENRE={28:10759,12:10759,878:10765,14:10765,27:9648,10752:10768,37:37,53:9648,80:80};
@@ -52,14 +52,35 @@ async function loadSlider(){
     restart();
   }catch(e){slider.innerHTML=`<p class="empty" style="padding:26px">اسلایدر بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`}
 }
-async function loadSide(){
-  try{const d=await api("tv/on_the_air");
-    newSeries.innerHTML=(d.results||[]).filter(x=>x.poster_path).slice(0,7).map(x=>{const t=norm(x,true);
-      return `<a class="sideItem" href="title.html?id=s${t.id}"><img loading="lazy" src="${IMG}w185${t.poster}" alt=""><span><b>${esc(t.title)}</b><span>${fa(t.year)} · ★ ${fa((t.rate||0).toFixed(1))}</span></span></a>`}).join("");
+let sideCache={};
+async function sideData(kind){
+  if(sideCache[kind])return sideCache[kind];
+  const d=await api(kind==="new"?"tv/on_the_air":"trending/tv/week");
+  const items=(d.results||[]).filter(x=>x.poster_path&&x.backdrop_path&&!(x.genre_ids||[]).some(g=>[10767,10764,10763,10766].includes(g))).slice(0,8);
+  const withEp=await Promise.all(items.map(async x=>{
+    let ep=null;try{const det=await api("tv/"+x.id);ep=det.last_episode_to_air||det.next_episode_to_air}catch(e){}
+    return {...x,_ep:ep};
+  }));
+  sideCache[kind]=withEp;return withEp;
+}
+async function loadSide(kind="new"){
+  newSeries.innerHTML=`<p class="empty">در حال بارگذاری…</p>`;
+  try{
+    const items=await sideData(kind);
+    if(!items.length)throw 0;
+    const t0=norm(items[0],true);
+    const big=`<a class="sideBig" href="title.html?id=s${t0.id}"><img src="${IMG}w500${items[0].backdrop_path}" alt=""><span class="sideBigInfo"><b>${esc(t0.title)}</b><span>${fa(t0.year)} · ★ ${fa((t0.rate||0).toFixed(1))}</span></span></a>`;
+    const rows=items.slice(1).map(x=>{const t=norm(x,true),ep=x._ep;
+      const epTxt=ep?`قسمت ${fa(ep.episode_number)} فصل ${fa(ep.season_number)} منتشر شد`:`${fa(t.year)} · ★ ${fa((t.rate||0).toFixed(1))}`;
+      return `<a class="sideItem" href="title.html?id=s${t.id}"><img loading="lazy" src="${IMG}w185${t.poster}" alt=""><span><b>${esc(t.title)}</b><span class="epLine">${epTxt}</span></span><span class="sideRate">★ ${fa((t.rate||0).toFixed(1))}</span></a>`}).join("");
+    newSeries.innerHTML=big+rows;
   }catch(e){newSeries.innerHTML=`<p class="empty">بارگذاری نشد.</p>`}
 }
+document.querySelectorAll("[data-side]").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("[data-side]").forEach(x=>x.classList.remove("on"));b.classList.add("on");loadSide(b.dataset.side)});
 function paramsFor(kind){
-  const p={sort_by:"popularity.desc",page,"vote_count.gte":30};
+  const p={sort_by:"popularity.desc",page,"vote_count.gte":kind==="tv"?150:30};
+  if(kind==="tv")p.without_genres="10767,10764,10763,10766";
   if(fGenre.value)p.with_genres=kind==="tv"?(TV_GENRE[fGenre.value]||fGenre.value):fGenre.value;
   if(fYear.value)p[kind==="tv"?"first_air_date_year":"primary_release_year"]=fYear.value;
   if(fRate.value)p["vote_average.gte"]=fRate.value;
