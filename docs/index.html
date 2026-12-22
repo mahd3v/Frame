@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>فریم | فیلم و سریال، ساده و حرفه‌ای</title><meta name="description" content="فریم؛ اپ فارسی فیلم و سریال با پخش و دانلود مستقیم، بازیگران با عکس و داستان تمیز.">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=6"></head><body>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css"><link rel="stylesheet" href="site.css?v=7"></head><body>
 <header><div class="wrap">
 <div class="brandRow">
 <a class="brand" href="./"><span class="brandMark">F</span><span class="brandTxt"><b>FR<i>A</i>ME</b><small>فیلم و سریال، ساده و حرفه‌ای</small></span></a>
@@ -62,7 +62,7 @@
 </div>
 </main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=6"></script><script>
+<script src="site.js?v=7"></script><script>
 const $=id=>document.getElementById(id);
 let page=1,totalPages=1,heroTimer=null,fType="all",personId="";
 const TV_GENRE={28:10759,12:10759,878:10765,14:10765,27:9648,10752:10768,37:37,53:9648,80:80};
@@ -72,14 +72,15 @@ function rangeLbl(){yearLbl.textContent=fYearMin.value+" - "+fYearMax.value;rate
   if(+fRateMin.value>+fRateMax.value)[fRateMin.value,fRateMax.value]=[fRateMax.value,fRateMin.value];
   rangeLbl()}));rangeLbl();
 fTypeSeg.querySelectorAll("button").forEach(b=>b.onclick=()=>{fType=b.dataset.v;fTypeSeg.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));page=1;loadList()});
+const GENRE_FA={28:"اکشن",12:"ماجراجویی",16:"انیمیشن",35:"کمدی",80:"جنایی",99:"مستند",18:"درام",10751:"خانوادگی",14:"فانتزی",36:"تاریخی",27:"ترسناک",10402:"موسیقی",9648:"رازآلود",10749:"عاشقانه",878:"علمی‌تخیلی",10770:"فیلم تلویزیونی",53:"هیجان‌انگیز",10752:"جنگی",37:"وسترن",10759:"اکشن و ماجراجویی",10762:"کودک",10763:"اخبار",10764:"ریالیتی",10765:"علمی‌تخیلی و فانتزی",10766:"سریال روزانه",10767:"تاک‌شو",10768:"جنگی و سیاسی"};
 async function loadGenres(){
-  try{const d=await api("genre/movie/list");(d.genres||[]).forEach(g=>{
+  try{let d;try{d=await api("genre/movie/list")}catch(e){d={genres:[28,12,16,35,80,99,18,10751,14,36,27,10402,9648,10749,878,53,10752,37].map(id=>({id}))}}(d.genres||[]).forEach(g=>{g.name=GENRE_FA[g.id]||g.name||"ژانر";
     const o=document.createElement("option");o.value=g.id;o.textContent=g.name;fGenre.appendChild(o);
     const b=document.createElement("button");b.type="button";b.innerHTML=esc(g.name)+"<span>‹</span>";
     b.onclick=()=>{fGenre.value=g.id;fType="movie";page=1;loadList();list.scrollIntoView({behavior:"smooth"})};
     cats.appendChild(b);
   })}catch(e){}
-  try{const d=await api("genre/tv/list");(d.genres||[]).slice(0,14).forEach(g=>{
+  try{let d;try{d=await api("genre/tv/list")}catch(e){d={genres:[10759,16,35,80,99,18,10751,10762,9648,10765,10766,10767,10768,37].map(id=>({id}))}}(d.genres||[]).slice(0,14).forEach(g=>{g.name=GENRE_FA[g.id]||g.name||"ژانر";
     const b=document.createElement("button");b.type="button";b.innerHTML=esc(g.name)+"<span>‹</span>";
     b.onclick=()=>{fType="tv";page=1;loadList();list.scrollIntoView({behavior:"smooth"})};
     catsTv.appendChild(b);
