@@ -143,12 +143,26 @@ object FrameCache {
         put("rating", if (m.rating.isFinite()) m.rating else 0.0)
         put("poster", m.poster); put("backdrop", m.backdrop); put("overview", m.overview)
         put("genres", JSONArray(m.genres)); put("imdb", m.imdb); put("runtime", m.runtime)
-        put("isTv", m.isTv); put("trailer", m.trailer); put("cast", JSONArray(m.cast))
+        put("isTv", m.isTv); put("trailer", m.trailer)
+        put("cast", JSONArray().apply {
+            m.cast.forEach { put(JSONObject().put("name", it.name).put("photo", it.photo)) }
+        })
         // نام اصلی/ژانر/زبان برای پیدا کردن منبع و پیشنهاد لازم‌اند؛ قبلاً در کش گم می‌شدند
         put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
         put("originalTitle", m.originalTitle)
         put("genreIds", JSONArray(m.genreIds)); put("originalLanguage", m.originalLanguage)
         put("torrents", JSONArray().apply { m.torrents.forEach { put(sourceJson(it)) } })
+    }
+
+    /** کش قدیمی cast را رشته‌ای داشت؛ هر دو شکل خوانده می‌شود تا کرش نکند. */
+    private fun castFrom(j: JSONObject): List<CastMember> {
+        val a = j.optJSONArray("cast") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i)
+            if (o != null) o.optString("name").takeIf { it.isNotBlank() }
+                ?.let { CastMember(it, o.optString("photo")) }
+            else a.optString(i).takeIf { it.isNotBlank() }?.let { CastMember(it) }
+        }
     }
 
     fun movieFrom(j: JSONObject): Movie {
@@ -164,7 +178,7 @@ object FrameCache {
             backdrop = j.optString("backdrop"), overview = j.optString("overview"),
             genres = strs("genres"), imdb = j.optString("imdb"), runtime = j.optInt("runtime"),
             torrents = (0 until ta.length()).mapNotNull { ta.optJSONObject(it)?.let(::sourceFrom) },
-            cast = strs("cast"), isTv = j.optBoolean("isTv"), trailer = j.optString("trailer"),
+            cast = castFrom(j), isTv = j.optBoolean("isTv"), trailer = j.optString("trailer"),
             popularity = j.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
             originalTitle = j.optString("originalTitle"),
             genreIds = j.optJSONArray("genreIds")?.let { a ->

@@ -15,7 +15,7 @@ data class Movie(
     val id: String, val title: String, val year: Int, val rating: Double,
     val poster: String, val backdrop: String, val overview: String,
     val genres: List<String>, val imdb: String, val runtime: Int,
-    val torrents: List<Source> = emptyList(), val cast: List<String> = emptyList(), val isTv: Boolean = false,
+    val torrents: List<Source> = emptyList(), val cast: List<CastMember> = emptyList(), val isTv: Boolean = false,
     val trailer: String = "", val popularity: Double = 0.0, val originalTitle: String = "",
     val genreIds: List<Int> = emptyList(), val originalLanguage: String = "",
 )
@@ -24,6 +24,7 @@ data class Source(
     val peers: Int, val magnet: String, val provider: String,
     val url: String = "", val headers: Map<String, String> = emptyMap(),
 ) { val isDirect get() = url.isNotBlank() }
+data class CastMember(val name: String, val photo: String = "")
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
 object Prefs {
@@ -363,6 +364,32 @@ object Api {
         fastHttp.newCall(req).execute().use { it.code in 200..399 }
     } catch (e: Exception) { false }
 
+
+    /** بازیگران با اسم لاتین و عکس: پاسخ فارسی اسم انیمه‌ها را ژاپنی/کره‌ای
+     *  و فیلم‌ها را فارسی می‌دهد؛ محمد اسم انگلیسی خواست، پس credits جدا
+     *  با en-US گرفته می‌شود. اگر نشد، همان cast پاسخ اصلی می‌ماند. */
+    private fun parseCast(ca: JSONArray): List<CastMember> {
+        val out = mutableListOf<CastMember>()
+        for (i in 0 until minOf(12, ca.length())) {
+            val c = ca.optJSONObject(i) ?: continue
+            val name = c.optString("name").ifBlank { c.optString("original_name") }
+            if (name.isBlank()) continue
+            val pp = c.optString("profile_path")
+            out += CastMember(name,
+                if (pp.isNotBlank()) "https://image.tmdb.org/t/p/w185$pp" else "")
+        }
+        return out
+    }
+
+    private fun latinCast(key: String, kind: String, tid: String,
+                          fallback: List<CastMember>): List<CastMember> {
+        val s = get("https://api.themoviedb.org/3/$kind/$tid/credits?api_key=$key&language=en-US",
+            callTimeoutSec = 10) ?: return fallback
+        val j = runCatching { JSONObject(s) }.getOrNull() ?: return fallback
+        val en = parseCast(j.optJSONArray("cast") ?: JSONArray())
+        return en.ifEmpty { fallback }
+    }
+
     fun tmdbDetail(key: String, movie: Movie): Movie {
         if (key.isBlank() || !movie.id.startsWith("tmdb")) return movie
         val tid = movie.id.removePrefix("tmdb")
@@ -377,11 +404,8 @@ object Api {
             g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
             g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
         }
-        val cast = mutableListOf<String>()
-        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length()))
-            ca.optJSONObject(i)?.optString("name")
-                ?.takeIf { it.isNotBlank() }?.let { cast += it }
+        val cast = latinCast(key, "movie", tid,
+            parseCast(j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()))
         return movie.copy(
             title = movie.title.ifBlank { j.optString("title") },
             imdb = j.optString("imdb_id").ifBlank { j.optJSONObject("external_ids")?.optString("imdb_id") ?: "" }, runtime = j.optInt("runtime"), genres = genres, cast = cast,
@@ -623,11 +647,8 @@ object Api {
             g.optString("name").takeIf { it.isNotBlank() }?.let { genres += it }
             g.optInt("id").takeIf { it > 0 }?.let { genreIds += it }
         }
-        val cast = mutableListOf<String>()
-        val ca = j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()
-        for (i in 0 until minOf(10, ca.length()))
-            ca.optJSONObject(i)?.optString("name")
-                ?.takeIf { it.isNotBlank() }?.let { cast += it }
+        val cast = latinCast(key, "tv", tid,
+            parseCast(j.optJSONObject("credits")?.optJSONArray("cast") ?: JSONArray()))
         val seasons = mutableListOf<Int>()
         val sa = j.optJSONArray("seasons") ?: JSONArray()
         for (i in 0 until sa.length()) {

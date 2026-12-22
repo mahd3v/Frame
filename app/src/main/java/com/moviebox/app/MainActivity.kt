@@ -210,7 +210,7 @@ sealed class Screen {
 }
 
 @Composable
-fun NetImage(url: String, modifier: Modifier) {
+fun NetImage(url: String, modifier: Modifier, fallbackText: String = "") {
     val ctx = LocalContext.current
     // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه
     var bmp by remember(url) { mutableStateOf(ImageCache.peek(url)) }
@@ -222,7 +222,11 @@ fun NetImage(url: String, modifier: Modifier) {
     val b = bmp
     if (b != null) Image(b.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
     else Box(modifier.background(Card), contentAlignment = Alignment.Center) {
-        Icon(Icons.Filled.Movie, null, tint = Color.DarkGray, modifier = Modifier.size(36.dp))
+        if (fallbackText.isNotBlank())
+            Text(fallbackText, color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 24.sp)
+        else
+            Icon(Icons.Filled.Movie, null, tint = Color.DarkGray, modifier = Modifier.size(36.dp))
     }
 }
 
@@ -1933,7 +1937,7 @@ fun StorySection(movie: Movie) {
     }
 }
 
-/** بازیگران با آواتار دایره‌ای (حرف اول اسم) و «امتیاز تو» با ۵ ستاره،
+/** بازیگران با آواتار دایره‌ای عکس‌دار (بدون عکس: حرف اول اسم) و «امتیاز تو» با ۵ ستاره،
  *  مثل طرح مرجع؛ رأی همان سیستم شمرده‌شده موجود است (هر دستگاه یک رأی). */
 @Composable
 fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
@@ -1948,16 +1952,20 @@ fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(movie.cast.size) { i ->
-                    val name = movie.cast[i]
-                    Column(Modifier.width(72.dp),
+                    val member = movie.cast[i]
+                    val name = member.name
+                    Column(Modifier.width(76.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(64.dp).clip(CircleShape)
                             .background(Color(0xFF232323))
                             .border(1.dp, Color(0xFF333333), CircleShape),
                             contentAlignment = Alignment.Center) {
-                            Text(name.trim().take(1), color = Color.White,
-                                fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                fontSize = 24.sp)
+                            if (member.photo.isNotBlank())
+                                NetImage(member.photo, Modifier.fillMaxSize(), name.trim().take(1))
+                            else
+                                Text(name.trim().take(1), color = Color.White,
+                                    fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                                    fontSize = 24.sp)
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(name, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
