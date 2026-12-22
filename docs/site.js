@@ -59,3 +59,29 @@ function liveSuggest(input){
 }
 function initSuggest(){document.querySelectorAll(".headSearch2 input[type=search],.searchBox input[type=search]").forEach(liveSuggest)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initSuggest);else initSuggest();
+
+/* --- باز کردن اپ فریم از سایت؛ اگر نصب نبود، صفحه دانلود --- */
+function frameDeepPath(p){p=String(p||"").replace(/^\/+/,"");return p||"t"}
+function frameIntentUrl(p){
+  const path=frameDeepPath(p);
+  const fallback=encodeURIComponent("https://doodkesh.tech/download.html");
+  return "intent://"+path+"#Intent;scheme=frame;package=com.moviebox.app;"+
+    "action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;"+
+    "S.browser_fallback_url="+fallback+";end";
+}
+function openFrameApp(p){
+  const path=frameDeepPath(p);
+  if(/Android/i.test(navigator.userAgent)){location.href=frameIntentUrl(path);return}
+  let gone=false;
+  const cancel=()=>{gone=true};
+  document.addEventListener("visibilitychange",cancel,{once:true});
+  window.addEventListener("pagehide",cancel,{once:true});
+  location.href="frame://"+path;
+  setTimeout(()=>{if(!gone&&!document.hidden)location.href="download.html"},1600);
+}
+document.addEventListener("click",e=>{
+  const a=e.target.closest&&e.target.closest("[data-open-app]");
+  if(!a)return;
+  e.preventDefault();
+  openFrameApp(a.getAttribute("data-open-app"));
+});

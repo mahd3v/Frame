@@ -110,9 +110,22 @@ const id=q.get('t')||'',name=q.get('n')||'',year=q.get('y')||'',rate=q.get('r')|
 if(name)document.getElementById('name').textContent=name;
 const meta=[year,rate?('امتیاز '+rate):''].filter(Boolean).join(' · ');
 if(meta)document.getElementById('meta').textContent=meta;
-const deep='frame://t/'+encodeURIComponent(id);
-document.getElementById('open').href=deep;
-if(id)setTimeout(()=>{location.href=deep},650);
+const path='t/'+encodeURIComponent(id);
+const deep='frame://'+path;
+const intent='intent://'+path+'#Intent;scheme=frame;package=com.moviebox.app;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url='+encodeURIComponent('https://doodkesh.tech/download.html')+';end';
+const isAndroid=/Android/i.test(navigator.userAgent);
+function openApp(){
+  if(isAndroid){location.href=intent;return}
+  let gone=false;
+  document.addEventListener('visibilitychange',()=>{gone=true},{once:true});
+  window.addEventListener('pagehide',()=>{gone=true},{once:true});
+  location.href=deep;
+  setTimeout(()=>{if(!gone&&!document.hidden)location.href='download.html'},1600);
+}
+const openBtn=document.getElementById('open');
+openBtn.href=isAndroid?intent:deep;
+openBtn.addEventListener('click',e=>{e.preventDefault();openApp()});
+if(id)setTimeout(openApp,650);
 </script>
 <script>
 (function(){
