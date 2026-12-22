@@ -301,3 +301,16 @@ footer{border-top:1px solid #1c1c20;padding:34px 0;color:var(--mut);margin-top:5
 }
 @media(max-width:380px){.layout{grid-template-columns:100px minmax(0,1fr);gap:8px}.bigBody2{padding-inline-end:32px}}
 @media(max-width:700px){.bigBody2{padding-inline-end:46px}.bigBody2 h3{font-size:12.5px;line-height:1.9}.fact span{white-space:nowrap}.rateCol{width:42px}.voteNum{font-size:8.5px}}
+/* movies/series pages */
+.crumb{color:var(--muted,#9aa);font-size:13px;margin:18px 0 4px}.crumb b{color:#fff}
+.gridTitle{text-align:center;font-size:20px;margin:6px 0 18px}.gridTitle span{border-bottom:2px solid #e50914;padding-bottom:6px}
+.posterGrid{display:grid;grid-template-columns:repeat(6,1fr);gap:14px 10px}
+.pcard{display:block;color:#fff;text-decoration:none;text-align:center}
+.pcard img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;display:block;background:#1a1a1e}
+.pcard .pname{font-size:12.5px;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:ltr}
+.pagerNums{display:flex;gap:6px;justify-content:center;align-items:center;margin:26px 0 10px;flex-wrap:wrap;direction:ltr}
+.pagerNums button{min-width:34px;height:34px;border-radius:8px;border:1px solid #333;background:#17171b;color:#ddd;cursor:pointer;font-family:inherit}
+.pagerNums button.on{background:#e50914;border-color:#e50914;color:#fff;font-weight:700}
+.pagerNums button:disabled{opacity:.35;cursor:default}
+.pagerNums .dots{color:#888}
+@media(max-width:700px){.posterGrid{grid-template-columns:repeat(3,1fr);gap:16px 8px}.pcard .pname{font-size:11.5px}}
