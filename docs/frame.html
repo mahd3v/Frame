@@ -112,7 +112,7 @@ const meta=[year,rate?('امتیاز '+rate):''].filter(Boolean).join(' · ');
 if(meta)document.getElementById('meta').textContent=meta;
 const path='t/'+encodeURIComponent(id);
 const deep='frame://'+path;
-const intent='intent://'+path+'#Intent;scheme=frame;package=com.moviebox.app;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url='+encodeURIComponent('https://doodkesh.tech/download.html')+';end';
+const intent='intent://'+path+'#Intent;scheme=frame;package=com.moviebox.app;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url='+encodeURIComponent('https://frameapp.cv/download.html')+';end';
 const isAndroid=/Android/i.test(navigator.userAgent);
 function openApp(){
   if(isAndroid){location.href=intent;return}

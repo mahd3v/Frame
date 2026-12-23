@@ -2312,7 +2312,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             numeric.all { it.isDigit() })
             (if (movie.isTv) "s" else "m") + numeric else movie.id
         // لینک اینترنتی قابل کلیک؛ صفحه واسط برنامه را باز می‌کند یا به دانلود می‌رود
-        val webLink = "https://doodkesh.tech/title.html?id=" +
+        val webLink = "https://frameapp.cv/title.html?id=" +
             java.net.URLEncoder.encode(shortId, "UTF-8")
         val shareText = buildString {
             append(movie.title)
@@ -2321,7 +2321,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (movie.rating > 0) append("امتیاز: " + String.format("%.1f", movie.rating) + "/10\n")
             append(webLink).append("\n\n")
             append("برای دریافت اپ فریم از لینک زیر استفاده نمایید:\n")
-            append("https://doodkesh.tech/download.html")
+            append("https://frameapp.cv/download.html")
         }
         fun sendTo(pkg: String?) {
             val send = Intent(Intent.ACTION_SEND).apply {

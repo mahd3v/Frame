@@ -4,7 +4,7 @@
 <header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav><a class="btn small" href="download.html">دانلود فریم</a></div></header>
 <main id="main"><div class="wrap"><p class="empty" style="padding:70px 0">در حال بارگذاری…</p></div></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=14"></script><script src="account.js?v=6"></script><script>
+<script src="site.js?v=15"></script><script src="account.js?v=7"></script><script>
 const raw=new URLSearchParams(location.search).get("id")||"";
 const tv=raw.startsWith("s"),id=raw.replace(/^[ms]/,""),kind=tv?"tv":"movie";
 async function load(){
@@ -20,8 +20,8 @@ async function load(){
     const genres=(d.genres||[]).map(g=>g.name).join(" · ");
     const runtime=d.runtime?fa(d.runtime)+" دقیقه":(d.number_of_seasons?fa(d.number_of_seasons)+" فصل"+(d.number_of_episodes?" · "+fa(d.number_of_episodes)+" قسمت":""):"");
     const cast=(credits.cast||[]).slice(0,18);
-    const shareUrl="https://doodkesh.tech/title.html?id="+raw;
-    const downloadUrl="https://doodkesh.tech/download.html";
+    const shareUrl="https://frameapp.cv/title.html?id="+raw;
+    const downloadUrl="https://frameapp.cv/download.html";
     main.innerHTML=`
     <div class="detailHero" ${t.backdrop?`style="background-image:url(${IMG}w1280${t.backdrop})"`:""}>
       <div class="wrap detailInner"><div class="detailFlex">
@@ -82,7 +82,7 @@ async function userBoxInit(d,en,t){
  const paintFav=()=>favBtn.textContent=isFav()?"در لیست من است ✓":"افزودن به لیست من";
  paintFav();
  favBtn.onclick=async()=>{
-  if(!acct.user){location.href="https://account.doodkesh.tech/";return}
+  if(!acct.user){location.href=ACCOUNT_URL;return}
   favBtn.disabled=true;
   favs=isFav()?favs.filter(m=>!(String(m.id).replace(/^[ms]/,"")===String(id)&&!!m.isTv===tv)):[movie,...favs];
   const e=await acct.patch({favorites:favs});

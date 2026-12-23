@@ -1,15 +1,16 @@
 
 /* حساب کاربری فریم روی سایت؛ همان حساب اپ */
-const ACCOUNT_URL="https://account.doodkesh.tech/";
+const FRAME_HOST=location.hostname.endsWith("doodkesh.tech")?"doodkesh.tech":"frameapp.cv";
+const ACCOUNT_URL="https://account."+FRAME_HOST+"/";
 const SB_URL="https://scnqbiytlodrsazuyuih.supabase.co",SB_KEY="sb_publishable_5z79A8cu1kj4vDxoa9rXVw_Sx5kpIlu";
 const acct={
  get s(){try{const l=JSON.parse(localStorage.getItem("frame_session")||"null");if(l)return l;
    const m=document.cookie.match(/(?:^|; )frame_session=([^;]*)/);
    return m?JSON.parse(decodeURIComponent(m[1])):null}catch(e){return null}},
  set s(v){try{v?localStorage.setItem("frame_session",JSON.stringify(v)):localStorage.removeItem("frame_session")}catch(e){}
-  if(/(^|\.)doodkesh\.tech$/.test(location.hostname)){
+  if(location.hostname===FRAME_HOST||location.hostname.endsWith("."+FRAME_HOST)){
    document.cookie="frame_session="+(v?encodeURIComponent(JSON.stringify(v)):"")+
-    "; Domain=.doodkesh.tech; Path=/; Max-Age="+(v?2592000:0)+"; Secure; SameSite=Lax"}},
+    "; Domain=."+FRAME_HOST+"; Path=/; Max-Age="+(v?2592000:0)+"; Secure; SameSite=Lax"}},
  get user(){return this.s&&this.s.user},
  async fetchT(url,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),12000);
   try{return await fetch(url,{...opt,signal:c.signal})}finally{clearTimeout(t)}},
@@ -116,13 +117,13 @@ const acct={
    localStorage.setItem("frame_device",id)}return id}
 };
 /* روی ساب‌دامنه حساب، لینک‌های سایت به دامنه اصلی بروند */
-if(location.hostname==="account.doodkesh.tech"){
+if(location.hostname==="account.frameapp.cv"||location.hostname==="account.doodkesh.tech"){
  document.addEventListener("click",e=>{
   const a=e.target.closest&&e.target.closest("a[href]");if(!a)return;
   const h=a.getAttribute("href");
   if(!h||h.startsWith("#")||h.startsWith("http")||h.startsWith("frame:")||a.hasAttribute("data-open-app"))return;
   if(/^(account\.html)?([?#].*)?$/.test(h))return;
-  e.preventDefault();location.href="https://doodkesh.tech/"+h.replace(/^\.\//,"");},true);
+  e.preventDefault();location.href="https://"+FRAME_HOST+"/"+h.replace(/^\.\//,"");},true);
 }
 /* دکمه حساب در هدر همه صفحه‌ها */
 document.addEventListener("DOMContentLoaded",()=>{

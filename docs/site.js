@@ -64,7 +64,7 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 function frameDeepPath(p){p=String(p||"").replace(/^\/+/,"");return p||"t"}
 function frameIntentUrl(p){
   const path=frameDeepPath(p);
-  const fallback=encodeURIComponent("https://doodkesh.tech/download.html");
+  const fallback=encodeURIComponent("https://frameapp.cv/download.html");
   return "intent://"+path+"#Intent;scheme=frame;package=com.moviebox.app;"+
     "action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;"+
     "S.browser_fallback_url="+fallback+";end";
