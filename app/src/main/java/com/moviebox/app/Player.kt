@@ -1376,7 +1376,7 @@ private fun TopBar(req: PlayReq, source: Source?, onBack: () -> Unit,
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.Filled.ArrowBack, "برگشت", tint = Color.White)
+            Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
         }
         Column(Modifier.weight(1f)) {
             Text(req.movie.title + if (req.epLabel.isNotBlank()) " • ${req.epLabel}" else "",

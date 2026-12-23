@@ -281,6 +281,26 @@ fun App() {
     var updateMsg by remember { mutableStateOf<String?>(null) }
     var homeRefresh by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    // پشته صفحه‌های عنوان: رفتن از یک اثر به عنوان پیشنهادی و برگشت،
+    // باید به همان صفحه عنوان قبلی برگردد، نه صفحه اصلی.
+    var detailStack by remember { mutableStateOf<List<Screen.Detail>>(emptyList()) }
+    fun openDetail(movie: Movie) {
+        detailStack = emptyList()
+        screen = Screen.Detail(movie)
+    }
+    fun openRelated(current: Screen.Detail, movie: Movie) {
+        if (movie.id != current.movie.id) detailStack = detailStack + current
+        screen = Screen.Detail(movie)
+    }
+    fun backFromDetail() {
+        val previous = detailStack.lastOrNull()
+        if (previous != null) {
+            detailStack = detailStack.dropLast(1)
+            screen = previous
+        } else {
+            homeRefresh++; screen = Screen.Home
+        }
+    }
 
     var updateRunning by remember { mutableStateOf(false) }
     // پاپ‌آپ به‌روزرسانی مثل بقیه اپ‌های محمد: نسخه جدید با دکمه دانلود/بعداً
@@ -548,13 +568,14 @@ fun App() {
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
         screen is Screen.Notifications) {
-        homeRefresh++; screen = Screen.Home
+        if (screen is Screen.Detail) backFromDetail()
+        else { detailStack = emptyList(); homeRefresh++; screen = Screen.Home }
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(bottom = if (screen is Screen.Player) 0.dp else 84.dp)) {
             when (val s = screen) {
                 is Screen.Home -> HomeScreen(homeRefresh,
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
                     requireLogin = { screen = Screen.Settings },
                     openNotifications = { screen = Screen.Notifications },
@@ -577,12 +598,12 @@ fun App() {
                                 url = if (entry.magnet.startsWith("http")) entry.magnet else ""),
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
-                        else screen = Screen.Detail(m)
+                        else openDetail(m)
                     }) }
-                is Screen.Search -> SearchScreen(open = { screen = Screen.Detail(it) },
+                is Screen.Search -> SearchScreen(open = { openDetail(it) },
                     openSmartSearch = { screen = Screen.SmartSearch })
                 is Screen.SmartSearch -> SmartSearchScreen(
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     onBack = { screen = Screen.Home })
                 is Screen.Downloads -> DownloadsScreen(
                     playLocal = { entry ->
@@ -591,7 +612,7 @@ fun App() {
                                 emptyList(), "", 0),
                             null, File(entry.filePath), null))
                     },
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
                             Source(entry.sourceName, "", "", 0, 0,
@@ -605,14 +626,14 @@ fun App() {
                 is Screen.Notifications -> NotificationsScreen(
                     onBack = { homeRefresh++; screen = Screen.Home },
                     requireLogin = { screen = Screen.Settings },
-                    open = { screen = Screen.Detail(it) })
+                    open = { openDetail(it) })
                 // key: رفتن از یک عنوان به عنوان مرتبط نباید وضعیت عنوان قبلی
                 // (منبع‌ها، فصل/قسمت، رأی، علاقه‌مندی) را روی عنوان تازه نگه دارد.
                 is Screen.Detail -> key(s.movie.id, s.initialSeason, s.initialEpisode) {
                     DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
-                        onBack = { screen = Screen.Home },
-                        requireLogin = { screen = Screen.Settings },
-                        open = { screen = Screen.Detail(it) }) { req ->
+                        onBack = { backFromDetail() },
+                        requireLogin = { detailStack = emptyList(); screen = Screen.Settings },
+                        open = { openRelated(s, it) }) { req ->
                         screen = Screen.Player(req)
                     }
                 }
@@ -681,10 +702,10 @@ fun App() {
                                 .clip(RoundedCornerShape(24.dp))
                                 .clickable {
                                     when (i) {
-                                        0 -> { homeRefresh++; screen = Screen.Home }
-                                        1 -> screen = Screen.Search
-                                        2 -> screen = Screen.Downloads
-                                        else -> screen = Screen.Settings
+                                        0 -> { detailStack = emptyList(); homeRefresh++; screen = Screen.Home }
+                                        1 -> { detailStack = emptyList(); screen = Screen.Search }
+                                        2 -> { detailStack = emptyList(); screen = Screen.Downloads }
+                                        else -> { detailStack = emptyList(); screen = Screen.Settings }
                                     }
                                 }.padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
