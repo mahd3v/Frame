@@ -1607,9 +1607,12 @@ fun SourceRow(src: Source, playOnly: Boolean,
                             fontWeight = FontWeight.Bold)
                     if (enc.isNotBlank()) {
                         val (chipBg, chipFg) = when (enc) {
-                            "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR" ->
+                            "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
+                            "WORKPRINT", "R5", "PreDVD", "WEBCap" ->
                                 Color(0xFF3A2A10) to Color(0xFFFFB84D)
-                            "WEB-DL", "WEBRip", "WEB" ->
+                            "WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
+                            "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
+                            "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5" ->
                                 Color(0xFF123524) to Color(0xFF5FE08A)
                             "BluRay", "REMUX" ->
                                 Color(0xFF12283F) to Color(0xFF6FB7FF)
