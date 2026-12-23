@@ -1059,7 +1059,9 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                         allSources.forEach { src ->
                             val selected = sourceKey(src) == sourceKey(currentSource)
                             SheetRow(
-                                title = src.quality.ifBlank { "کیفیت نامشخص" },
+                                title = src.quality.ifBlank { "کیفیت نامشخص" } +
+                                    if (src.encodeLabel.isNotBlank())
+                                        "  [${src.encodeLabel}]" else "",
                                 subtitle = (if (src.isDirect) "پخش مستقیم" else "تورنت • سیدر ${src.seeds}") +
                                     (if (src.size.isNotBlank()) " • ${src.size}" else ""),
                                 selected = selected) {

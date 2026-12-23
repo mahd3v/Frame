@@ -24,7 +24,12 @@ data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
     val peers: Int, val magnet: String, val provider: String,
     val url: String = "", val headers: Map<String, String> = emptyMap(),
-) { val isDirect get() = url.isNotBlank() }
+    val encode: String = "",
+) {
+    val isDirect get() = url.isNotBlank()
+    /** برچسب نوع واقعی فایل؛ اگر از نام/لینک معلوم نباشد خالی می‌ماند. */
+    val encodeLabel: String get() = encode.ifBlank { Api.encodeLabel(name, url, quality) }
+}
 data class CastMember(val name: String, val photo: String = "")
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
@@ -1089,6 +1094,41 @@ object Api {
         return null
     }
 
+    /**
+     * نوع واقعی فایل از نام/لینک: دوربینی، HDTC، TS، WEB-DL، BluRay و… کوتاه و تمیز.
+     * فقط وقتی در متن صریح آمده باشد برمی‌گردد؛ نامشخص یعنی خالی، بدون حدس.
+     * ترتیب مهم است: هشدار دوربینی/TS/TC قبل از بقیه تا کاربر گول کیفیت بالا را نخورد.
+     * (نسخه اصلاح‌شده: HDTC/TC/TELECINE و TSRip هم شناخته می‌شوند؛ در Avengers
+     * Doomsday بیشتر لینک‌های مستقیم HDTC بودند و بی‌برچسب می‌ماندند.)
+     */
+    fun encodeLabel(vararg texts: String): String {
+        val patterns = listOf(
+            "HD Camera" to Regex("""(?i)(?<![A-Za-z0-9])(?:HD[ ._-]*CAM(?:ERA|RIP)?|HDCAM(?:RIP)?|CAM[ ._-]*RIP|دوربینی|پرده[‌ ]?ای)(?![A-Za-z0-9])"""),
+            "HDTS" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TS(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "HDTC" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TC(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "TS" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELESYNC(?:SUB|DUB)?|TS(?:[ ._-]*RIP)?)(?![A-Za-z0-9])"""),
+            "TC" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELECINE|TC(?:[ ._-]*RIP)?)(?![A-Za-z0-9])"""),
+            "CAM" to Regex("""(?i)(?<![A-Za-z0-9])(?:CAM|KINORIP)(?![A-Za-z0-9])"""),
+            "SCR" to Regex("""(?i)(?<![A-Za-z0-9])(?:DVD[ ._-]*SCR(?:EENER)?|SCREENER)(?![A-Za-z0-9])"""),
+            "REMUX" to Regex("""(?i)(?<![A-Za-z0-9])REMUX(?![A-Za-z0-9])"""),
+            "BluRay" to Regex("""(?i)(?<![A-Za-z0-9])(?:BLU[ ._-]*RAY(?:[ ._-]*RIP)?|BD[ ._-]*RIP|BR[ ._-]*RIP)(?![A-Za-z0-9])"""),
+            "WEB-DL" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*DL(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "WEBRip" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "HDRip" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DVDRip" to Regex("""(?i)(?<![A-Za-z0-9])DVD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "HDTV" to Regex("""(?i)(?<![A-Za-z0-9])HDTV(?![A-Za-z0-9])"""),
+            "VODRip" to Regex("""(?i)(?<![A-Za-z0-9])VOD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "WEB" to Regex("""(?i)(?<![A-Za-z0-9])WEB(?![A-Za-z0-9])"""),
+        )
+        for (text in texts) {
+            if (text.isBlank()) continue
+            val decoded = runCatching { java.net.URLDecoder.decode(text, "UTF-8") }
+                .getOrDefault(text)
+            for ((label, re) in patterns) if (re.containsMatchIn(decoded)) return label
+        }
+        return ""
+    }
+
     private fun sizeBytes(size: String): Long {
         val m = Regex("""(?i)([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|GiB|MiB)""").find(size) ?: return Long.MAX_VALUE
         val value = m.groupValues[1].toDoubleOrNull() ?: return Long.MAX_VALUE
@@ -1191,6 +1231,7 @@ object Api {
                 magnet = magnetUrl
                     ?: if (hash.isNotBlank()) magnet(hash, firstLine.ifBlank { name }) else "",
                 provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
+                encode = encodeLabel(hintFile, title, description, decodedUrl, name),
             )
             taken++
         }
