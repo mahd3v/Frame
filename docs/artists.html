@@ -23,7 +23,7 @@
 <div class="posterGrid" id="grid"><p class="empty">در حال بارگذاری…</p></div>
 <div class="pagerNums" id="pager"></div>
 </main>
-<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=15"></script><script src="account.js?v=7"></script><script>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="movies.html">فیلم‌ها</a><a href="series.html">سریال‌ها</a><a href="artists.html">هنرمندان</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer><script src="site.js?v=15"></script><script src="account.js?v=8"></script><script>
 let page=Math.max(1,parseInt(new URLSearchParams(location.search).get("page")||"1")),total=166;
 const PER=24,LATIN=/^[\u0041-\u024F\u1E00-\u1EFF0-9 .,'\u2019-]+$/;
 function imgOk(src){return new Promise(res=>{const im=new Image();const t=setTimeout(()=>res(false),15000);im.onload=()=>{clearTimeout(t);res(im.naturalWidth>0)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=src})}

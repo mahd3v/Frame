@@ -1,6 +1,6 @@
 
 /* حساب کاربری فریم روی سایت؛ همان حساب اپ */
-const FRAME_HOST=location.hostname.endsWith("doodkesh.tech")?"doodkesh.tech":"frameapp.cv";
+const FRAME_HOST="frameapp.cv";
 const ACCOUNT_URL="https://account."+FRAME_HOST+"/";
 const SB_URL="https://scnqbiytlodrsazuyuih.supabase.co",SB_KEY="sb_publishable_5z79A8cu1kj4vDxoa9rXVw_Sx5kpIlu";
 const acct={
@@ -117,7 +117,7 @@ const acct={
    localStorage.setItem("frame_device",id)}return id}
 };
 /* روی ساب‌دامنه حساب، لینک‌های سایت به دامنه اصلی بروند */
-if(location.hostname==="account.frameapp.cv"||location.hostname==="account.doodkesh.tech"){
+if(location.hostname==="account.frameapp.cv"){
  document.addEventListener("click",e=>{
   const a=e.target.closest&&e.target.closest("a[href]");if(!a)return;
   const h=a.getAttribute("href");
