@@ -507,22 +507,44 @@ fun App() {
                     Text("v${rel.version}", color = Color(0xFFFF3B47), fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("بهبود کیفیت پخش، رفع اشکال‌ها و تجربه‌ای روان‌تر از فریم را تجربه کنید." +
-                    if (rel.size > 0) " حجم دانلود: ${rel.size / 1048576} مگابایت." else "",
-                    color = Color(0xFFB9B9C0), fontFamily = Vazir, fontSize = 14.sp,
-                    textAlign = TextAlign.Center)
+                if (rel.size > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("حجم دانلود: ${rel.size / 1048576} مگابایت",
+                        color = Color(0xFFB9B9C0), fontFamily = Vazir, fontSize = 13.sp,
+                        textAlign = TextAlign.Center)
+                }
                 Spacer(Modifier.height(16.dp))
-                listOf(Icons.Filled.AutoAwesome to "پخش پایدارتر و روان‌تر",
-                    Icons.Filled.BugReport to "رفع اشکال‌های جزئی",
-                    Icons.Filled.Bolt to "عملکرد بهتر و سرعت بیشتر").forEach { (icon, label) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, null, tint = Color(0xFFFF3B47), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(label, color = Color(0xFFE6E6EA), fontFamily = Vazir, fontSize = 14.sp)
+                // لاگ کوتاه تغییرات همین نسخه از متن ریلیز؛ اگر متنی نبود، متن عمومی
+                val changeLines = rel.notes.lineSequence()
+                    .map { it.trim() }.filter { it.isNotBlank() }.toList()
+                if (changeLines.isNotEmpty()) {
+                    Text("تغییرات این نسخه", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                    Spacer(Modifier.height(4.dp))
+                    changeLines.forEach { line ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFFFF3B47),
+                                modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Text(line, color = Color(0xFFE6E6EA), fontFamily = Vazir,
+                                fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        }
+                        HorizontalDivider(color = Color(0xFF232329))
                     }
-                    HorizontalDivider(color = Color(0xFF232329))
+                } else {
+                    listOf(Icons.Filled.AutoAwesome to "پخش پایدارتر و روان‌تر",
+                        Icons.Filled.BugReport to "رفع اشکال‌های جزئی",
+                        Icons.Filled.Bolt to "عملکرد بهتر و سرعت بیشتر").forEach { (icon, label) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, null, tint = Color(0xFFFF3B47), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(label, color = Color(0xFFE6E6EA), fontFamily = Vazir, fontSize = 14.sp)
+                        }
+                        HorizontalDivider(color = Color(0xFF232329))
+                    }
                 }
                 if (updatePct >= 0) {
                     Spacer(Modifier.height(14.dp))

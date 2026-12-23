@@ -1301,7 +1301,8 @@ object Api {
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
-    data class Release(val version: String, val url: String, val size: Long, val assetName: String)
+    data class Release(val version: String, val url: String, val size: Long, val assetName: String,
+                       val notes: String = "")
 
     /** نرمال‌سازی تگ: v2.2 / V2.2 / v.2.2 / 2.2.0 -> 2.2 */
     fun normalizeVersion(tag: String): String =
@@ -1323,6 +1324,26 @@ object Api {
         return 0
     }
 
+    /**
+     * لاگ کوتاه تغییرات از متن ریلیز گیت‌هاب برای پاپ‌آپ آپدیت:
+     * مارک‌داون تمیز می‌شود و فقط چند خط اول می‌ماند تا پاپ‌آپ شلوغ نشود.
+     * هر نسخه‌ای که ریلیزش متن داشته باشد، خودکار همین‌جا نشان داده می‌شود.
+     */
+    fun cleanReleaseNotes(raw: String): String =
+        raw.lineSequence()
+            .map { line ->
+                line.trim()
+                    .replace(Regex("""^#{1,6}\s*"""), "")
+                    .replace(Regex("""^[-*•]\s*"""), "")
+                    .replace(Regex("""\[([^]]+)]\([^)]*\)"""), "$1")
+                    .replace("**", "").replace("__", "").replace("`", "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .take(6)
+            .joinToString("\n")
+            .take(600)
+
     fun latestRelease(repo: String): Release? {
         // بدون کش: پاسخ قدیمی گیت‌هاب/پروکسی نباید نسخه قبلی را برگرداند
         val s = get("https://api.github.com/repos/$repo/releases/latest?ts=${System.currentTimeMillis()}",
@@ -1338,7 +1359,8 @@ object Api {
             if (!name.endsWith(".apk", true)) continue
             if (a.optString("state") != "uploaded") continue
             if (!a.optString("browser_download_url").startsWith("https://")) continue
-            val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name)
+            val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name,
+                cleanReleaseNotes(j.optString("body")))
             // Frame-vX.Y.apk بر بقیه مقدم است؛ بین هم‌نوع‌ها بزرگ‌ترین فایل
             if (best == null || (name.startsWith("Frame-", true) && !best!!.assetName.startsWith("Frame-", true)) ||
                 (name.startsWith("Frame-", true) == best!!.assetName.startsWith("Frame-", true) && rel.size > best!!.size)) best = rel
