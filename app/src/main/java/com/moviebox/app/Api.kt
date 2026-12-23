@@ -24,7 +24,12 @@ data class Source(
     val name: String, val quality: String, val size: String, val seeds: Int,
     val peers: Int, val magnet: String, val provider: String,
     val url: String = "", val headers: Map<String, String> = emptyMap(),
-) { val isDirect get() = url.isNotBlank() }
+    val encode: String = "",
+) {
+    val isDirect get() = url.isNotBlank()
+    /** برچسب نوع واقعی فایل؛ اگر از نام/لینک معلوم نباشد خالی می‌ماند. */
+    val encodeLabel: String get() = encode.ifBlank { Api.encodeLabel(name, url, quality) }
+}
 data class CastMember(val name: String, val photo: String = "")
 data class Subtitle(val id: String, val lang: String, val name: String, val downloads: Int, val fileId: Int)
 
@@ -273,6 +278,7 @@ object Api {
                 quality = t.optString("quality"), size = t.optString("size"),
                 seeds = t.optInt("seeds"), peers = t.optInt("peers"),
                 magnet = magnet(hash, m.optString("title_long")), provider = "YTS",
+                encode = encodeLabel(t.optString("type")),
             )
         }
         val genres = mutableListOf<String>()
@@ -519,6 +525,7 @@ object Api {
                 seeds = t.optString("seeders").toIntOrNull() ?: 0,
                 peers = t.optString("leechers").toIntOrNull() ?: 0,
                 magnet = magnet(hash, name), provider = "Apibay",
+                encode = encodeLabel(name),
             )
         }
         return out.sortedByDescending { it.seeds }.take(25)
@@ -1053,7 +1060,8 @@ object Api {
                 val quality = qualityFrom(name) ?: "SD"
                 out += Source(name, quality, humanSize(t.optLong("size_bytes")),
                     t.optInt("seeds"), t.optInt("peers"),
-                    magnetUrl.ifBlank { magnet(hash, name) }, "EZTV")
+                    magnetUrl.ifBlank { magnet(hash, name) }, "EZTV",
+                    encode = encodeLabel(name))
             }
             if (out.isNotEmpty()) break
         }
@@ -1087,6 +1095,35 @@ object Api {
         for (text in texts) explicitQuality(text)?.let { return it }
         for (text in texts) if (standalone4k(text)) return "2160p"
         return null
+    }
+
+    /**
+     * نوع واقعی فایل از نام/لینک: دوربینی، WEB-DL، BluRay و… کوتاه و تمیز.
+     * فقط وقتی در متن صریح آمده باشد برمی‌گردد؛ نامشخص یعنی خالی، بدون حدس.
+     * ترتیب مهم است: هشدار دوربینی/TS قبل از بقیه تا کاربر گول کیفیت بالا را نخورد.
+     */
+    fun encodeLabel(vararg texts: String): String {
+        val patterns = listOf(
+            "HD Camera" to Regex("""(?i)(?<![A-Za-z0-9])(?:HD[ ._-]*CAM(?:ERA|RIP)?|HDCAM|CAM[ ._-]*RIP|دوربینی|پرده[‌ ]?ای)(?![A-Za-z0-9])"""),
+            "HDTS" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TS(?![A-Za-z0-9])"""),
+            "TS" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELESYNC|TS)(?![A-Za-z0-9])"""),
+            "CAM" to Regex("""(?i)(?<![A-Za-z0-9])CAM(?![A-Za-z0-9])"""),
+            "REMUX" to Regex("""(?i)(?<![A-Za-z0-9])REMUX(?![A-Za-z0-9])"""),
+            "BluRay" to Regex("""(?i)(?<![A-Za-z0-9])(?:BLU[ ._-]*RAY|BD[ ._-]*RIP|BR[ ._-]*RIP)(?![A-Za-z0-9])"""),
+            "WEB-DL" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*DL(?![A-Za-z0-9])"""),
+            "WEBRip" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "HDRip" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DVDRip" to Regex("""(?i)(?<![A-Za-z0-9])DVD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "HDTV" to Regex("""(?i)(?<![A-Za-z0-9])HDTV(?![A-Za-z0-9])"""),
+            "WEB" to Regex("""(?i)(?<![A-Za-z0-9])WEB(?![A-Za-z0-9])"""),
+        )
+        for (text in texts) {
+            if (text.isBlank()) continue
+            val decoded = runCatching { java.net.URLDecoder.decode(text, "UTF-8") }
+                .getOrDefault(text)
+            for ((label, re) in patterns) if (re.containsMatchIn(decoded)) return label
+        }
+        return ""
     }
 
     private fun sizeBytes(size: String): Long {
@@ -1191,6 +1228,7 @@ object Api {
                 magnet = magnetUrl
                     ?: if (hash.isNotBlank()) magnet(hash, firstLine.ifBlank { name }) else "",
                 provider = if (url.isNotBlank()) "پخش مستقیم" else "تورنت", url = url, headers = headers,
+                encode = encodeLabel(hintFile, title, description, decodedUrl, name),
             )
             taken++
         }
