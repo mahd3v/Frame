@@ -1098,29 +1098,91 @@ object Api {
     }
 
     /**
-     * نوع واقعی فایل از نام/لینک: دوربینی، WEB-DL، BluRay و… کوتاه و تمیز.
-     * فقط وقتی در متن صریح آمده باشد برمی‌گردد؛ نامشخص یعنی خالی، بدون حدس.
-     * ترتیب مهم است: هشدار دوربینی/TS قبل از بقیه تا کاربر گول کیفیت بالا را نخورد.
+     * نوع واقعی فایل از نام/لینک: دوربینی، HDTC، TS، WEB-DL، BluRay و… کوتاه و تمیز.
+     * فهرست کامل نشانه‌های رایج منبع/انکود فیلم و سریال تا لینکی بی‌برچسب نماند؛
+     * ولی فقط وقتی نشانه صریح در متن باشد برمی‌گردد؛ نامشخص یعنی خالی، بدون حدس.
+     * ترتیب مهم است: هشدار دوربینی/TS/TC/SCR قبل از بقیه تا کاربر گول کیفیت بالا
+     * را نخورد، بعد منبع‌های خوب، بعد سرویس استریم، و در آخر فرمت/کدک (HDR/HEVC…)
+     * فقط وقتی هیچ نشانه منبعی در نام نیست. مرز واژه در همه الگوها هست تا نام‌های
+     * گمراه‌کننده مثل Website یا Campfire برچسب اشتباه نگیرند.
      */
     fun encodeLabel(vararg texts: String): String {
         val patterns = listOf(
-            "HD Camera" to Regex("""(?i)(?<![A-Za-z0-9])(?:HD[ ._-]*CAM(?:ERA|RIP)?|HDCAM|CAM[ ._-]*RIP|دوربینی|پرده[‌ ]?ای)(?![A-Za-z0-9])"""),
-            "HDTS" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TS(?![A-Za-z0-9])"""),
-            "TS" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELESYNC|TS)(?![A-Za-z0-9])"""),
-            "CAM" to Regex("""(?i)(?<![A-Za-z0-9])CAM(?![A-Za-z0-9])"""),
-            "REMUX" to Regex("""(?i)(?<![A-Za-z0-9])REMUX(?![A-Za-z0-9])"""),
-            "BluRay" to Regex("""(?i)(?<![A-Za-z0-9])(?:BLU[ ._-]*RAY|BD[ ._-]*RIP|BR[ ._-]*RIP)(?![A-Za-z0-9])"""),
-            "WEB-DL" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*DL(?![A-Za-z0-9])"""),
+            // هشدار: ضبط از پرده/سینما و نسخه‌های پیش‌نمایش
+            "HD Camera" to Regex("""(?i)(?<![A-Za-z0-9])(?:HD[ ._-]*CAM(?:ERA|RIP)?|دوربین[یي]|پرده[‌ ]?ا[یي]|(?:نسخه|کیفیت)[‌ ]+پرده)(?![A-Za-z0-9])"""),
+            "HDTS" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TS(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "HDTC" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*TC(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "TS" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELE[ ._-]*SYNC(?:H|SUB|DUB)?|HQ[ ._-]*TS|TS(?:[ ._-]*RIP)?)(?![A-Za-z0-9])"""),
+            "TC" to Regex("""(?i)(?<![A-Za-z0-9])(?:TELE[ ._-]*CINE|TC(?:[ ._-]*RIP)?)(?![A-Za-z0-9])"""),
+            "CAM" to Regex("""(?i)(?<![A-Za-z0-9])(?:HQ[ ._-]*CAM|CAM(?:[ ._-]*RIP)?|KINO[ ._-]*RIP)(?![A-Za-z0-9])"""),
+            "SCR" to Regex("""(?i)(?<![A-Za-z0-9])(?:(?:DVD|BD|WEB)[ ._-]*SCR(?:EENER)?|SCREENER|SCR)(?![A-Za-z0-9])"""),
+            "WORKPRINT" to Regex("""(?i)(?<![A-Za-z0-9])WORK[ ._-]*PRINT(?![A-Za-z0-9])"""),
+            "R5" to Regex("""(?i)(?<![A-Za-z0-9])R5(?![A-Za-z0-9])"""),
+            "PreDVD" to Regex("""(?i)(?<![A-Za-z0-9])(?:PRE[ ._-]*DVD|PDVD)(?![A-Za-z0-9])"""),
+            "WEBCap" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*CAP(?![A-Za-z0-9])"""),
+            // منبع‌های خوب
+            "REMUX" to Regex("""(?i)(?<![A-Za-z0-9])(?:(?:BD|UHD|BLU[ ._-]*RAY)[ ._-]*)?REMUX(?![A-Za-z0-9])"""),
+            "BluRay" to Regex("""(?i)(?<![A-Za-z0-9])(?:BLU[ ._-]*RAY(?:[ ._-]*RIP)?|BLUE[ ._-]*RAY|BD[ ._-]*RIP|BR[ ._-]*RIP|BD(?:25|50|66|100|5|9)|BD[ ._-]*ISO)(?![A-Za-z0-9])"""),
+            "WEB-DL" to Regex("""(?i)(?<![A-Za-z0-9])(?:WEB[ ._-]*DL(?:[ ._-]*RIP)?|DL[ ._-]*RIP)(?![A-Za-z0-9])"""),
             "WEBRip" to Regex("""(?i)(?<![A-Za-z0-9])WEB[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "VODRip" to Regex("""(?i)(?<![A-Za-z0-9])VOD[ ._-]*RIP(?![A-Za-z0-9])"""),
             "HDRip" to Regex("""(?i)(?<![A-Za-z0-9])HD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "MicroHD" to Regex("""(?i)(?<![A-Za-z0-9])MICRO[ ._-]*HD(?![A-Za-z0-9])"""),
             "DVDRip" to Regex("""(?i)(?<![A-Za-z0-9])DVD[ ._-]*RIP(?![A-Za-z0-9])"""),
-            "HDTV" to Regex("""(?i)(?<![A-Za-z0-9])HDTV(?![A-Za-z0-9])"""),
+            "HDTV" to Regex("""(?i)(?<![A-Za-z0-9])(?:UHD[ ._-]*TV|HDTV)(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "PDTV" to Regex("""(?i)(?<![A-Za-z0-9])PDTV(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "SDTV" to Regex("""(?i)(?<![A-Za-z0-9])SDTV(?:[ ._-]*RIP)?(?![A-Za-z0-9])"""),
+            "TVRip" to Regex("""(?i)(?<![A-Za-z0-9])TV[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "SATRip" to Regex("""(?i)(?<![A-Za-z0-9])SAT[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DSRip" to Regex("""(?i)(?<![A-Za-z0-9])DS[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DSR" to Regex("""(?i)(?<![A-Za-z0-9])DSR(?![A-Za-z0-9])"""),
+            "DVBRip" to Regex("""(?i)(?<![A-Za-z0-9])DVB[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DVB" to Regex("""(?i)(?<![A-Za-z0-9])DVB(?![A-Za-z0-9])"""),
+            "IPTVRip" to Regex("""(?i)(?<![A-Za-z0-9])IPTV[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "IPTV" to Regex("""(?i)(?<![A-Za-z0-9])IPTV(?![A-Za-z0-9])"""),
+            "PPVRip" to Regex("""(?i)(?<![A-Za-z0-9])PPV[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "PPV" to Regex("""(?i)(?<![A-Za-z0-9])PPV(?![A-Za-z0-9])"""),
+            "VHSRip" to Regex("""(?i)(?<![A-Za-z0-9])VHS[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "LDRip" to Regex("""(?i)(?<![A-Za-z0-9])LD[ ._-]*RIP(?![A-Za-z0-9])"""),
+            "DVD" to Regex("""(?i)(?<![A-Za-z0-9])DVD(?:5|9|R)?(?![A-Za-z0-9])"""),
+            "VOD" to Regex("""(?i)(?<![A-Za-z0-9])VOD(?![A-Za-z0-9])"""),
+            "WEBHD" to Regex("""(?i)(?<![A-Za-z0-9])(?:WEB[ ._-]*HD|HD[ ._-]*WEB)(?![A-Za-z0-9])"""),
             "WEB" to Regex("""(?i)(?<![A-Za-z0-9])WEB(?![A-Za-z0-9])"""),
+            // سرویس استریم، وقتی نشانه منبع دیگری در نام نیست
+            "AMZN" to Regex("""(?i)(?<![A-Za-z0-9])AMZN(?![A-Za-z0-9])"""),
+            "NF" to Regex("""(?i)(?<![A-Za-z0-9])NF(?![A-Za-z0-9])"""),
+            "DSNP" to Regex("""(?i)(?<![A-Za-z0-9])DSNP(?![A-Za-z0-9])"""),
+            "HMAX" to Regex("""(?i)(?<![A-Za-z0-9])HMAX(?![A-Za-z0-9])"""),
+            "ATVP" to Regex("""(?i)(?<![A-Za-z0-9])ATVP(?![A-Za-z0-9])"""),
+            "PCOK" to Regex("""(?i)(?<![A-Za-z0-9])PCOK(?![A-Za-z0-9])"""),
+            "PMTP" to Regex("""(?i)(?<![A-Za-z0-9])PMTP(?![A-Za-z0-9])"""),
+            "CRAV" to Regex("""(?i)(?<![A-Za-z0-9])CRAV(?![A-Za-z0-9])"""),
+            "HULU" to Regex("""(?i)(?<![A-Za-z0-9])HULU(?![A-Za-z0-9])"""),
+            "iTunes" to Regex("""(?i)(?<![A-Za-z0-9])ITUNES(?![A-Za-z0-9])"""),
+            "VUDU" to Regex("""(?i)(?<![A-Za-z0-9])VUDU(?![A-Za-z0-9])"""),
+            "ALL4" to Regex("""(?i)(?<![A-Za-z0-9])ALL4(?![A-Za-z0-9])"""),
+            "MY5" to Regex("""(?i)(?<![A-Za-z0-9])MY5(?![A-Za-z0-9])"""),
+            // فرمت/کدک، فقط وقتی هیچ نشانه منبعی نیست
+            "HDR10+" to Regex("""(?i)(?<![A-Za-z0-9])HDR10[+](?![A-Za-z0-9])"""),
+            "HDR10" to Regex("""(?i)(?<![A-Za-z0-9])HDR10(?![A-Za-z0-9])"""),
+            "DV" to Regex("""(?i)(?<![A-Za-z0-9])(?:DOLBY[ ._-]*VISION|DOVI)(?![A-Za-z0-9])"""),
+            "HDR" to Regex("""(?i)(?<![A-Za-z0-9])HDR(?![A-Za-z0-9])"""),
+            "x265" to Regex("""(?i)(?<![A-Za-z0-9])X265(?![A-Za-z0-9])"""),
+            "HEVC" to Regex("""(?i)(?<![A-Za-z0-9])(?:HEVC|H[ ._-]*265)(?![A-Za-z0-9])"""),
+            "x264" to Regex("""(?i)(?<![A-Za-z0-9])X264(?![A-Za-z0-9])"""),
+            "AVC" to Regex("""(?i)(?<![A-Za-z0-9])(?:AVC|H[ ._-]*264)(?![A-Za-z0-9])"""),
+            "AV1" to Regex("""(?i)(?<![A-Za-z0-9])AV1(?![A-Za-z0-9])"""),
+            "VP9" to Regex("""(?i)(?<![A-Za-z0-9])VP9(?![A-Za-z0-9])"""),
+            "XviD" to Regex("""(?i)(?<![A-Za-z0-9])XVID(?![A-Za-z0-9])"""),
+            "DivX" to Regex("""(?i)(?<![A-Za-z0-9])DIVX(?![A-Za-z0-9])"""),
+            "ISO" to Regex("""(?i)(?<![A-Za-z0-9])ISO(?![A-Za-z0-9])"""),
         )
         for (text in texts) {
             if (text.isBlank()) continue
-            val decoded = runCatching { java.net.URLDecoder.decode(text, "UTF-8") }
+            val decoded = runCatching { java.net.URLDecoder.decode(text.replace("+", "%2B"), "UTF-8") }
                 .getOrDefault(text)
+                // پسوند .ts/.m2ts فایل، برچسب TS (تل‌سینک) نیست
+                .replace(Regex("""[.](?:m2ts|ts)(?=$|[ ?&#])"""), " ")
             for ((label, re) in patterns) if (re.containsMatchIn(decoded)) return label
         }
         return ""
