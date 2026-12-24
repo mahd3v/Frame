@@ -3,6 +3,7 @@ package com.moviebox.app
 import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,10 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val SubOrange = Color(0xFFFF8A1E)
+private val SubRed = Color(0xFFE50914)
 private val SubPanelBg = Color(0xFF0B0B0D)
 private val SubPanelBorder = Color(0xFF3A3A3E)
-private val SubPreviewBg = Color(0xFF171A20)
+private val SubPreviewBg = Color(0xFF161616)
 
 // ترتیب نمایش در چیدمان راست‌به‌چپ، عین ویدیو: سفید سمت راست است.
 val SubtitleTextColors = listOf(
@@ -51,7 +52,7 @@ val SubtitleTextColors = listOf(
 )
 val SubtitleBackgroundColors = listOf(
     Color.Black, Color(0xFF354052), Color(0xFF55565A), Color(0xFF6E2B35),
-    Color(0xFF245C43), Color(0xFF2F3DB8), SubOrange, Color.White,
+    Color(0xFF245C43), Color(0xFF2F3DB8), SubRed, Color.White,
 )
 
 /** همه تنظیم‌های ظاهری زیرنویس؛ روی گوشی ذخیره می‌شوند و در پخش بعدی هم می‌مانند. */
@@ -170,7 +171,7 @@ private fun SubSliderRow(
             modifier = Modifier.width(150.dp))
         Slider(value = value, onValueChange = onChange, valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = SubOrange, activeTrackColor = SubOrange,
+                thumbColor = SubRed, activeTrackColor = SubRed,
                 inactiveTrackColor = Color(0xFF34343A)),
             modifier = Modifier.weight(1f))
         Text(valueText, color = Color.White, fontFamily = Vazir, fontSize = 14.sp,
@@ -190,7 +191,7 @@ private fun SubColorRow(
             Box(
                 Modifier.size(38.dp).clip(CircleShape).background(color)
                     .border(if (index == selected) 3.dp else 1.dp,
-                        if (index == selected) SubOrange else Color(0xFF55565C), CircleShape)
+                        if (index == selected) SubRed else Color(0xFF55565C), CircleShape)
                     .clickable { onPick(index) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -210,7 +211,7 @@ private fun SubCheck(label: String, checked: Boolean, onChange: (Boolean) -> Uni
             .clickable { onChange(!checked) }.padding(horizontal = 4.dp, vertical = 4.dp)) {
         Checkbox(checked = checked, onCheckedChange = onChange,
             colors = CheckboxDefaults.colors(
-                checkedColor = SubOrange, checkmarkColor = Color.Black,
+                checkedColor = SubRed, checkmarkColor = Color.White,
                 uncheckedColor = Color(0xFF777780)))
         Text(label, color = Color.White, fontFamily = Vazir, fontSize = 14.sp, maxLines = 1)
     }
@@ -221,17 +222,17 @@ private fun SubChoice(label: String, selected: Boolean, modifier: Modifier = Mod
                       onClick: () -> Unit) {
     Row(
         modifier.height(48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (selected) SubOrange else Color(0xFF111114))
-            .border(1.dp, if (selected) SubOrange else SubPanelBorder, RoundedCornerShape(12.dp))
+            .background(if (selected) SubRed else Color(0xFF111114))
+            .border(1.dp, if (selected) SubRed else SubPanelBorder, RoundedCornerShape(12.dp))
             .clickable { onClick() }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (selected) {
-            Icon(Icons.Filled.Check, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(label, color = if (selected) Color.Black else Color.White,
+        Text(label, color = Color.White,
             fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -269,7 +270,7 @@ private fun BackgroundControls(style: SubtitleStyle, onStyle: (SubtitleStyle) ->
         Checkbox(checked = style.backgroundEnabled,
             onCheckedChange = { onStyle(style.copy(backgroundEnabled = it)) },
             colors = CheckboxDefaults.colors(
-                checkedColor = SubOrange, checkmarkColor = Color.Black,
+                checkedColor = SubRed, checkmarkColor = Color.White,
                 uncheckedColor = Color(0xFF777780)))
         Text("پس‌زمینه زیرنویس", color = Color.White, fontFamily = Vazir, fontSize = 15.sp)
     }
@@ -299,17 +300,17 @@ private fun SubtitleResultRow(
     Column(
         Modifier.fillMaxWidth().padding(vertical = 5.dp)
             .clip(RoundedCornerShape(14.dp)).background(Color(0xFF121216))
-            .border(1.dp, if (selectedPrimary || selectedSecondary) SubOrange else SubPanelBorder,
+            .border(1.dp, if (selectedPrimary || selectedSecondary) SubRed else SubPanelBorder,
                 RoundedCornerShape(14.dp)).padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(lang, color = SubOrange, fontFamily = Vazir,
+            Text(lang, color = SubRed, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 15.sp)
             if (sub.matchScore > 0) {
                 Spacer(Modifier.width(8.dp))
-                Text("تطابق ${sub.matchScore.coerceAtMost(100)}٪", color = Color.Black, fontFamily = Vazir,
+                Text("تطابق ${sub.matchScore.coerceAtMost(100)}٪", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(SubOrange)
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(SubRed)
                         .padding(horizontal = 8.dp, vertical = 3.dp))
             }
             Spacer(Modifier.weight(1f))
@@ -331,25 +332,25 @@ private fun SubtitleResultRow(
             Button(
                 onClick = { onPick(sub, false) }, enabled = downloadingKey == null,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (selectedPrimary) SubOrange else Color(0xFF26262C),
-                    contentColor = if (selectedPrimary) Color.Black else Color.White),
+                    containerColor = if (selectedPrimary) SubRed else Color(0xFF26262C),
+                    contentColor = Color.White),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 if (primaryBusy) CircularProgressIndicator(
-                    color = SubOrange, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    color = SubRed, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 else Text(if (selectedPrimary) "زیرنویس اصلی ✓" else "زیرنویس اصلی",
                     fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
             OutlinedButton(
                 onClick = { onPick(sub, true) }, enabled = downloadingKey == null,
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = if (selectedSecondary) SubOrange else Color.White),
+                    contentColor = if (selectedSecondary) SubRed else Color.White),
                 border = androidx.compose.foundation.BorderStroke(
-                    1.dp, if (selectedSecondary) SubOrange else SubPanelBorder),
+                    1.dp, if (selectedSecondary) SubRed else SubPanelBorder),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 if (secondaryBusy) CircularProgressIndicator(
-                    color = SubOrange, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    color = SubRed, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 else Text(if (selectedSecondary) "زیرنویس دوم ✓" else "زیرنویس دوم",
                     fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
@@ -405,7 +406,7 @@ fun SubtitleSettingsPanel(
                 .padding(horizontal = 22.dp, vertical = 16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Settings, null, tint = SubOrange, modifier = Modifier.size(24.dp))
+                Icon(Icons.Filled.Settings, null, tint = SubRed, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("تنظیمات پلیر و زیرنویس", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 19.sp)
@@ -423,11 +424,11 @@ fun SubtitleSettingsPanel(
                 listOf("زیرنویس", "کادر و تصویر", "جست‌وجوی زیرنویس").forEachIndexed { index, label ->
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(11.dp))
-                            .background(if (tab == index) SubOrange else Color.Transparent)
+                            .background(if (tab == index) SubRed else Color.Transparent)
                             .clickable { tab = index },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(label, color = if (tab == index) Color.Black else Color(0xFFB8B8BE),
+                        Text(label, color = if (tab == index) Color.White else Color(0xFFB8B8BE),
                             fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -467,6 +468,21 @@ fun SubtitleSettingsPanel(
                         SubSliderRow("ضخامت حاشیه", style.outlineWidth, 0f..6f,
                             "%.1fpx".format(style.outlineWidth)) {
                             onStyleChange(style.copy(outlineWidth = it))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                onStyleChange(SubtitleStyle())
+                                onAspectChange(0)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent, contentColor = SubRed),
+                            border = BorderStroke(1.dp, SubRed),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("بازگشت تنظیمات پیش‌فرض", fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         }
                     }
                     1 -> {
@@ -531,13 +547,13 @@ fun SubtitleSettingsPanel(
                                     Box(
                                         Modifier.weight(1f).height(46.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(if (searchMode == index) SubOrange
+                                            .background(if (searchMode == index) SubRed
                                                 else Color.Transparent)
                                             .clickable { searchMode = index },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(label,
-                                            color = if (searchMode == index) Color.Black
+                                            color = if (searchMode == index) Color.White
                                                 else Color(0xFFB8B8BE),
                                             fontFamily = Vazir, fontWeight = FontWeight.Bold,
                                             fontSize = 14.sp)
@@ -555,7 +571,7 @@ fun SubtitleSettingsPanel(
                             Button(
                                 onClick = onSmartSearch, enabled = !smartLoading,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = SubOrange, contentColor = Color.Black),
+                                    containerColor = SubRed, contentColor = Color.White),
                                 shape = RoundedCornerShape(11.dp),
                             ) {
                                 if (smartLoading) CircularProgressIndicator(
@@ -588,12 +604,12 @@ fun SubtitleSettingsPanel(
                                     onManualSearch(manualQuery, manualLanguages)
                                 }),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = SubOrange,
+                                    focusedBorderColor = SubRed,
                                     unfocusedBorderColor = SubPanelBorder,
-                                    focusedLabelColor = SubOrange,
+                                    focusedLabelColor = SubRed,
                                     focusedTextColor = Color.White,
                                     unfocusedTextColor = Color.White,
-                                    cursorColor = SubOrange),
+                                    cursorColor = SubRed),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Spacer(Modifier.height(10.dp))
@@ -610,7 +626,7 @@ fun SubtitleSettingsPanel(
                                     onClick = { onManualSearch(manualQuery, manualLanguages) },
                                     enabled = !manualLoading && manualQuery.isNotBlank(),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SubOrange, contentColor = Color.Black),
+                                        containerColor = SubRed, contentColor = Color.White),
                                     shape = RoundedCornerShape(11.dp),
                                 ) {
                                     if (manualLoading) CircularProgressIndicator(
