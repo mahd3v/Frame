@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
@@ -55,8 +54,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -561,7 +564,7 @@ fun App() {
                 }
             })
     }
-    // برگشت از تب‌های جستجو/دانلودها/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
+    // برگشت از تب‌های جستجو/کتابخانه/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
@@ -720,7 +723,7 @@ fun App() {
                         Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
                         Triple(Icons.Outlined.CalendarMonth, "تقویم",
                             screen is Screen.Calendar || screen is Screen.BoxOffice),
-                        Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
+                        Triple(null, "کتابخانه", screen is Screen.Downloads),
                         Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
                     ).forEachIndexed { i, (icon, label, sel) ->
                         val tint = if (sel) Red else Color(0xFFD6D6DA)
@@ -738,7 +741,11 @@ fun App() {
                                     }
                                 }.padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                            if (icon == null) {
+                                LibraryShelfIcon(tint, Modifier.size(27.dp))
+                            } else {
+                                Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(label, color = tint, fontFamily = Vazir, fontSize = 11.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
@@ -747,6 +754,47 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+/**
+ * آیکون تأییدشده «کتابخانه»: سه جلد/پوستر روی قفسه، جلد وسط بلندتر با دکمه پخش.
+ * هندسه همان گزینه ۱ طرح محمد است و با رنگ فعال/غیرفعال ناوبری رسم می‌شود.
+ */
+@Composable
+fun LibraryShelfIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val u = minOf(size.width / 76f, size.height / 60f)
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val stroke = Stroke(width = 5.5f * u)
+        fun spine(x1: Float, y1: Float, x2: Float, y2: Float, fill: Color? = null) {
+            val topLeft = Offset(cx + x1 * u, cy + y1 * u)
+            val spineSize = Size((x2 - x1) * u, (y2 - y1) * u)
+            val radius = CornerRadius(4f * u, 4f * u)
+            if (fill != null) {
+                drawRoundRect(fill, topLeft, spineSize, radius)
+            }
+            drawRoundRect(color, topLeft, spineSize, radius, style = stroke)
+        }
+        spine(-30f, -16f, -13f, 20f)
+        spine(-8f, -27f, 9f, 20f,
+            fill = if (color == Red) Color(0xFF780810) else color.copy(alpha = 0.18f))
+        spine(14f, -16f, 30f, 20f)
+        val play = Path().apply {
+            moveTo(cx - 3f * u, cy - 8f * u)
+            lineTo(cx - 3f * u, cy + 6f * u)
+            lineTo(cx + 6f * u, cy - 1f * u)
+            close()
+        }
+        drawPath(play, Color.White)
+        drawLine(
+            color = color,
+            start = Offset(cx - 36f * u, cy + 27f * u),
+            end = Offset(cx + 36f * u, cy + 27f * u),
+            strokeWidth = 6.5f * u,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -927,7 +975,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                openNotifications: () -> Unit, openSmartSearch: () -> Unit,
                resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
-    // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
+    // اول کش حافظه/دیسک: برگشت از جستجو/کتابخانه یا باز کردن دوباره اپ فوری است؛
     // اسپینر فقط وقتی می‌آید که هیچ کشی نباشد (اولین اجرا).
     val cached = remember { FrameCache.loadHome(ctx) }
     // کش هم اول روی چیدمان ثابت نشانده می‌شود؛ اگر کش قدیمی انیمه نداشته باشد،

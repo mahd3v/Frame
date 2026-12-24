@@ -264,7 +264,7 @@ private fun DownloadQueueRow(e: DownloadEntry, onPlay: () -> Unit,
     }
 }
 
-/** صفحه دانلودها عین طرح تأییدشده، با تب‌های مشاهده‌ها و علاقه‌مندی‌ها. */
+/** صفحه کتابخانه، با تب‌های لیست دانلود، مشاهده‌ها و علاقه‌مندی‌ها. */
 @Composable
 fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit) {
@@ -347,10 +347,19 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Box(
+                    Modifier.size(54.dp).clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF260A0D))
+                        .border(1.dp, Red, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LibraryShelfIcon(Red, Modifier.size(38.dp))
+                }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("دانلودها", color = Color.White, fontFamily = Vazir,
+                    Text("کتابخانه", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 30.sp)
-                    Text("فصل کامل، صف دانلود و فضای ذخیره‌سازی",
+                    Text("لیست دانلود، مشاهده‌ها و علاقه‌مندی‌ها",
                         color = Silver, fontFamily = Vazir, fontSize = 14.sp)
                 }
                 Text("FRAME", color = Red, fontFamily = Vazir,
