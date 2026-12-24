@@ -98,9 +98,19 @@ export async function buildCalendar(date, fetcher = fetchJson) {
         : language === "English" ? "HOLLYWOOD" : "OTHER";
       const imdb = show.externals?.imdb || "";
       const rawPoster = show.image?.original || show.image?.medium || "";
-      const poster = rawPoster
-        ? `https://frameapp.cv/api/calendar-image?u=${encodeURIComponent(rawPoster)}`
-        : "";
+      const rawFallback = show.image?.medium || "";
+      const posterPath = (raw) => {
+        const match = String(raw || "").match(
+          /^https:\/\/static\.tvmaze\.com\/uploads\/images\/(original_untouched|medium_portrait)\/(\d+)\/(\d+\.(?:jpg|jpeg|png|webp))$/i);
+        return match
+          ? `https://frameapp.cv/api/calendar-image/${match[1]}/${match[2]}/${match[3]}`
+          : "";
+      };
+      // مسیر بدون query است؛ بعضی شبکه‌های ایران query طولانی تصویر را خراب
+      // می‌کردند و همه قاب‌ها خالی می‌ماندند. نسخه اصلی اول می‌آید و
+      // نسخه سبک فقط پشتیبانِ شکست دانلود است، نه جایگزین کیفیت.
+      const poster = posterPath(rawPoster);
+      const posterFallback = posterPath(rawFallback);
       const entry = {
         key: `${imdb || normTitle(title)}:${season}:${episode}`,
         originalTitle: title,
@@ -114,6 +124,7 @@ export async function buildCalendar(date, fetcher = fetchJson) {
         category,
         genreFa: genreFa(genres),
         poster,
+        posterFallback,
         imdb,
         year: Number(String(show.premiered || "").slice(0, 4)) || 0,
         weight: Number(show.weight) || 0,
