@@ -1727,15 +1727,14 @@ fun SourceRow(src: Source, playOnly: Boolean,
                         Text(qHead, color = Color.White, fontFamily = Vazir,
                             fontWeight = FontWeight.Bold)
                     if (enc.isNotBlank()) {
-                        val (chipBg, chipFg) = when (enc) {
-                            "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
-                            "WORKPRINT", "R5", "PreDVD", "WEBCap" ->
+                        val (chipBg, chipFg) = when {
+                            Api.isWarningEncode(src) ->
                                 Color(0xFF3A2A10) to Color(0xFFFFB84D)
-                            "WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
-                            "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
-                            "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5" ->
+                            enc in setOf("WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
+                                "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
+                                "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5") ->
                                 Color(0xFF123524) to Color(0xFF5FE08A)
-                            "BluRay", "REMUX" ->
+                            enc in setOf("BluRay", "REMUX") ->
                                 Color(0xFF12283F) to Color(0xFF6FB7FF)
                             else -> Color(0xFF2A2D33) to Color(0xFFC9CDD6)
                         }
