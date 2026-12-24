@@ -222,6 +222,13 @@ sealed class Screen {
     data class Player(val req: PlayReq) : Screen()
 }
 
+/** مبدأ جزئیات روی پشته می‌رود تا بک دقیقاً به همان بخش قبلی برگردد. */
+fun pushDetailOrigin(stack: List<Screen>, current: Screen): List<Screen> =
+    stack + current
+
+fun popDetailOrigin(stack: List<Screen>): Pair<Screen?, List<Screen>> =
+    stack.lastOrNull() to stack.dropLast(1)
+
 @Composable
 fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
              alignment: Alignment = Alignment.Center) {
@@ -252,6 +259,26 @@ fun App() {
     val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     var smartReturn by remember { mutableStateOf<Screen>(Screen.Home) }
+    // پشته برگشت جزئیات: مبدأ دقیق هر عنوان نگه داشته می‌شود؛ تقویم و
+    // باکس‌آفیس به همان بخش برمی‌گردند و عنوان مرتبط هم یک‌به‌یک عقب می‌رود.
+    var detailBackStack by remember { mutableStateOf<List<Screen>>(emptyList()) }
+    var homeRefresh by remember { mutableStateOf(0) }
+    val calendarUiState = remember { CalendarUiState() }
+    val boxOfficeUiState = remember { BoxOfficeUiState() }
+    fun openDetail(movie: Movie, season: Int = 0, episode: Int = 0) {
+        detailBackStack = pushDetailOrigin(detailBackStack, screen)
+        screen = Screen.Detail(movie, season, episode)
+    }
+    fun backFromDetail() {
+        val (previous, remaining) = popDetailOrigin(detailBackStack)
+        detailBackStack = remaining
+        if (previous == null || previous is Screen.Home) {
+            homeRefresh++
+            screen = Screen.Home
+        } else {
+            screen = previous
+        }
+    }
     fun openSmart(movie: Movie, season: Int = 0, episode: Int = 0) {
         smartReturn = screen
         screen = Screen.SmartNotification(movie, season, episode)
@@ -290,7 +317,6 @@ fun App() {
         }
     }
     var updateMsg by remember { mutableStateOf<String?>(null) }
-    var homeRefresh by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     var updateRunning by remember { mutableStateOf(false) }
@@ -541,14 +567,20 @@ fun App() {
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
         screen is Screen.Notifications || screen is Screen.Calendar ||
         screen is Screen.BoxOffice || screen is Screen.SmartNotification) {
-        if (screen is Screen.SmartNotification) screen = smartReturn
-        else { homeRefresh++; screen = Screen.Home }
+        when {
+            screen is Screen.SmartNotification -> screen = smartReturn
+            screen is Screen.Detail -> backFromDetail()
+            else -> {
+                detailBackStack = emptyList()
+                homeRefresh++; screen = Screen.Home
+            }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(bottom = if (screen is Screen.Player) 0.dp else 84.dp)) {
             when (val s = screen) {
                 is Screen.Home -> HomeScreen(homeRefresh,
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
                     requireLogin = { screen = Screen.Settings },
                     openNotifications = { screen = Screen.Notifications },
@@ -571,25 +603,27 @@ fun App() {
                                 url = if (entry.magnet.startsWith("http")) entry.magnet else ""),
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
-                        else screen = Screen.Detail(m)
+                        else openDetail(m)
                     }) }
-                is Screen.Search -> SearchScreen(open = { screen = Screen.Detail(it) },
+                is Screen.Search -> SearchScreen(open = { openDetail(it) },
                     openSmartSearch = { screen = Screen.SmartSearch })
                 is Screen.SmartSearch -> SmartSearchScreen(
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     onBack = { screen = Screen.Home })
                 is Screen.Calendar -> CalendarScreen(
                     openDetail = { movie, season, episode ->
-                        screen = Screen.Detail(movie, season, episode)
+                        openDetail(movie, season, episode)
                     },
                     openSmart = { movie, season, episode ->
                         openSmart(movie, season, episode)
                     },
-                    openBoxOffice = { screen = Screen.BoxOffice })
+                    openBoxOffice = { screen = Screen.BoxOffice },
+                    state = calendarUiState)
                 is Screen.BoxOffice -> BoxOfficeScreen(
-                    openDetail = { screen = Screen.Detail(it) },
+                    openDetail = { openDetail(it) },
                     openSmart = { openSmart(it) },
-                    openCalendar = { screen = Screen.Calendar })
+                    openCalendar = { screen = Screen.Calendar },
+                    state = boxOfficeUiState)
                 is Screen.SmartNotification -> SmartNotificationScreen(
                     s.movie, s.season, s.episode,
                     onBack = { screen = smartReturn })
@@ -604,7 +638,7 @@ fun App() {
                                 "فصل ${entry.season} قسمت ${entry.episode}" else "",
                             season = entry.season, episode = entry.episode))
                     },
-                    open = { screen = Screen.Detail(it) },
+                    open = { openDetail(it) },
                     resume = { entry ->
                         screen = Screen.Player(PlayReq(entry.movie,
                             Source(entry.sourceName, "", "", 0, 0,
@@ -618,14 +652,14 @@ fun App() {
                 is Screen.Notifications -> NotificationsScreen(
                     onBack = { homeRefresh++; screen = Screen.Home },
                     requireLogin = { screen = Screen.Settings },
-                    open = { screen = Screen.Detail(it) })
+                    open = { openDetail(it) })
                 // key: رفتن از یک عنوان به عنوان مرتبط نباید وضعیت عنوان قبلی
                 // (منبع‌ها، فصل/قسمت، رأی، علاقه‌مندی) را روی عنوان تازه نگه دارد.
                 is Screen.Detail -> key(s.movie.id, s.initialSeason, s.initialEpisode) {
                     DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
-                        onBack = { screen = Screen.Home },
+                        onBack = { backFromDetail() },
                         requireLogin = { screen = Screen.Settings },
-                        open = { screen = Screen.Detail(it) },
+                        open = { openDetail(it) },
                         openSmart = { movie, season, episode ->
                             openSmart(movie, season, episode)
                         }) { req ->
@@ -694,6 +728,7 @@ fun App() {
                             Modifier.weight(1f)
                                 .clip(RoundedCornerShape(24.dp))
                                 .clickable {
+                                    detailBackStack = emptyList()
                                     when (i) {
                                         0 -> { homeRefresh++; screen = Screen.Home }
                                         1 -> screen = Screen.Search
@@ -2221,19 +2256,28 @@ fun SeasonDownloadCard(movie: Movie, season: Int, episodes: List<Episode>) {
                 color = Silver, fontFamily = Vazir, fontSize = 12.sp,
                 lineHeight = 19.sp)
             Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            // هر سه کیفیت دقیقاً هم‌عرض و هم‌ارتفاع‌اند؛ در عرض گوشی و با فونت
+            // بزرگ‌تر هم متن 2160p نباید عمودی بشکند یا دکمه آخر فشرده شود.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
                 listOf(720, 1080, 2160).forEach { q ->
                     val isSelected = quality == q
                     Box(
-                        Modifier.clip(RoundedCornerShape(50))
+                        Modifier.weight(1f).height(38.dp)
+                            .clip(RoundedCornerShape(50))
                             .background(if (isSelected) Red else Color(0xFF26262C))
                             .border(1.dp, if (isSelected) Red
                                 else Color(0xFF3A3A40), RoundedCornerShape(50))
                             .clickable { quality = q }
-                            .padding(horizontal = 15.dp, vertical = 6.dp),
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text("${q}p", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                            maxLines = 1, softWrap = false,
+                            textAlign = TextAlign.Center)
                     }
                 }
             }

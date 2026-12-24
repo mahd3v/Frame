@@ -6,7 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -50,10 +53,11 @@ private val featureHttp = OkHttpClient.Builder()
     .callTimeout(30, TimeUnit.SECONDS)
     .build()
 
-private fun featureGet(url: String): String? = try {
+private fun featureGet(url: String, accept: String = "application/json"): String? = try {
     val req = Request.Builder().url(url)
         .header("User-Agent", "Frame/6.0 Android")
-        .header("Accept", "application/json")
+        .header("Accept", accept)
+        .header("Cache-Control", "no-cache")
         .build()
     featureHttp.newCall(req).execute().use { r ->
         if (r.isSuccessful) r.body?.string()?.takeIf { it.isNotBlank() } else null
@@ -61,6 +65,9 @@ private fun featureGet(url: String): String? = try {
 } catch (e: Exception) {
     null
 }
+
+private fun featureGetHtml(url: String): String? =
+    featureGet(url, "text/html,application/xhtml+xml")
 
 private fun faNum(n: Int): String = faDigits(n)
 
@@ -200,13 +207,132 @@ data class CalendarEntry(
     val inList: Boolean,
     val hasRule: Boolean,
     val movie: Movie? = null,
+    val seasonEpisodes: Map<Int, List<Int>> = emptyMap(),
 ) {
+    val groupedSeasonEpisodes: Map<Int, List<Int>>
+        get() = if (seasonEpisodes.isEmpty()) {
+            mapOf(season to listOf(episode))
+        } else {
+            seasonEpisodes.mapValues { (_, episodes) ->
+                episodes.distinct().sorted()
+            }.toSortedMap()
+        }
+
     val isLive: Boolean
         get() {
             if (!hasExactTime || runtimeMin <= 0) return false
             val now = System.currentTimeMillis()
             return now in airMs until airMs + runtimeMin * 60_000L
         }
+}
+
+private fun calendarEpisodeNumbersLabel(episodes: List<Int>): String {
+    val sorted = episodes.distinct().sorted()
+    if (sorted.isEmpty()) return ""
+    val segments = mutableListOf<String>()
+    var start = sorted.first()
+    var previous = sorted.first()
+    fun addSegment() {
+        segments += when {
+            start == previous -> faNum(start)
+            previous == start + 1 -> "${faNum(start)} و ${faNum(previous)}"
+            else -> "${faNum(start)} تا ${faNum(previous)}"
+        }
+    }
+    for (episode in sorted.drop(1)) {
+        if (episode == previous + 1) {
+            previous = episode
+        } else {
+            addSegment()
+            start = episode
+            previous = episode
+        }
+    }
+    addSegment()
+    return when (segments.size) {
+        1 -> segments.first()
+        2 -> "${segments[0]} و ${segments[1]}"
+        else -> segments.dropLast(1).joinToString("، ") +
+            " و " + segments.last()
+    }
+}
+
+fun calendarEpisodeLabel(entry: CalendarEntry): String =
+    entry.groupedSeasonEpisodes.entries.joinToString(" • ") { (season, episodes) ->
+        val episodeWord = if (episodes.size == 1) "قسمت" else "قسمت‌های"
+        "فصل ${faNum(season)} • $episodeWord " +
+            calendarEpisodeNumbersLabel(episodes)
+    }
+
+/**
+ * TVmaze برای انتشار هم‌زمان چند قسمت، هر قسمت را یک ردیف جدا می‌دهد.
+ * همه قسمت‌های یک سریال در یک ساعت (یا بدون ساعت دقیق در همان روز) باید
+ * یک کارت باشند؛ ساعت متفاوت عمداً کارت جدا می‌ماند.
+ */
+fun groupCalendarEntries(entries: List<CalendarEntry>): List<CalendarEntry> {
+    fun identity(entry: CalendarEntry): String =
+        if (entry.imdb.isNotBlank()) {
+            "imdb:${entry.imdb.lowercase()}"
+        } else {
+            "title:${Titles.norm(entry.originalTitle)}:${entry.year}"
+        }
+    fun categoryPriority(category: CalendarCategory): Int = when (category) {
+        CalendarCategory.ANIME -> 0
+        CalendarCategory.TURKISH -> 1
+        CalendarCategory.KOREAN -> 2
+        CalendarCategory.HOLLYWOOD -> 3
+        CalendarCategory.OTHER -> 4
+        CalendarCategory.ALL -> 5
+    }
+
+    return entries.groupBy { entry ->
+        identity(entry) to if (entry.hasExactTime) entry.airMs else 0L
+    }.values.map { group ->
+        val sorted = group.sortedWith(
+            compareBy<CalendarEntry> { it.season }.thenBy { it.episode })
+        val first = sorted.first()
+        val bestMetadata = sorted.sortedWith(
+            compareByDescending<CalendarEntry> { it.poster.isNotBlank() }
+                .thenByDescending { it.weight }).first()
+        val seasonEpisodes = sorted.flatMap { entry ->
+            entry.groupedSeasonEpisodes.entries.flatMap { (season, episodes) ->
+                episodes.map { episode -> season to episode }
+            }
+        }.groupBy({ it.first }, { it.second })
+            .mapValues { (_, episodes) -> episodes.distinct().sorted() }
+            .toSortedMap()
+        val signature = seasonEpisodes.entries.joinToString("-") { (season, episodes) ->
+            "s${season}e" + episodes.joinToString(".")
+        }
+        bestMetadata.copy(
+            key = identity(first) + ":" +
+                (if (first.hasExactTime) first.airMs else 0L) + ":" + signature,
+            originalTitle = first.originalTitle,
+            season = first.season,
+            episode = first.episode,
+            episodeName = first.episodeName,
+            airMs = if (first.hasExactTime) first.airMs else 0L,
+            hasExactTime = first.hasExactTime,
+            runtimeMin = sorted.maxOf { it.runtimeMin },
+            category = sorted.minBy { categoryPriority(it.category) }.category,
+            genreFa = sorted.firstOrNull { it.genreFa.isNotBlank() }?.genreFa.orEmpty(),
+            poster = sorted.firstOrNull { it.poster.isNotBlank() }?.poster.orEmpty(),
+            imdb = sorted.firstOrNull { it.imdb.isNotBlank() }?.imdb.orEmpty(),
+            year = sorted.firstOrNull { it.year > 0 }?.year ?: 0,
+            weight = sorted.maxOf { it.weight },
+            inList = sorted.any { it.inList },
+            hasRule = sorted.any { it.hasRule },
+            movie = sorted.firstNotNullOfOrNull { it.movie },
+            seasonEpisodes = seasonEpisodes,
+        )
+    }.sortedWith(
+        compareByDescending<CalendarEntry> { it.inList }
+            .thenByDescending { it.hasRule }
+            .thenBy { if (it.hasExactTime) it.airMs else Long.MAX_VALUE }
+            .thenByDescending { it.weight }
+            .thenBy { Titles.norm(it.originalTitle) }
+            .thenBy { it.season }
+            .thenBy { it.episode })
 }
 
 private fun genreFa(genres: JSONArray?): String {
@@ -271,11 +397,7 @@ private fun loadCalendar(ctx: android.content.Context,
                 entry.copy(
                     inList = inList(entry.imdb, entry.originalTitle),
                     hasRule = hasRule(entry.imdb, entry.originalTitle))
-            }.sortedWith(
-                compareByDescending<CalendarEntry> { it.inList }
-                    .thenByDescending { it.hasRule }
-                    .thenBy { if (it.hasExactTime) it.airMs else Long.MAX_VALUE }
-                    .thenByDescending { it.weight })
+            }.let { groupCalendarEntries(it) }
         }
     }
 
@@ -387,16 +509,14 @@ private fun loadCalendar(ctx: android.content.Context,
         pool.shutdown()
     }
     if (raw.isEmpty()) return emptyList()
-    val deduped = raw.groupBy { it.key }.values.map { group ->
+    val dedupedEpisodes = raw.groupBy { it.key }.values.map { group ->
         group.sortedWith(
             compareByDescending<CalendarEntry> { it.hasExactTime }
                 .thenByDescending { it.poster.isNotBlank() }
                 .thenByDescending { it.weight }).first()
-    }.sortedWith(
-        compareByDescending<CalendarEntry> { it.inList }
-            .thenByDescending { it.hasRule }
-            .thenBy { if (it.hasExactTime) it.airMs else Long.MAX_VALUE }
-            .thenByDescending { it.weight })
+    }
+    // انتشار هم‌زمان چند قسمت یک سریال فقط یک کارت می‌شود.
+    val deduped = groupCalendarEntries(dedupedEpisodes)
     // عنوان فارسی و پوستر TMDB برای مهم‌ترین‌ها؛ بقیه با نام اصلی می‌مانند
     // و هنگام زدن روی ردیف تطبیق داده می‌شوند.
     val enrichPool = Executors.newFixedThreadPool(6)
@@ -422,32 +542,56 @@ private fun loadCalendar(ctx: android.content.Context,
     return enriched
 }
 
+/**
+ * وضعیت تقویم بیرون از خود صفحه نگه داشته می‌شود تا رفتن به جزئیات و برگشت،
+ * روز/دسته/اسکرول/کارت‌های قبلی را دقیقاً همان‌طور برگرداند.
+ */
+class CalendarUiState {
+    var selected by mutableStateOf(LocalDate.now(ZoneId.of("Asia/Tehran")))
+    var category by mutableStateOf(CalendarCategory.ALL)
+    var entries by mutableStateOf<List<CalendarEntry>>(emptyList())
+    var reloadTick by mutableIntStateOf(0)
+    var loadedDate: LocalDate? = null
+    var loadedReloadTick: Int = -1
+    val listState = LazyListState()
+    val categoryScrollState = ScrollState(0)
+}
+
 @Composable
 fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                    openSmart: (Movie, Int, Int) -> Unit,
-                   openBoxOffice: () -> Unit) {
+                   openBoxOffice: () -> Unit,
+                   state: CalendarUiState = remember { CalendarUiState() }) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now(ZoneId.of("Asia/Tehran")) }
-    var selected by remember { mutableStateOf(today) }
-    var category by remember { mutableStateOf(CalendarCategory.ALL) }
-    var entries by remember { mutableStateOf<List<CalendarEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var reloadTick by remember { mutableIntStateOf(0) }
     var resolvingKey by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(selected, reloadTick) {
+    LaunchedEffect(state.selected, state.reloadTick) {
+        if (state.loadedDate == state.selected &&
+            state.loadedReloadTick == state.reloadTick &&
+            state.entries.isNotEmpty()) {
+            loading = false
+            failed = false
+            return@LaunchedEffect
+        }
         loading = true
         failed = false
+        if (state.loadedDate != state.selected) state.entries = emptyList()
         try {
-            val loaded = withContext(Dispatchers.IO) { loadCalendar(ctx, selected) }
-            entries = loaded
+            val loaded = withContext(Dispatchers.IO) {
+                loadCalendar(ctx, state.selected)
+            }
+            state.entries = loaded
+            state.loadedDate = state.selected
+            state.loadedReloadTick = state.reloadTick
             failed = loaded.isEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            entries = emptyList()
+            state.entries = emptyList()
             failed = true
         } finally {
             loading = false
@@ -484,20 +628,21 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
         }
     }
 
-    val weekStart = remember(selected) {
-        val offset = (selected.dayOfWeek.value + 1) % 7
-        selected.minusDays(offset.toLong())
+    val weekStart = remember(state.selected) {
+        val offset = (state.selected.dayOfWeek.value + 1) % 7
+        state.selected.minusDays(offset.toLong())
     }
     val weekDays = remember(weekStart) { (0..6).map { weekStart.plusDays(it.toLong()) } }
     val dayNames = listOf("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه",
         "چهارشنبه", "پنجشنبه", "جمعه")
-    val filtered = entries.filter {
-        category == CalendarCategory.ALL || it.category == category
+    val filtered = state.entries.filter {
+        state.category == CalendarCategory.ALL || it.category == state.category
     }
     val anyLive = filtered.any { it.isLive }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        state = state.listState,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -505,43 +650,57 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
             FeatureHeader("تقویم پخش", "برنامه روزانه سریال‌های دنیا",
                 "باکس‌آفیس") { openBoxOffice() }
             Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            // طرح ۱ تأییدشده: نوار شیشه‌ای یکپارچه، هفت سگمنت هم‌عرض و
+            // فقط روز انتخابی با قرص قرمز داخلی؛ بدون کارت جدا برای هر روز.
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xFF17171C).copy(alpha = 0.94f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f),
+                        RoundedCornerShape(28.dp))
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 weekDays.forEachIndexed { i, day ->
-                    val isSelected = day == selected
+                    val isSelected = day == state.selected
                     Column(
-                        Modifier.weight(1f).height(74.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isSelected) Red else FeatureCard)
-                            .border(1.dp, if (isSelected) Red else FeatureBorder,
-                                RoundedCornerShape(16.dp))
-                            .clickable { selected = day }
-                            .padding(vertical = 9.dp),
+                        Modifier.weight(1f).height(70.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(if (isSelected) Red else Color.Transparent)
+                            .clickable { state.selected = day }
+                            .padding(horizontal = 1.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(dayNames[i], color = Color.White, fontFamily = Vazir,
-                            fontSize = 12.sp, maxLines = 1)
-                        Spacer(Modifier.height(4.dp))
+                        Text(dayNames[i],
+                            color = if (isSelected) Color.White else FeatureMuted,
+                            fontFamily = Vazir,
+                            fontWeight = if (isSelected) FontWeight.Bold
+                                else FontWeight.Normal,
+                            fontSize = 11.sp, maxLines = 1, softWrap = false,
+                            textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(5.dp))
                         Text(faNum(gregorianToJalali(day).third),
                             color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                            fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                            maxLines = 1, softWrap = false,
+                            textAlign = TextAlign.Center)
                     }
                 }
             }
             Spacer(Modifier.height(14.dp))
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().horizontalScroll(state.categoryScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 CalendarCategory.values().forEach { cat ->
-                    val isSelected = cat == category
+                    val isSelected = cat == state.category
                     Box(
                         Modifier.clip(RoundedCornerShape(50))
                             .background(if (isSelected) Red else Color(0xFF26262C))
                             .border(1.dp, if (isSelected) Red else FeatureBorder,
                                 RoundedCornerShape(50))
-                            .clickable { category = cat }
+                            .clickable { state.category = cat }
                             .padding(horizontal = 17.dp, vertical = 8.dp),
                     ) {
                         Text(cat.label, color = Color.White, fontFamily = Vazir,
@@ -551,10 +710,10 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
             }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val dayName = dayNames[(selected.dayOfWeek.value + 1) % 7]
+                val dayName = dayNames[(state.selected.dayOfWeek.value + 1) % 7]
                 Text(
-                    (if (selected == today) "امروز" else dayName) +
-                        " • $dayName ${jalaliLabel(selected)}",
+                    (if (state.selected == today) "امروز" else dayName) +
+                        " • $dayName ${jalaliLabel(state.selected)}",
                     color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 17.sp,
                     modifier = Modifier.weight(1f))
@@ -578,8 +737,8 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                         "برنامه پخش این روز گرفته نشد؛ اینترنت را بررسی کن و دوباره تلاش کن."
                     else "برای این دسته در این روز قسمت تازه‌ای ثبت نشده است.",
                     "تلاش دوباره") {
-                    synchronized(calendarCache) { calendarCache.remove(selected) }
-                    reloadTick++
+                    synchronized(calendarCache) { calendarCache.remove(state.selected) }
+                    state.reloadTick++
                 }
             }
         }
@@ -610,9 +769,11 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                             overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text("فصل ${faNum(entry.season)} • قسمت ${faNum(entry.episode)}",
+                    Text(calendarEpisodeLabel(entry),
                         color = Color(0xFFFF3B47), fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        lineHeight = 21.sp)
                     Text(listOf(entry.category.label, entry.genreFa)
                         .filter { it.isNotBlank() }.joinToString(" • "),
                         color = FeatureMuted, fontFamily = Vazir, fontSize = 13.sp)
@@ -686,7 +847,7 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
 // ---------------- باکس‌آفیس ----------------
 
 enum class BoxOfficeTab(val label: String) {
-    TODAY("امروز"), WEEK("این هفته"), MONTH("این ماه"), ALL_TIME("همه دوران")
+    TODAY("روزانه"), WEEK("آخر هفته"), MONTH("ماهانه"), ALL_TIME("همه دوران")
 }
 
 data class BoxOfficeRow(
@@ -705,41 +866,221 @@ data class BoxOfficeChart(
     val scopeLabel: String,
     val grossLabel: String,
     val sourceNote: String,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val chartDateEpochDay: Long = 0L,
+    val stale: Boolean = false,
+    val fromCache: Boolean = false,
 )
 
-private const val BOX_OFFICE_BASE = "https://www.boxofficehistory.com/api/v1/"
-private val boxIndexCache = mutableMapOf<String, JSONArray>()
-private val boxChartCache = mutableMapOf<BoxOfficeTab, BoxOfficeChart>()
+private const val THE_NUMBERS_BASE = "https://www.the-numbers.com"
+private const val BOX_CACHE_TTL_MS = 30L * 60L * 1000L
+private const val BOX_BACKGROUND_MAX_AGE_MS = 6L * 60L * 60L * 1000L
+private const val BOX_ALL_TIME_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
-private fun boxJsonArray(path: String): JSONArray? {
-    synchronized(boxIndexCache) { boxIndexCache[path]?.let { return it } }
-    val body = featureGet(BOX_OFFICE_BASE + path) ?: return null
-    val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
-    synchronized(boxIndexCache) { boxIndexCache[path] = arr }
-    return arr
+private data class CachedBoxOffice(val chart: BoxOfficeChart, val fetchedAtMs: Long)
+private val boxChartCache = mutableMapOf<BoxOfficeTab, CachedBoxOffice>()
+
+private fun boxCacheKey(tab: BoxOfficeTab) = "box_office_cache_v2_${tab.name}"
+
+private fun boxMovieToJson(m: Movie) = JSONObject().apply {
+    put("id", m.id); put("title", m.title); put("year", m.year)
+    put("rating", if (m.rating.isFinite()) m.rating else 0.0)
+    put("poster", m.poster); put("backdrop", m.backdrop)
+    put("overview", m.overview); put("genres", JSONArray(m.genres))
+    put("imdb", m.imdb); put("runtime", m.runtime); put("isTv", m.isTv)
+    put("trailer", m.trailer)
+    put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
+    put("originalTitle", m.originalTitle); put("englishTitle", m.englishTitle)
+    put("genreIds", JSONArray(m.genreIds))
+    put("originalLanguage", m.originalLanguage)
 }
 
-private fun boxJsonObject(path: String): JSONObject? {
-    val body = featureGet(BOX_OFFICE_BASE + path) ?: return null
-    return runCatching { JSONObject(body) }.getOrNull()
+private fun boxMovieFromJson(m: JSONObject) = Movie(
+    m.optString("id"), m.optString("title"), m.optInt("year"),
+    m.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+    m.optString("poster"), m.optString("backdrop"), m.optString("overview"),
+    m.optJSONArray("genres")?.let { a ->
+        (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+    m.optString("imdb"), m.optInt("runtime"),
+    isTv = m.optBoolean("isTv"), trailer = m.optString("trailer"),
+    popularity = m.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
+    originalTitle = m.optString("originalTitle"),
+    englishTitle = m.optString("englishTitle"),
+    genreIds = m.optJSONArray("genreIds")?.let { a ->
+        (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+    originalLanguage = m.optString("originalLanguage"))
+
+private fun saveBoxOfficeCache(ctx: android.content.Context,
+                               tab: BoxOfficeTab, chart: BoxOfficeChart) {
+    val cached = CachedBoxOffice(chart, chart.fetchedAtMs)
+    synchronized(boxChartCache) { boxChartCache[tab] = cached }
+    runCatching {
+        val rows = JSONArray()
+        chart.rows.forEach { row ->
+            rows.put(JSONObject().apply {
+                put("rank", row.rank); put("title", row.title)
+                put("gross", row.gross)
+                if (row.lastRank != null) put("lastRank", row.lastRank)
+                put("isNew", row.isNew); put("estimated", row.estimated)
+                row.movie?.let { put("movie", boxMovieToJson(it)) }
+            })
+        }
+        val obj = JSONObject().apply {
+            put("fetchedAtMs", chart.fetchedAtMs)
+            put("periodLabel", chart.periodLabel)
+            put("scopeLabel", chart.scopeLabel)
+            put("grossLabel", chart.grossLabel)
+            put("sourceNote", chart.sourceNote)
+            put("chartDateEpochDay", chart.chartDateEpochDay)
+            put("stale", chart.stale)
+            put("rows", rows)
+        }
+        ctx.getSharedPreferences("moviebox", 0).edit()
+            .putString(boxCacheKey(tab), obj.toString()).apply()
+    }
 }
 
-private fun parseBoxRows(chart: JSONObject): List<BoxOfficeRow> {
-    val rows = chart.optJSONArray("rows") ?: return emptyList()
-    return (0 until rows.length()).mapNotNull { i ->
-        val r = rows.optJSONObject(i) ?: return@mapNotNull null
-        val title = r.optString("title").trim()
-        if (title.isBlank()) return@mapNotNull null
-        val lastRaw = r.opt("lastRank")
-        BoxOfficeRow(
-            rank = r.optInt("rank", i + 1),
-            title = title,
-            gross = r.optLong("gross"),
-            lastRank = (lastRaw as? Number)?.toInt(),
-            isNew = lastRaw?.toString() == "new",
-            estimated = r.optBoolean("estimated"),
+private fun loadBoxOfficeCache(ctx: android.content.Context,
+                               tab: BoxOfficeTab): CachedBoxOffice? {
+    synchronized(boxChartCache) { boxChartCache[tab]?.let { return it } }
+    val raw = runCatching {
+        ctx.getSharedPreferences("moviebox", 0).getString(boxCacheKey(tab), null)
+    }.getOrNull() ?: return null
+    val cached = runCatching {
+        val obj = JSONObject(raw)
+        val fetchedAt = obj.optLong("fetchedAtMs")
+        val rowsJson = obj.optJSONArray("rows") ?: JSONArray()
+        val rows = (0 until rowsJson.length()).mapNotNull { i ->
+            val r = rowsJson.optJSONObject(i) ?: return@mapNotNull null
+            val title = r.optString("title").trim()
+            if (title.isBlank()) return@mapNotNull null
+            BoxOfficeRow(
+                rank = r.optInt("rank", i + 1), title = title,
+                gross = r.optLong("gross"),
+                lastRank = if (r.has("lastRank")) r.optInt("lastRank") else null,
+                isNew = r.optBoolean("isNew"),
+                estimated = r.optBoolean("estimated"),
+                movie = r.optJSONObject("movie")?.let(::boxMovieFromJson),
+            )
+        }.sortedBy { it.rank }
+        if (fetchedAt <= 0L || rows.isEmpty()) null else CachedBoxOffice(
+            BoxOfficeChart(
+                rows = rows,
+                periodLabel = obj.optString("periodLabel"),
+                scopeLabel = obj.optString("scopeLabel"),
+                grossLabel = obj.optString("grossLabel"),
+                sourceNote = obj.optString("sourceNote"),
+                fetchedAtMs = fetchedAt,
+                chartDateEpochDay = obj.optLong("chartDateEpochDay"),
+                stale = obj.optBoolean("stale"),
+            ), fetchedAt)
+    }.getOrNull() ?: return null
+    synchronized(boxChartCache) { boxChartCache[tab] = cached }
+    return cached
+}
+
+private fun clearBoxOfficeCache(ctx: android.content.Context, tab: BoxOfficeTab) {
+    synchronized(boxChartCache) { boxChartCache.remove(tab) }
+    runCatching {
+        ctx.getSharedPreferences("moviebox", 0).edit()
+            .remove(boxCacheKey(tab)).apply()
+    }
+}
+
+data class ParsedBoxChart(val date: LocalDate, val rows: List<BoxOfficeRow>)
+
+private val englishMonths = mapOf(
+    "January" to 1, "February" to 2, "March" to 3, "April" to 4,
+    "May" to 5, "June" to 6, "July" to 7, "August" to 8,
+    "September" to 9, "October" to 10, "November" to 11, "December" to 12)
+
+private fun htmlText(raw: String): String {
+    var text = raw.replace(Regex("(?is)<script.*?</script>|<style.*?</style>"), " ")
+        .replace(Regex("(?is)<br\\s*/?>"), " ")
+        .replace(Regex("(?is)<[^>]+>"), " ")
+    text = text.replace("&nbsp;", " ").replace("&amp;", "&")
+        .replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">")
+    text = Regex("&#(\\d+);").replace(text) { m ->
+        m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: " "
+    }
+    text = Regex("&#x([0-9a-fA-F]+);").replace(text) { m ->
+        m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: " "
+    }
+    return text.replace(Regex("\\s+"), " ").trim()
+}
+
+/**
+ * جدول عمومی The Numbers را می‌خواند. رتبه‌های «-» منبع بر اساس ترتیب فروش
+ * شماره می‌گیرند و جدول خلاصه تکراری پایین صفحه وارد رتبه‌بندی نمی‌شود.
+ */
+fun parseTheNumbersChart(html: String): ParsedBoxChart? {
+    val titleStart = html.indexOf("Box Office Chart for", ignoreCase = true)
+    val dateScope = if (titleStart >= 0) html.substring(titleStart) else html
+    val dateMatch = Regex(
+        "(January|February|March|April|May|June|July|August|September|October|November|December)" +
+            "\\s+(\\d{1,2}),\\s+(\\d{4})").find(dateScope) ?: return null
+    val date = runCatching {
+        LocalDate.of(dateMatch.groupValues[3].toInt(),
+            englishMonths.getValue(dateMatch.groupValues[1]),
+            dateMatch.groupValues[2].toInt())
+    }.getOrNull() ?: return null
+
+    val rawRows = mutableListOf<BoxOfficeRow>()
+    val rowRegex = Regex("(?is)<tr\\b[^>]*>(.*?)</tr>")
+    val cellRegex = Regex("(?is)<td\\b[^>]*>(.*?)</td>")
+    for (rowMatch in rowRegex.findAll(html)) {
+        val cells = cellRegex.findAll(rowMatch.groupValues[1])
+            .map { htmlText(it.groupValues[1]) }.toList()
+        // جدول اصلی روزانه ۱۰ و آخر هفته ۹ ستون دارد؛ خلاصه تکراری ۵ ستون است.
+        if (cells.size < 8) continue
+        if (!cells[0].matches(Regex("\\d+|-"))) continue
+        val prev = cells[1].trim()
+        if (!prev.matches(Regex("\\(\\d+\\)|\\(new\\)|\\(-\\)", RegexOption.IGNORE_CASE)))
+            continue
+        val title = cells[2].trim()
+        if (title.isBlank() || title.startsWith("Reporting", ignoreCase = true)) continue
+        val gross = cells[3].replace(Regex("[^0-9]"), "").toLongOrNull() ?: continue
+        if (gross <= 0L) continue
+        rawRows += BoxOfficeRow(
+            rank = 0, title = title, gross = gross,
+            lastRank = Regex("\\((\\d+)\\)").find(prev)?.groupValues?.get(1)?.toIntOrNull(),
+            isNew = prev.equals("(new)", ignoreCase = true),
         )
-    }.sortedBy { it.rank }
+    }
+    if (rawRows.isEmpty()) return null
+    val rows = rawRows.sortedByDescending { it.gross }
+        .distinctBy { it.title.lowercase() }
+        .mapIndexed { i, row -> row.copy(rank = i + 1) }
+    return ParsedBoxChart(date, rows)
+}
+
+private fun fetchTheNumbers(path: String): ParsedBoxChart? {
+    val html = featureGetHtml(THE_NUMBERS_BASE + path) ?: return null
+    return parseTheNumbersChart(html)
+}
+
+private fun northAmericaToday(): LocalDate =
+    LocalDate.now(ZoneId.of("America/New_York"))
+
+private val persianWeekdays = listOf(
+    "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه", "یکشنبه")
+
+private fun gregorianWeekdayLabel(date: LocalDate): String =
+    "${persianWeekdays[date.dayOfWeek.value - 1]} ${gregorianLabel(date)}"
+
+fun boxOfficeIsStale(tab: BoxOfficeTab, chartDate: LocalDate,
+                     today: LocalDate = northAmericaToday()): Boolean = when (tab) {
+    BoxOfficeTab.TODAY, BoxOfficeTab.MONTH -> chartDate.isBefore(today.minusDays(3))
+    BoxOfficeTab.WEEK -> chartDate.isBefore(today.minusDays(10))
+    BoxOfficeTab.ALL_TIME -> false
+}
+
+private fun boxOfficeTooOld(tab: BoxOfficeTab, chartDate: LocalDate,
+                            today: LocalDate = northAmericaToday()): Boolean = when (tab) {
+    BoxOfficeTab.TODAY, BoxOfficeTab.MONTH -> chartDate.isBefore(today.minusDays(7))
+    BoxOfficeTab.WEEK -> chartDate.isBefore(today.minusDays(17))
+    BoxOfficeTab.ALL_TIME -> false
 }
 
 private fun enrichBoxRows(ctx: android.content.Context,
@@ -762,110 +1103,109 @@ private fun enrichBoxRows(ctx: android.content.Context,
     }
 }
 
-private fun loadBoxOffice(ctx: android.content.Context,
-                          tab: BoxOfficeTab): BoxOfficeChart? {
-    synchronized(boxChartCache) { boxChartCache[tab]?.let { return it } }
-    val chart = when (tab) {
+private const val BOX_SOURCE_NOTE =
+    "منبع: The Numbers • خودکار هر ۳۰ دقیقه در این صفحه و هر ۶ ساعت در پس‌زمینه بررسی می‌شود"
+
+private fun fetchBoxOffice(ctx: android.content.Context,
+                           tab: BoxOfficeTab): BoxOfficeChart? {
+    val today = northAmericaToday()
+    return when (tab) {
         BoxOfficeTab.TODAY -> {
-            val index = boxJsonArray("index/days.json") ?: return null
-            val latest = (0 until index.length())
-                .mapNotNull { index.optJSONObject(it)?.optString("d") }
-                .filter { it.isNotBlank() }.maxOrNull() ?: return null
-            val obj = boxJsonObject("days/$latest.json") ?: return null
-            val date = runCatching { LocalDate.parse(latest) }.getOrNull()
-            val today = LocalDate.now(ZoneId.of("Asia/Tehran"))
+            val parsed = fetchTheNumbers("/daily-box-office-chart") ?: return null
+            if (boxOfficeTooOld(tab, parsed.date, today)) return null
+            val stale = boxOfficeIsStale(tab, parsed.date, today)
             BoxOfficeChart(
-                rows = enrichBoxRows(ctx, parseBoxRows(obj).take(20)),
-                periodLabel = if (date == today)
-                    "جدول روزانه امروز • ${gregorianLabel(date)}"
-                else
-                    "آخرین جدول روزانه منتشرشده • " +
-                        (date?.let { gregorianLabel(it) } ?: latest) +
-                        " (جدول امروز هنوز نیامده است)",
+                rows = enrichBoxRows(ctx, parsed.rows.take(20)),
+                periodLabel = when {
+                    parsed.date == today ->
+                        "جدول روزانه امروز آمریکای شمالی • " +
+                            gregorianWeekdayLabel(parsed.date)
+                    stale ->
+                        "داده تازه‌تر هنوز منتشر نشده است؛ آخرین جدول روزانه • " +
+                            gregorianWeekdayLabel(parsed.date)
+                    else ->
+                        "آخرین جدول روزانه منتشرشده • " +
+                            gregorianWeekdayLabel(parsed.date)
+                },
                 scopeLabel = "فروش داخلی آمریکا و کانادا",
                 grossLabel = "فروش روز",
-                sourceNote = "منبع: Box Office History، از نسخه‌های بایگانی‌شده Box Office Mojo",
+                sourceNote = BOX_SOURCE_NOTE,
+                chartDateEpochDay = parsed.date.toEpochDay(),
+                stale = stale,
             )
         }
         BoxOfficeTab.WEEK -> {
-            val index = boxJsonArray("index/weekends.json") ?: return null
-            var latest: JSONObject? = null
-            for (i in 0 until index.length()) {
-                val o = index.optJSONObject(i) ?: continue
-                if (latest == null ||
-                    o.optString("e") > latest.optString("e")) latest = o
-            }
-            val key = latest?.optString("k").orEmpty()
-            if (key.isBlank()) return null
-            val obj = boxJsonObject("weekends/$key.json") ?: return null
-            val start = runCatching { LocalDate.parse(obj.optString("start")) }
-                .getOrNull()
-            val end = runCatching { LocalDate.parse(obj.optString("end")) }
-                .getOrNull()
+            val parsed = fetchTheNumbers("/weekend-box-office-chart") ?: return null
+            if (boxOfficeTooOld(tab, parsed.date, today)) return null
+            val stale = boxOfficeIsStale(tab, parsed.date, today)
+            val end = parsed.date.plusDays(2)
+            val currentWeekend = !today.isBefore(parsed.date) && !today.isAfter(end)
             BoxOfficeChart(
-                rows = enrichBoxRows(ctx, parseBoxRows(obj).take(20)),
-                periodLabel = "آخرین آخر هفته منتشرشده" +
-                    if (start != null && end != null)
-                        " • ${gregorianLabel(start)} تا ${gregorianLabel(end)}"
-                    else "",
+                rows = enrichBoxRows(ctx, parsed.rows.take(20)),
+                periodLabel = (when {
+                    currentWeekend -> "آخر هفته جاری"
+                    stale -> "داده تازه‌تر هنوز منتشر نشده است؛ آخرین آخر هفته"
+                    else -> "آخرین آخر هفته منتشرشده"
+                }) + " • ${gregorianLabel(parsed.date)} تا ${gregorianLabel(end)}",
                 scopeLabel = "فروش داخلی آمریکا و کانادا",
                 grossLabel = "فروش آخر هفته",
-                sourceNote = "منبع: Box Office History، از نسخه‌های بایگانی‌شده Box Office Mojo",
+                sourceNote = BOX_SOURCE_NOTE,
+                chartDateEpochDay = parsed.date.toEpochDay(),
+                stale = stale,
             )
         }
         BoxOfficeTab.MONTH -> {
-            val index = boxJsonArray("index/days.json") ?: return null
-            val dates = (0 until index.length())
-                .mapNotNull { index.optJSONObject(it)?.optString("d") }
-                .filter { it.isNotBlank() }.sorted()
-            val latest = dates.maxOrNull() ?: return null
-            val latestDate = runCatching { LocalDate.parse(latest) }.getOrNull()
-                ?: return null
-            fun aggregate(year: Int, month: Int): Pair<List<BoxOfficeRow>, Int> {
-                val monthDates = dates.filter {
-                    it.startsWith("%04d-%02d-".format(year, month))
-                }
-                val pool = Executors.newFixedThreadPool(8)
-                try {
-                    val charts = monthDates.map { d ->
-                        pool.submit<JSONObject?> { boxJsonObject("days/$d.json") }
-                    }.mapNotNull { runCatching { it.get() }.getOrNull() }
-                    val totals = linkedMapOf<String, Long>()
-                    val estimated = mutableSetOf<String>()
-                    charts.forEach { chartObj ->
-                        parseBoxRows(chartObj).forEach { row ->
-                            totals[row.title] = (totals[row.title] ?: 0L) + row.gross
-                            if (row.estimated) estimated += row.title
-                        }
+            val latest = fetchTheNumbers("/daily-box-office-chart") ?: return null
+            if (boxOfficeTooOld(tab, latest.date, today)) return null
+            val stale = boxOfficeIsStale(tab, latest.date, today)
+            val dates = (1..latest.date.dayOfMonth).map {
+                LocalDate.of(latest.date.year, latest.date.monthValue, it)
+            }
+            val pool = Executors.newFixedThreadPool(8)
+            val charts = try {
+                dates.map { date ->
+                    pool.submit<ParsedBoxChart?> {
+                        if (date == latest.date) latest else fetchTheNumbers(
+                            "/box-office-chart/daily/%04d/%02d/%02d".format(
+                                date.year, date.monthValue, date.dayOfMonth))
                     }
-                    val rows = totals.entries.sortedByDescending { it.value }
-                        .mapIndexed { i, (title, gross) ->
-                            BoxOfficeRow(i + 1, title, gross, null, false,
-                                estimated = title in estimated)
-                        }
-                    return rows to charts.size
-                } finally {
-                    pool.shutdown()
+                }.mapNotNull { runCatching { it.get() }.getOrNull() }
+                    .filter { it.date in dates }
+                    .distinctBy { it.date }
+            } finally {
+                pool.shutdown()
+            }
+            // رتبه ماه با چند روز گمشده قابل اعتماد نیست؛ در این حالت کش معتبر
+            // قبلی یا پیام خطا بهتر از رتبه‌بندی ناقص است.
+            val minimum = maxOf(1, (dates.size * 9 + 9) / 10)
+            if (charts.size < minimum) return null
+            val totals = linkedMapOf<String, Long>()
+            charts.forEach { chart ->
+                chart.rows.forEach { row ->
+                    totals[row.title] = (totals[row.title] ?: 0L) + row.gross
                 }
             }
-            val (current, dayCount) = aggregate(latestDate.year, latestDate.monthValue)
-            val prevDate = latestDate.minusMonths(1)
-            val (previous, _) = aggregate(prevDate.year, prevDate.monthValue)
-            val prevRanks = previous.associate { it.title to it.rank }
-            val rows = current.take(20).map { row ->
-                row.copy(
-                    lastRank = prevRanks[row.title],
-                    isNew = row.title !in prevRanks,
-                )
-            }
+            val rows = totals.entries.sortedByDescending { it.value }
+                .take(20).mapIndexed { i, (title, gross) ->
+                    BoxOfficeRow(i + 1, title, gross, null, false)
+                }
+            if (rows.isEmpty()) return null
+            val missing = dates.size - charts.size
             BoxOfficeChart(
                 rows = enrichBoxRows(ctx, rows),
-                periodLabel = "فروش ${gregorianMonthsFa[latestDate.monthValue - 1]} " +
-                    "${faNum(latestDate.year)} تا ${gregorianLabel(latestDate)}" +
-                    " • جمع ${faNum(dayCount)} جدول روزانه منتشرشده",
+                periodLabel = buildString {
+                    if (stale) append("داده تازه‌تر هنوز منتشر نشده است؛ ")
+                    append("فروش ${gregorianMonthsFa[latest.date.monthValue - 1]} ")
+                    append("${faNum(latest.date.year)} تا ")
+                    append(gregorianWeekdayLabel(latest.date))
+                    append(" • جمع ${faNum(charts.size)} جدول روزانه منتشرشده")
+                    if (missing > 0) append(" • ${faNum(missing)} روز گرفته نشد")
+                },
                 scopeLabel = "فروش داخلی آمریکا و کانادا",
-                grossLabel = "فروش ماه تا امروزِ جدول",
-                sourceNote = "جمع جدول‌های روزانه منتشرشده؛ منبع: Box Office History، از نسخه‌های بایگانی‌شده Box Office Mojo",
+                grossLabel = "فروش ماه تا آخرین جدول",
+                sourceNote = "جمع خودکار جدول‌های روزانه منتشرشده؛ $BOX_SOURCE_NOTE",
+                chartDateEpochDay = latest.date.toEpochDay(),
+                stale = stale,
             )
         }
         BoxOfficeTab.ALL_TIME -> {
@@ -899,16 +1239,54 @@ private fun loadBoxOffice(ctx: android.content.Context,
                     periodLabel = "پرفروش‌ترین فیلم‌های تاریخ بر اساس فروش جهانی ثبت‌شده",
                     scopeLabel = "فروش جهانی",
                     grossLabel = "فروش جهانی",
-                    sourceNote = "منبع فروش جهانی: TMDB",
+                    sourceNote = "منبع فروش جهانی: TMDB • خودکار هر ۲۴ ساعت بررسی می‌شود",
+                    chartDateEpochDay = today.toEpochDay(),
                 )
             } finally {
                 pool.shutdown()
             }
         }
     }
-    if (chart.rows.isEmpty()) return null
-    synchronized(boxChartCache) { boxChartCache[tab] = chart }
-    return chart
+}
+
+private fun loadBoxOffice(ctx: android.content.Context, tab: BoxOfficeTab,
+                          forceRefresh: Boolean = false,
+                          maxAgeMs: Long = BOX_CACHE_TTL_MS): BoxOfficeChart? {
+    val cached = loadBoxOfficeCache(ctx, tab)
+    val now = System.currentTimeMillis()
+    if (!forceRefresh && cached != null && now - cached.fetchedAtMs <= maxAgeMs) {
+        return cached.chart
+    }
+    val fresh = runCatching { fetchBoxOffice(ctx, tab) }.getOrNull()
+    if (fresh != null && fresh.rows.isNotEmpty()) {
+        saveBoxOfficeCache(ctx, tab, fresh)
+        return fresh
+    }
+    // کش قدیمی جلوی تلاش تازه را نمی‌گیرد: اول همیشه منبع بررسی شده است.
+    // فقط اگر شبکه/منبع جواب نداد، داده ذخیره‌شده با تاریخ خودش برمی‌گردد؛
+    // جدول خیلی قدیمی اصلاً به‌عنوان رتبه‌بندی نشان داده نمی‌شود.
+    if (cached != null && cached.chart.chartDateEpochDay > 0L) {
+        val chartDate = LocalDate.ofEpochDay(cached.chart.chartDateEpochDay)
+        if (!boxOfficeTooOld(tab, chartDate)) {
+            return cached.chart.copy(
+                stale = cached.chart.stale || boxOfficeIsStale(tab, chartDate),
+                fromCache = true,
+                sourceNote = cached.chart.sourceNote +
+                    " • تازه‌سازی خودکار این بار انجام نشد؛ این همان جدول ذخیره‌شده با تاریخ بالاست",
+            )
+        }
+    }
+    return null
+}
+
+/** تازه‌سازی دوره‌ای پس‌زمینه؛ از Worker شش‌ساعته صدا زده می‌شود. */
+fun refreshBoxOfficeAutomatically(ctx: android.content.Context) {
+    loadBoxOffice(ctx, BoxOfficeTab.TODAY, forceRefresh = true)
+    loadBoxOffice(ctx, BoxOfficeTab.WEEK, forceRefresh = true)
+    loadBoxOffice(ctx, BoxOfficeTab.MONTH,
+        maxAgeMs = BOX_BACKGROUND_MAX_AGE_MS)
+    loadBoxOffice(ctx, BoxOfficeTab.ALL_TIME,
+        maxAgeMs = BOX_ALL_TIME_MAX_AGE_MS)
 }
 
 private fun moneyLabel(gross: Long): String = when {
@@ -918,27 +1296,56 @@ private fun moneyLabel(gross: Long): String = when {
     else -> "$$gross"
 }
 
+/**
+ * وضعیت باکس‌آفیس بیرون از صفحه می‌ماند تا برگشت از جزئیات، همان تب و
+ * همان جای اسکرول و همان جدول را نشان دهد، نه شروع دوباره از آخر هفته.
+ */
+class BoxOfficeUiState {
+    var tab by mutableStateOf(BoxOfficeTab.WEEK)
+    var chart by mutableStateOf<BoxOfficeChart?>(null)
+    var chartTab by mutableStateOf<BoxOfficeTab?>(null)
+    var reloadTick by mutableIntStateOf(0)
+    val listState = LazyListState()
+    val tabScrollState = ScrollState(0)
+}
+
 @Composable
 fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                     openSmart: (Movie) -> Unit,
-                    openCalendar: () -> Unit) {
+                    openCalendar: () -> Unit,
+                    state: BoxOfficeUiState = remember { BoxOfficeUiState() }) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(BoxOfficeTab.WEEK) }
-    var chart by remember { mutableStateOf<BoxOfficeChart?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var reloadTick by remember { mutableIntStateOf(0) }
     var resolvingTitle by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(tab, reloadTick) {
+    // صفحه باز هم خودش هر ۳۰ دقیقه منبع را بررسی می‌کند؛ کاربر لازم نیست
+    // برنامه را ببندد، تب عوض کند یا دکمه‌ای بزند.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(BOX_CACHE_TTL_MS)
+            state.reloadTick++
+        }
+    }
+
+    LaunchedEffect(state.tab, state.reloadTick) {
+        val existing = state.chart
+        if (existing != null && state.chartTab == state.tab &&
+            System.currentTimeMillis() - existing.fetchedAtMs <= BOX_CACHE_TTL_MS) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
-        chart = null
+        if (state.chartTab != state.tab) state.chart = null
         try {
-            chart = withContext(Dispatchers.IO) { loadBoxOffice(ctx, tab) }
+            val loaded = withContext(Dispatchers.IO) { loadBoxOffice(ctx, state.tab) }
+            state.chart = loaded
+            state.chartTab = if (loaded != null) state.tab else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            chart = null
+            state.chart = null
+            state.chartTab = null
         } finally {
             loading = false
         }
@@ -971,7 +1378,8 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
     }
 
     LazyColumn(
-        Modifier.fillMaxSize(),
+        state = state.listState,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -980,17 +1388,17 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                 "تقویم پخش") { openCalendar() }
             Spacer(Modifier.height(18.dp))
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                Modifier.fillMaxWidth().horizontalScroll(state.tabScrollState),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BoxOfficeTab.values().forEach { t ->
-                    val isSelected = t == tab
+                    val isSelected = t == state.tab
                     Box(
                         Modifier.clip(RoundedCornerShape(50))
                             .background(if (isSelected) Red else Color(0xFF26262C))
                             .border(1.dp, if (isSelected) Red else FeatureBorder,
                                 RoundedCornerShape(50))
-                            .clickable { tab = t }
+                            .clickable { state.tab = t }
                             .padding(horizontal = 20.dp, vertical = 9.dp),
                     ) {
                         Text(t.label, color = Color.White, fontFamily = Vazir,
@@ -1003,24 +1411,32 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
             }
         }
-        val current = chart
+        val current = state.chart
         if (!loading && current == null) {
             item {
                 FeatureStateBox(
-                    "جدول باکس‌آفیس گرفته نشد؛ اینترنت را بررسی کن و دوباره تلاش کن.",
+                    "جدول تازه باکس‌آفیس گرفته نشد؛ اینترنت را بررسی کن و دوباره تلاش کن.",
                     "تلاش دوباره") {
-                    synchronized(boxChartCache) { boxChartCache.remove(tab) }
-                    reloadTick++
+                    clearBoxOfficeCache(ctx, state.tab)
+                    state.reloadTick++
                 }
             }
         }
         if (current != null) {
             item {
-                Text(current.periodLabel, color = FeatureMuted, fontFamily = Vazir,
-                    fontSize = 13.sp, lineHeight = 21.sp)
+                Text(current.periodLabel,
+                    color = if (current.stale) Color(0xFFFFC46B) else Color.White,
+                    fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp, lineHeight = 24.sp)
                 Text(current.scopeLabel, color = Color(0xFFFF6B74),
                     fontFamily = Vazir, fontWeight = FontWeight.Bold,
                     fontSize = 13.sp)
+                Text(
+                    if (current.fromCache)
+                        "از داده ذخیره‌شده • آخرین بررسی موفق ${faTime(current.fetchedAtMs)} به وقت تهران"
+                    else
+                        "به‌روزرسانی خودکار • آخرین بررسی ${faTime(current.fetchedAtMs)} به وقت تهران",
+                    color = FeatureMuted, fontFamily = Vazir, fontSize = 12.sp)
             }
             val hero = current.rows.firstOrNull()
             if (hero != null) {
