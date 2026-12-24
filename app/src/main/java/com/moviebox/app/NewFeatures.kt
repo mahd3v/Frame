@@ -359,26 +359,151 @@ private fun genreFa(genres: JSONArray?): String {
 private fun resolveTmdbMovie(ctx: android.content.Context, title: String,
                              year: Int, imdb: String, isTv: Boolean): Movie? {
     val key = Prefs.tmdbKey(ctx)
-    if (imdb.isNotBlank()) {
-        Api.tmdbFindByImdb(key, imdb, isTv)?.let { return it }
-    }
-    if (title.isBlank()) return null
-    val hits = Api.tmdbSearchAll(key, title).filter { it.isTv == isTv }
-    val wanted = Titles.norm(title)
-    val exact = hits.filter { m ->
-        Titles.normAliases(m).any { it == wanted } &&
-            (year <= 0 || m.year == 0 || kotlin.math.abs(m.year - year) <= 1)
-    }
-    return exact.maxByOrNull { it.popularity }
-        ?: hits.firstOrNull { m ->
-            Titles.normAliases(m).any { it == wanted }
+    // روی اینترنت ایران، TMDB باز نمی‌شود؛ تقویم نباید برای بازکردن عنوان
+    // منتظر آن بماند. کاتالوگ داخلی با IMDb/نام اصلی کار می‌کند.
+    if (!Api.iranMode) {
+        if (imdb.isNotBlank()) {
+            Api.tmdbFindByImdb(key, imdb, isTv)?.let { return it }
         }
+        if (title.isNotBlank()) {
+            val hits = Api.tmdbSearchAll(key, title).filter { it.isTv == isTv }
+            val wanted = Titles.norm(title)
+            val exact = hits.filter { m ->
+                Titles.normAliases(m).any { it == wanted } &&
+                    (year <= 0 || m.year == 0 || kotlin.math.abs(m.year - year) <= 1)
+            }
+            (exact.maxByOrNull { it.popularity }
+                ?: hits.firstOrNull { m ->
+                    Titles.normAliases(m).any { it == wanted }
+                })?.let { return it }
+        }
+    }
+    if (title.isNotBlank()) {
+        val wanted = Titles.norm(title)
+        Api.persianCatalogSearch(key, title)
+            .filter { it.isTv == isTv }
+            .firstOrNull { m ->
+                (imdb.isNotBlank() && m.imdb.equals(imdb, true)) ||
+                    Titles.normAliases(m).any { it == wanted }
+            }?.let { return it }
+    }
+    if (imdb.isNotBlank() && title.isNotBlank()) {
+        return Movie(
+            id = "imdb$imdb", title = title, year = year, rating = 0.0,
+            poster = "", backdrop = "", overview = "", genres = emptyList(),
+            imdb = imdb, runtime = 0, isTv = isTv, originalTitle = title)
+    }
+    return null
 }
 
 private val calendarCache = mutableMapOf<LocalDate, List<CalendarEntry>>()
 
+data class CalendarLoadResult(
+    val entries: List<CalendarEntry>,
+    val fromCache: Boolean = false,
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val partial: Boolean = false,
+)
+
+private fun calendarEntryToJson(e: CalendarEntry) = JSONObject().apply {
+    put("key", e.key); put("originalTitle", e.originalTitle)
+    put("season", e.season); put("episode", e.episode)
+    put("episodeName", e.episodeName); put("airMs", e.airMs)
+    put("hasExactTime", e.hasExactTime); put("runtimeMin", e.runtimeMin)
+    put("category", e.category.name); put("genreFa", e.genreFa)
+    put("poster", e.poster); put("imdb", e.imdb); put("year", e.year)
+    put("weight", e.weight)
+    put("seasonEpisodes", JSONObject().apply {
+        e.groupedSeasonEpisodes.forEach { (season, episodes) ->
+            put(season.toString(), JSONArray(episodes))
+        }
+    })
+    e.movie?.let { put("movie", boxMovieToJson(it)) }
+}
+
+private fun calendarEntryFromJson(o: JSONObject): CalendarEntry? {
+    val title = o.optString("originalTitle").trim()
+    val season = o.optInt("season"); val episode = o.optInt("episode")
+    if (title.isBlank() || season <= 0 || episode <= 0) return null
+    val grouped = mutableMapOf<Int, List<Int>>()
+    o.optJSONObject("seasonEpisodes")?.let { map ->
+        map.keys().forEach { key ->
+            val arr = map.optJSONArray(key)
+            if (arr != null) grouped[key.toIntOrNull() ?: season] =
+                (0 until arr.length()).map { arr.optInt(it) }.filter { it > 0 }
+        }
+    }
+    return CalendarEntry(
+        key = o.optString("key").ifBlank { "$title:$season:$episode" },
+        originalTitle = title, season = season, episode = episode,
+        episodeName = o.optString("episodeName"), airMs = o.optLong("airMs"),
+        hasExactTime = o.optBoolean("hasExactTime"),
+        runtimeMin = o.optInt("runtimeMin"),
+        category = runCatching {
+            CalendarCategory.valueOf(o.optString("category"))
+        }.getOrDefault(CalendarCategory.OTHER),
+        genreFa = o.optString("genreFa"), poster = o.optString("poster"),
+        imdb = o.optString("imdb"), year = o.optInt("year"),
+        weight = o.optInt("weight"), inList = false, hasRule = false,
+        movie = o.optJSONObject("movie")?.let { boxMovieFromJson(it) },
+        seasonEpisodes = grouped)
+}
+
+private fun saveCalendarCache(ctx: android.content.Context, date: LocalDate,
+                              entries: List<CalendarEntry>, fetchedAtMs: Long) {
+    if (entries.isEmpty()) return
+    runCatching {
+        val payload = JSONObject().apply {
+            put("fetchedAt", fetchedAtMs)
+            put("entries", JSONArray().apply {
+                entries.forEach { put(calendarEntryToJson(it)) }
+            })
+        }
+        ctx.getSharedPreferences("moviebox", 0).edit()
+            .putString("calendar_cache_v1_$date", payload.toString()).apply()
+    }
+}
+
+private fun readCalendarCache(ctx: android.content.Context,
+                              date: LocalDate): CalendarLoadResult? {
+    val raw = ctx.getSharedPreferences("moviebox", 0)
+        .getString("calendar_cache_v1_$date", null) ?: return null
+    val payload = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+    val arr = payload.optJSONArray("entries") ?: return null
+    val entries = (0 until arr.length()).mapNotNull {
+        arr.optJSONObject(it)?.let { o -> calendarEntryFromJson(o) }
+    }
+    if (entries.isEmpty()) return null
+    return CalendarLoadResult(
+        entries = entries, fromCache = true,
+        fetchedAtMs = payload.optLong("fetchedAt"))
+}
+
+/**
+ * مسیر اصلی تقویم از دامنه خود فریم است؛ گوشی روی اینترنت ایران مستقیم به
+ * دامنه خارجی برنامه پخش وصل نمی‌شود. پاسخ در لبه کش می‌شود و پوسترها هم
+ * از همان دامنه می‌آیند. نام هیچ منبعی در رابط کاربر نمی‌آید.
+ */
+private fun loadCalendarViaFrame(date: LocalDate): CalendarLoadResult? {
+    val body = featureGet("https://frameapp.cv/api/calendar?date=$date")
+        ?: return null
+    val payload = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    if (!payload.optBoolean("ok") || payload.optString("date") != date.toString()) {
+        return null
+    }
+    val arr = payload.optJSONArray("entries") ?: return null
+    val entries = (0 until arr.length()).mapNotNull {
+        arr.optJSONObject(it)?.let { o -> calendarEntryFromJson(o) }
+    }
+    return CalendarLoadResult(
+        entries = entries,
+        fetchedAtMs = payload.optLong("fetchedAt").takeIf { it > 0 }
+            ?: System.currentTimeMillis(),
+        partial = payload.optBoolean("partial"))
+}
+
 private fun loadCalendar(ctx: android.content.Context,
-                         date: LocalDate): List<CalendarEntry> {
+                         date: LocalDate): CalendarLoadResult {
     val tehran = ZoneId.of("Asia/Tehran")
     val favorites = Library.favorites(ctx)
     val rules = FavNotify.smartRules(ctx)
@@ -391,14 +516,31 @@ private fun loadCalendar(ctx: android.content.Context,
             Titles.normAliases(rule.movie).contains(Titles.norm(title))
     }
     // کش فقط داده پخش را نگه می‌دارد؛ وضعیت لیست و اعلان هر بار تازه می‌شود.
+    fun decorate(entries: List<CalendarEntry>): List<CalendarEntry> =
+        entries.map { entry ->
+            entry.copy(
+                inList = inList(entry.imdb, entry.originalTitle),
+                hasRule = hasRule(entry.imdb, entry.originalTitle))
+        }.let { groupCalendarEntries(it) }
+
     synchronized(calendarCache) {
         calendarCache[date]?.let { cached ->
-            return cached.map { entry ->
-                entry.copy(
-                    inList = inList(entry.imdb, entry.originalTitle),
-                    hasRule = hasRule(entry.imdb, entry.originalTitle))
-            }.let { groupCalendarEntries(it) }
+            return CalendarLoadResult(decorate(cached))
         }
+    }
+
+    // اول مسیر دامنه فریم (بدون VPN)، بعد کش ذخیره‌شده، و فقط اگر هیچ‌کدام
+    // نبود مسیر مستقیم قدیمی برای شبکه‌هایی که آن را باز می‌کنند.
+    loadCalendarViaFrame(date)?.let { remote ->
+        val grouped = groupCalendarEntries(remote.entries)
+        val enriched = enrichCalendar(ctx, grouped)
+        synchronized(calendarCache) { calendarCache[date] = enriched }
+        saveCalendarCache(ctx, date, enriched, remote.fetchedAtMs)
+        return remote.copy(entries = decorate(enriched))
+    }
+    readCalendarCache(ctx, date)?.let { cached ->
+        synchronized(calendarCache) { calendarCache[date] = cached.entries }
+        return cached.copy(entries = decorate(cached.entries))
     }
 
     data class JobSpec(val url: String, val countryHint: String)
@@ -511,7 +653,7 @@ private fun loadCalendar(ctx: android.content.Context,
     } finally {
         pool.shutdown()
     }
-    if (raw.isEmpty()) return emptyList()
+    if (raw.isEmpty()) return CalendarLoadResult(emptyList())
     val dedupedEpisodes = raw.groupBy { it.key }.values.map { group ->
         group.sortedWith(
             compareByDescending<CalendarEntry> { it.hasExactTime }
@@ -520,13 +662,23 @@ private fun loadCalendar(ctx: android.content.Context,
     }
     // انتشار هم‌زمان چند قسمت یک سریال فقط یک کارت می‌شود.
     val deduped = groupCalendarEntries(dedupedEpisodes)
-    // عنوان فارسی و پوستر TMDB برای مهم‌ترین‌ها؛ بقیه با نام اصلی می‌مانند
-    // و هنگام زدن روی ردیف تطبیق داده می‌شوند.
+    val enriched = enrichCalendar(ctx, deduped)
+    synchronized(calendarCache) { calendarCache[date] = enriched }
+    val fetchedAt = System.currentTimeMillis()
+    saveCalendarCache(ctx, date, enriched, fetchedAt)
+    return CalendarLoadResult(decorate(enriched), fetchedAtMs = fetchedAt)
+}
+
+private fun enrichCalendar(ctx: android.content.Context,
+                           deduped: List<CalendarEntry>): List<CalendarEntry> {
+    // روی اینترنت ایران غنی‌سازی TMDB انجام نمی‌شود؛ وگرنه تقویم آماده هم
+    // پشت تایم‌اوت‌های آن می‌ماند. نام اصلی و پوستر تقویم کافی است.
+    if (Api.iranMode) return deduped
     val enrichPool = Executors.newFixedThreadPool(6)
-    val enriched = try {
+    return try {
         val targets = deduped.take(60)
-        val futures = targets.map { entry ->
-            enrichPool.submit<CalendarEntry> {
+        val tasks = targets.map { entry ->
+            java.util.concurrent.Callable<CalendarEntry> {
                 val movie = runCatching {
                     resolveTmdbMovie(ctx, entry.originalTitle, entry.year,
                         entry.imdb, isTv = true)
@@ -534,15 +686,16 @@ private fun loadCalendar(ctx: android.content.Context,
                 if (movie == null) entry else entry.copy(movie = movie)
             }
         }
+        // سقف کلی غنی‌سازی: تقویم نباید برای عنوان فارسی معطل بماند.
+        val futures = enrichPool.invokeAll(tasks, 5, TimeUnit.SECONDS)
         val head = futures.mapIndexed { i, f ->
-            runCatching { f.get() }.getOrDefault(targets[i])
+            if (f.isCancelled) targets[i]
+            else runCatching { f.get() }.getOrDefault(targets[i])
         }
         head + deduped.drop(60)
     } finally {
-        enrichPool.shutdown()
+        enrichPool.shutdownNow()
     }
-    synchronized(calendarCache) { calendarCache[date] = enriched }
-    return enriched
 }
 
 /**
@@ -553,6 +706,7 @@ class CalendarUiState {
     var selected by mutableStateOf(LocalDate.now(ZoneId.of("Asia/Tehran")))
     var category by mutableStateOf(CalendarCategory.ALL)
     var entries by mutableStateOf<List<CalendarEntry>>(emptyList())
+    var notice by mutableStateOf<String?>(null)
     var reloadTick by mutableIntStateOf(0)
     var loadedDate: LocalDate? = null
     var loadedReloadTick: Int = -1
@@ -587,14 +741,23 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
             val loaded = withContext(Dispatchers.IO) {
                 loadCalendar(ctx, state.selected)
             }
-            state.entries = loaded
+            state.entries = loaded.entries
+            state.notice = when {
+                loaded.fromCache ->
+                    "اینترنت برای تازه‌سازی تقویم جواب نداد؛ برنامه ذخیره‌شده " +
+                        "ساعت ${faTime(loaded.fetchedAtMs)} نشان داده می‌شود."
+                loaded.partial ->
+                    "بخشی از برنامه پخش این روز گرفته نشد؛ کارت‌های موجود کامل‌اند."
+                else -> null
+            }
             state.loadedDate = state.selected
             state.loadedReloadTick = state.reloadTick
-            failed = loaded.isEmpty()
+            failed = loaded.entries.isEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             state.entries = emptyList()
+            state.notice = null
             failed = true
         } finally {
             loading = false
@@ -732,12 +895,24 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                 Spacer(Modifier.height(12.dp))
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
             }
+            state.notice?.let { notice ->
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF2A2118))
+                        .border(1.dp, Color(0xFF6B4A1F), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(notice, color = Color(0xFFFFC46B), fontFamily = Vazir,
+                        fontSize = 13.sp, lineHeight = 21.sp)
+                }
+            }
         }
         if (!loading && filtered.isEmpty()) {
             item {
                 FeatureStateBox(
                     if (failed)
-                        "برنامه پخش این روز گرفته نشد؛ اینترنت را بررسی کن و دوباره تلاش کن."
+                        "برنامه پخش این روز گرفته نشد. تقویم به VPN نیاز ندارد؛ " +
+                            "اینترنت گوشی را بررسی کن و دوباره تلاش کن."
                     else "برای این دسته در این روز قسمت تازه‌ای ثبت نشده است.",
                     "تلاش دوباره") {
                     synchronized(calendarCache) { calendarCache.remove(state.selected) }
