@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -69,6 +70,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 
 private fun Context.findActivity(): Activity? {
     var c: Context? = this
@@ -85,6 +88,36 @@ private fun fmtTime(ms: Long): String {
     val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
 }
+
+private data class SrtCue(val startMs: Long, val endMs: Long, val text: String)
+
+private fun parseSrt(file: File): List<SrtCue> = runCatching {
+    val bytes = file.readBytes()
+    val text = runCatching {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    }.getOrElse { String(bytes, Charset.forName("windows-1256")) }
+    fun stamp(v: String): Long {
+        val parts = v.trim().replace(',', '.').split(':', '.')
+        if (parts.size < 4) return 0L
+        return ((parts[0].toLongOrNull() ?: 0) * 3600 +
+            (parts[1].toLongOrNull() ?: 0) * 60 +
+            (parts[2].toLongOrNull() ?: 0)) * 1000 +
+            (parts[3].padEnd(3, '0').take(3).toLongOrNull() ?: 0)
+    }
+    text.replace("\r\n", "\n").replace('\r', '\n').split(Regex("\n\\s*\n"))
+        .mapNotNull { block ->
+            val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
+            val timing = lines.firstOrNull { it.contains("-->") } ?: return@mapNotNull null
+            val range = timing.split("-->")
+            if (range.size != 2) return@mapNotNull null
+            val cue = lines.dropWhile { !it.contains("-->") }.drop(1)
+                .joinToString("\n").replace(Regex("<[^>]+>"), "").trim()
+            if (cue.isBlank()) null else SrtCue(stamp(range[0]), stamp(range[1]), cue)
+        }
+}.getOrDefault(emptyList())
 
 private fun qualityRank(q: String): Int = when {
     q.contains("2160") || q.contains("4K", true) -> 7
@@ -157,9 +190,10 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     var bufferSpeed by remember { mutableLongStateOf(0L) } // بایت بر ثانیه تقریبی
     var scrubPos by remember { mutableStateOf<Long?>(null) }
     var speed by remember { mutableFloatStateOf(1f) }
-    var aspectIdx by remember { mutableIntStateOf(0) } // 0 fit, 1 fill, 2 crop/zoom
-    var subSize by remember { mutableFloatStateOf(20f) }
-    var subYellow by remember { mutableStateOf(false) }
+    var aspectIdx by remember { mutableIntStateOf(
+        (Prefs.get(ctx, "sub_aspect").toIntOrNull() ?: 0).coerceIn(0, 2)) }
+    // ۰ اصلی، ۱ تمام‌صفحه، ۲ کشیده
+    var subStyle by remember { mutableStateOf(loadSubtitleStyle(ctx)) }
     var tracksVersion by remember { mutableIntStateOf(0) }
     var subtitlesOffByUser by remember { mutableStateOf(false) }
     // راست؟، ثانیه، زمان نمایش — زمان باعث می‌شود هر دابل‌تپ یک رویداد تازه باشد
@@ -171,11 +205,23 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     // زیرنویس: متن cue فعلی برای رندر دستی تضمینی روی صفحه
     var cueText by remember { mutableStateOf("") }
     var externalSub by remember { mutableStateOf<File?>(req.subtitle) }
-    var osSubs by remember { mutableStateOf<List<Subtitle>>(emptyList()) }
-    var osLoading by remember { mutableStateOf(false) }
+    var externalSubLang by remember { mutableStateOf("fa") }
+    var externalSubId by remember { mutableStateOf("") }
+    var secondarySub by remember { mutableStateOf<File?>(null) }
+    var secondarySubId by remember { mutableStateOf("") }
+    var secondaryLabel by remember { mutableStateOf("") }
+    var secondaryCues by remember { mutableStateOf<List<SrtCue>>(emptyList()) }
+    var secondaryCueText by remember { mutableStateOf("") }
+    var secondaryVisible by remember { mutableStateOf(false) }
+    var smartSubs by remember { mutableStateOf<List<Subtitle>>(emptyList()) }
+    var smartLoading by remember { mutableStateOf(false) }
+    var smartLoaded by remember { mutableStateOf(false) }
+    var smartError by remember { mutableStateOf("") }
+    var manualSubs by remember { mutableStateOf<List<Subtitle>>(emptyList()) }
+    var manualLoading by remember { mutableStateOf(false) }
+    var manualError by remember { mutableStateOf("") }
     var osMsg by remember { mutableStateOf<String?>(null) }
-    var osLoaded by remember { mutableStateOf(false) }
-    var osDownloading by remember { mutableStateOf(false) }
+    var downloadingKey by remember { mutableStateOf<String?>(null) }
 
     // آمار تورنت
     var tProgress by remember { mutableFloatStateOf(0f) }
@@ -249,6 +295,112 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             .maxByOrNull { qualityRank(it.quality) }
             ?: untried.firstOrNull { it.isDirect }
             ?: untried.firstOrNull()
+    }
+
+    fun subtitleTitle(): String = listOf(req.movie.englishTitle, req.movie.originalTitle,
+        req.movie.title).firstOrNull { it.isNotBlank() } ?: req.movie.title
+
+    fun smartSubtitleInfo(): String {
+        val parts = mutableListOf<String>()
+        parts += subtitleTitle()
+        if (req.movie.year > 0) parts += req.movie.year.toString()
+        if (req.season > 0 && req.episode > 0) parts += "فصل ${req.season} قسمت ${req.episode}"
+        currentSource?.quality?.takeIf { it.isNotBlank() }?.let { parts += "کیفیت $it" }
+        currentSource?.encodeLabel?.takeIf { it.isNotBlank() }?.let { parts += it }
+        return "جست‌وجوی هوشمند بر اساس «" + parts.joinToString(" • ") +
+            "» در OpenSubtitles انجام می‌شود و نزدیک‌ترین نسخه‌ها اول می‌آیند."
+    }
+
+    fun loadSmartSubtitles(force: Boolean = false) {
+        if (smartLoading || (smartLoaded && !force)) return
+        smartLoading = true; smartError = ""
+        val src = currentSource
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                Api.smartSubtitles(req.movie, req.season, req.episode,
+                    src?.quality ?: "", src?.encodeLabel ?: "",
+                    src?.name?.ifBlank { src.url } ?: file?.name ?: "",
+                    Prefs.openSubtitlesKey(ctx))
+            }
+            smartLoading = false; smartLoaded = true
+            if (exited) return@launch
+            smartSubs = result.items
+            smartError = result.error
+        }
+    }
+
+    fun loadManualSubtitles(query: String, languages: String) {
+        if (manualLoading) return
+        manualLoading = true; manualError = ""
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                Api.manualSubtitles(query, languages, Prefs.openSubtitlesKey(ctx))
+            }
+            manualLoading = false
+            if (exited) return@launch
+            manualSubs = result.items
+            manualError = result.error
+        }
+    }
+
+    fun attachPrimarySubtitle(f: File, lang: String, id: String) {
+        externalSub = f; externalSubLang = lang.ifBlank { "fa" }; externalSubId = id
+        subtitlesOffByUser = false
+        val pl = playerRef ?: return
+        val pos = pl.currentPosition
+        val uri = currentSource?.url?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            ?: file?.let { Uri.fromFile(it) } ?: return
+        val item = MediaItem.Builder().setUri(uri)
+            .setSubtitleConfigurations(listOf(
+                MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
+                    .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                    .setLanguage(externalSubLang)
+                    .setLabel("زیرنویس دانلودشده")
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                    .setRoleFlags(C.ROLE_FLAG_SUBTITLE).build()))
+            .build()
+        pl.setMediaItem(item, pos)
+        pl.prepare(); pl.playWhenReady = true
+        pl.trackSelectionParameters = pl.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredTextLanguage(externalSubLang).build()
+    }
+
+    fun pickSubtitle(sub: Subtitle, secondary: Boolean) {
+        if (downloadingKey != null) return
+        val key = "${sub.id}:${if (secondary) "secondary" else "primary"}"
+        downloadingKey = key
+        osMsg = "در حال دانلود و وصل کردن زیرنویس…"
+        scope.launch {
+            val dir = File(ctx.filesDir, "subs")
+            val safeId = sub.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+                .ifBlank { sub.fileId.toString() }
+            val cached = File(dir, "sub-$safeId.srt")
+            val f = if (cached.exists() && cached.length() > 0) cached
+                else withContext(Dispatchers.IO) {
+                    Api.downloadSubtitle(Prefs.openSubtitlesKey(ctx), sub, dir)
+                }
+            downloadingKey = null
+            if (exited) return@launch
+            if (f == null) {
+                osMsg = "دانلود زیرنویس ناموفق بود؛ شاید سهمیه روزانه تمام شده باشد."
+                return@launch
+            }
+            if (secondary) {
+                val cues = withContext(Dispatchers.IO) { parseSrt(f) }
+                if (cues.isEmpty()) {
+                    osMsg = "این فایل زیرنویس خوانا نبود؛ یکی دیگر را انتخاب کن."
+                    return@launch
+                }
+                secondarySub = f; secondarySubId = sub.id
+                secondaryLabel = sub.release.ifBlank { sub.name }
+                secondaryCues = cues; secondaryVisible = true
+                osMsg = "زیرنویس دوم وصل شد."
+            } else {
+                attachPrimarySubtitle(f, sub.lang, sub.id)
+                osMsg = "زیرنویس اصلی وصل شد."
+            }
+        }
     }
 
     // تمام‌صفحه غوطه‌ور + افقی + روشن ماندن صفحه
@@ -398,13 +550,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
     }
     LaunchedEffect(sheet) {
-        if (sheet == Sheet.SUBTITLE && !osLoaded && !osLoading) {
-            osLoading = true
-            osSubs = withContext(Dispatchers.IO) {
-                Api.subtitles(req.movie.imdb, req.movie.title, Prefs.openSubtitlesKey(ctx))
-            }
-            osLoading = false; osLoaded = true
-        }
+        if (sheet == Sheet.SUBTITLE) loadSmartSubtitles()
     }
     LaunchedEffect(seekFlash?.third) {
         if (seekFlash != null) { delay(650); seekFlash = null }
@@ -452,7 +598,8 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                         builder.setSubtitleConfigurations(listOf(
                             MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(sub))
                                 .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                                .setLanguage("fa").setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .setLanguage(externalSubLang).setLabel("زیرنویس دانلودشده")
+                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                                 .setRoleFlags(C.ROLE_FLAG_SUBTITLE).build()))
                     }
                     setMediaItem(builder.build())
@@ -524,6 +671,17 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
     }
 
+    // همگام‌سازی زیرنویس دوم با موقعیت پلیر، جدا از حلقه آمار تا تأخیرش محسوس نباشد
+    LaunchedEffect(secondaryVisible, secondaryCues) {
+        if (!secondaryVisible) { secondaryCueText = ""; return@LaunchedEffect }
+        while (true) {
+            val pos = playerRef?.currentPosition ?: 0L
+            secondaryCueText = secondaryCues.firstOrNull {
+                pos in it.startMs..it.endMs
+            }?.text ?: ""
+            delay(100)
+        }
+    }
     // پایش وضعیت + تشخیص گیرکردن (stall) و سقوط به کیفیت پایین‌تر
     LaunchedEffect(player) {
         val pl = player ?: return@LaunchedEffect
@@ -624,18 +782,20 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             }, update = { view ->
                 if (view.player !== player) view.player = player
                 view.resizeMode = when (aspectIdx) {
-                    1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM // تمام‌صفحه
+                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL // کشیده
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT // اصلی
                 }
                 view.subtitleView?.visibility = android.view.View.GONE
                 view.subtitleView?.apply {
-                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subSize)
+                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subStyle.effectiveTextSize)
                     setStyle(CaptionStyleCompat(
-                        if (subYellow) android.graphics.Color.YELLOW else android.graphics.Color.WHITE,
+                        subStyle.textColor.toArgb(),
+                        if (subStyle.backgroundEnabled) subStyle.backgroundColor.toArgb()
+                            else android.graphics.Color.TRANSPARENT,
                         android.graphics.Color.TRANSPARENT,
-                        android.graphics.Color.TRANSPARENT,
-                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        if (subStyle.outline) CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            else CaptionStyleCompat.EDGE_TYPE_NONE,
                         android.graphics.Color.BLACK, null))
                     setBottomPaddingFraction(0.06f)
                 }
@@ -643,18 +803,31 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
 
             // زیرنویس: رندر دستی cueها با Compose — تضمینی روی صفحه می‌نشیند
             // (SubtitleView داخلی/جدا روی گوشی محمد cue انتخاب‌شده را نشان نمی‌داد)
+            // زیرنویس دوم از فایل SRT دانلودشده خوانده و با موقعیت پلیر همگام می‌شود.
+            val primaryTop = subStyle.positionMode == 2 || subStyle.positionMode == 3
+            val secondaryTop = subStyle.positionMode == 0 || subStyle.positionMode == 2
             if (cueText.isNotBlank() && !subtitlesOffByUser) {
-                Box(Modifier.fillMaxSize().padding(bottom = if (controlsVisible) 118.dp else 42.dp),
-                    contentAlignment = Alignment.BottomCenter) {
-                    Text(cueText,
-                        color = if (subYellow) Color.Yellow else Color.White,
-                        fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                        fontSize = subSize.sp, lineHeight = (subSize * 1.35f).sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 28.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 6.dp))
+                Box(Modifier.fillMaxSize().padding(
+                    start = 28.dp, end = 28.dp,
+                    top = (subStyle.topDistance + if (controlsVisible) 58f else 0f).dp,
+                    bottom = (subStyle.bottomDistance + if (controlsVisible) 86f else 0f).dp),
+                    contentAlignment = if (primaryTop) Alignment.TopCenter
+                        else Alignment.BottomCenter) {
+                    StyledSubtitleText(cueText, subStyle)
+                }
+            }
+            if (secondaryCueText.isNotBlank() && secondaryVisible) {
+                val sameSideOffset = if (primaryTop == secondaryTop &&
+                    cueText.isNotBlank() && !subtitlesOffByUser) 64f else 0f
+                Box(Modifier.fillMaxSize().padding(
+                    start = 28.dp, end = 28.dp,
+                    top = (subStyle.topDistance + sameSideOffset +
+                        if (controlsVisible) 58f else 0f).dp,
+                    bottom = (subStyle.bottomDistance + sameSideOffset +
+                        if (controlsVisible) 86f else 0f).dp),
+                    contentAlignment = if (secondaryTop) Alignment.TopCenter
+                        else Alignment.BottomCenter) {
+                    StyledSubtitleText(secondaryCueText, subStyle)
                 }
             }
 
@@ -996,12 +1169,13 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                         sheet = Sheet.SPEED
                                     }
                                     PlayerAction(Icons.Filled.AspectRatio,
-                                        listOf("جا شدن", "پر کردن", "برش")[aspectIdx]) {
+                                        listOf("اصلی", "تمام‌صفحه", "کشیده")[aspectIdx]) {
                                         aspectIdx = (aspectIdx + 1) % 3
+                                        Prefs.set(ctx, "sub_aspect", aspectIdx.toString())
                                         Toast.makeText(ctx,
-                                            listOf("نسبت تصویر: جا شدن در صفحه",
-                                                "نسبت تصویر: پر کردن صفحه",
-                                                "نسبت تصویر: برش و بزرگ‌نمایی")[aspectIdx],
+                                            listOf("نسبت تصویر: اصلی",
+                                                "نسبت تصویر: تمام‌صفحه",
+                                                "نسبت تصویر: کشیده")[aspectIdx],
                                             Toast.LENGTH_SHORT).show()
                                     }
                                     PlayerAction(Icons.Filled.PictureInPictureAlt, "شناور") {
@@ -1040,8 +1214,86 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             }
         }
 
-        // پنل‌های انتخاب (کیفیت/زیرنویس/صدا/سرعت)
-        if (sheet != Sheet.NONE && player != null && !locked) {
+        // پنل تنظیمات پلیر و زیرنویس (سه تب: زیرنویس/کادر و تصویر/جست‌وجوی زیرنویس)
+        if (sheet == Sheet.SUBTITLE && player != null && !locked) {
+            @Suppress("UNUSED_EXPRESSION") tracksVersion
+            val textGroups = player.currentTracks.groups
+                .filter { it.type == C.TRACK_TYPE_TEXT }
+            val trackOptions = buildList {
+                add(SubtitleTrackOption("خاموش",
+                    subtitlesOffByUser || textGroups.none { it.isSelected }) {
+                    subtitlesOffByUser = true
+                    secondaryVisible = false
+                    externalSubId = ""
+                    player.trackSelectionParameters =
+                        player.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                })
+                textGroups.forEach { group ->
+                    for (i in 0 until group.length) {
+                        val f = group.getTrackFormat(i)
+                        val langName = when {
+                            f.language?.startsWith("fa") == true -> "فارسی"
+                            f.language?.startsWith("en") == true -> "انگلیسی"
+                            f.language?.startsWith("ar") == true -> "عربی"
+                            else -> f.language ?: ""
+                        }
+                        val cleanLabel = (f.label ?: "")
+                            .replace(Regex("\\s*[•·-]\\s*(fa|en|ar)\\s*$",
+                                RegexOption.IGNORE_CASE), "").trim()
+                        val label = listOf(langName, cleanLabel)
+                            .filter { it.isNotBlank() }.distinct()
+                            .joinToString(" • ").ifBlank { "زیرنویس ${i + 1}" }
+                        add(SubtitleTrackOption(label, group.isTrackSelected(i)) {
+                            subtitlesOffByUser = false
+                            if (cleanLabel != "زیرنویس دانلودشده") externalSubId = ""
+                            player.trackSelectionParameters =
+                                player.trackSelectionParameters.buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(
+                                        TrackSelectionOverride(group.mediaTrackGroup, i))
+                                    .build()
+                        })
+                    }
+                }
+            }
+            SubtitleSettingsPanel(
+                style = subStyle,
+                onStyleChange = { subStyle = it; saveSubtitleStyle(ctx, it) },
+                aspectIdx = aspectIdx,
+                onAspectChange = {
+                    aspectIdx = it; Prefs.set(ctx, "sub_aspect", it.toString())
+                },
+                trackOptions = trackOptions,
+                secondaryLabel = secondaryLabel,
+                onClearSecondary = {
+                    secondarySub = null; secondarySubId = ""; secondaryLabel = ""
+                    secondaryCues = emptyList(); secondaryCueText = ""
+                    secondaryVisible = false
+                },
+                smartInfo = smartSubtitleInfo(),
+                smartResults = smartSubs,
+                smartLoading = smartLoading,
+                smartError = smartError,
+                onSmartSearch = { loadSmartSubtitles(force = true) },
+                manualInitialQuery = subtitleTitle() +
+                    if (req.season > 0 && req.episode > 0)
+                        " S%02dE%02d".format(req.season, req.episode) else "",
+                manualResults = manualSubs,
+                manualLoading = manualLoading,
+                manualError = manualError,
+                onManualSearch = { q, langs -> loadManualSubtitles(q, langs) },
+                selectedPrimaryId = externalSubId,
+                selectedSecondaryId = secondarySubId,
+                downloadingKey = downloadingKey,
+                message = osMsg,
+                onPickSubtitle = { sub, secondary -> pickSubtitle(sub, secondary) },
+                onClose = { sheet = Sheet.NONE },
+            )
+        }
+
+        // پنل‌های انتخاب (کیفیت/صدا/سرعت)
+        if (sheet != Sheet.NONE && sheet != Sheet.SUBTITLE && player != null && !locked) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
                 .clickable { sheet = Sheet.NONE })
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -1078,120 +1330,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             }
                         }
                     }
-                    Sheet.SUBTITLE -> {
-                        SheetTitle("زیرنویس")
-                        @Suppress("UNUSED_EXPRESSION") tracksVersion
-                        val textGroups = player.currentTracks.groups
-                            .filter { it.type == C.TRACK_TYPE_TEXT }
-                        SheetRow("خاموش", "", selected = textGroups.none { it.isSelected }) {
-                            subtitlesOffByUser = true
-                            player.trackSelectionParameters =
-                                player.trackSelectionParameters.buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                            sheet = Sheet.NONE
-                        }
-                        textGroups.forEach { group ->
-                            for (i in 0 until group.length) {
-                                val f = group.getTrackFormat(i)
-                                val langName = when {
-                                    f.language?.startsWith("fa") == true -> "فارسی"
-                                    f.language?.startsWith("en") == true -> "انگلیسی"
-                                    f.language?.startsWith("ar") == true -> "عربی"
-                                    else -> f.language ?: ""
-                                }
-                                val cleanLabel = (f.label ?: "")
-                                    .replace(Regex("\\s*[•·-]\\s*(fa|en|ar)\\s*$", RegexOption.IGNORE_CASE), "")
-                                    .trim()
-                                val label = listOf(langName, cleanLabel)
-                                    .filter { it.isNotBlank() }.distinct()
-                                    .joinToString(" • ").ifBlank { "زیرنویس ${i + 1}" }
-                                SheetRow(label, "",
-                                    selected = group.isTrackSelected(i)) {
-                                    subtitlesOffByUser = false
-                                    player.trackSelectionParameters =
-                                        player.trackSelectionParameters.buildUpon()
-                                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                            .setOverrideForType(
-                                                TrackSelectionOverride(group.mediaTrackGroup, i))
-                                            .build()
-                                    sheet = Sheet.NONE
-                                }
-                            }
-                        }
-                        if (textGroups.isEmpty())
-                            Text("ترک زیرنویس داخلی در این منبع نیست؛ از فهرست زیرنویس فارسی زیر یکی را وصل کن.",
-                                color = Color.Gray, fontFamily = Vazir, fontSize = 13.sp)
-                        Spacer(Modifier.height(18.dp))
-                        SheetTitle("زیرنویس فارسی (OpenSubtitles)")
-                        if (osLoading) Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(color = Red, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("در حال گرفتن فهرست زیرنویس…", color = Silver, fontFamily = Vazir)
-                        }
-                        osMsg?.let { Text(it, color = Color(0xFFFFC46B), fontFamily = Vazir) }
-                        if (!osLoading && osLoaded && osSubs.isEmpty())
-                            Text("زیرنویس فارسی پیدا نشد.", color = Color.Gray, fontFamily = Vazir)
-                        osSubs.forEach { sub ->
-                            SheetRow(
-                                title = (if (sub.lang == "fa") "فارسی" else "انگلیسی") + " • ${sub.downloads} دانلود",
-                                subtitle = sub.name,
-                                selected = externalSub?.name == "sub-${sub.id}.srt") {
-                                if (osDownloading) return@SheetRow
-                                osDownloading = true
-                                osMsg = "در حال دانلود و وصل کردن زیرنویس…"
-                                scope.launch {
-                                    val f = withContext(Dispatchers.IO) {
-                                        Api.downloadSubtitle(Prefs.openSubtitlesKey(ctx), sub,
-                                            File(ctx.filesDir, "subs"))
-                                    }
-                                    osDownloading = false
-                                    if (exited || playerRef !== player) return@launch
-                                    if (f == null) {
-                                        osMsg = "دانلود زیرنویس ناموفق بود؛ شاید سهمیه روزانه تمام شده باشد."
-                                    } else {
-                                        externalSub = f
-                                        subtitlesOffByUser = false
-                                        val pos = player.currentPosition
-                                        val uri = currentSource?.url?.takeIf { it.isNotBlank() }
-                                            ?.let { Uri.parse(it) } ?: file?.let { Uri.fromFile(it) }
-                                        if (uri != null) {
-                                            val item = MediaItem.Builder().setUri(uri)
-                                                .setSubtitleConfigurations(listOf(
-                                                    MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f))
-                                                        .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                                                        .setLanguage("fa")
-                                                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                                                        .setRoleFlags(C.ROLE_FLAG_SUBTITLE).build()))
-                                                .build()
-                                            player.setMediaItem(item, pos)
-                                            player.prepare(); player.playWhenReady = true
-                                        }
-                                        osMsg = "زیرنویس وصل شد."
-                                        sheet = Sheet.NONE
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        Text("اندازه زیرنویس: ${subSize.toInt()}", color = Color.White,
-                            fontFamily = Vazir, fontWeight = FontWeight.Bold)
-                        Slider(value = subSize, onValueChange = { subSize = it },
-                            valueRange = 14f..30f,
-                            colors = SliderDefaults.colors(thumbColor = Silver,
-                                activeTrackColor = Silver))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            FilterChip(selected = !subYellow, onClick = { subYellow = false },
-                                label = { Text("سفید", fontFamily = Vazir) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Silver,
-                                    selectedLabelColor = Color.Black, labelColor = Silver))
-                            FilterChip(selected = subYellow, onClick = { subYellow = true },
-                                label = { Text("زرد", fontFamily = Vazir) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Silver,
-                                    selectedLabelColor = Color.Black, labelColor = Silver))
-                        }
-                    }
+                    Sheet.SUBTITLE -> {}
                     Sheet.AUDIO -> {
                         SheetTitle("ترک صدا")
                         @Suppress("UNUSED_EXPRESSION") tracksVersion
