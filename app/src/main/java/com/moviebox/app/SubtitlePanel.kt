@@ -427,9 +427,8 @@ private fun SubtitleResultRow(
 }
 
 /**
- * پنل تنظیمات پلیر و زیرنویس، عین ویدیوی محمد:
- * راست «زیرنویس»، وسط «کادر و تصویر»، چپ «جست‌وجوی زیرنویس»
- * (به‌جای تب «کنترل‌ها»ی ویدیو، طبق دستور محمد).
+ * پنل تنظیمات پلیر و زیرنویس:
+ * «زیرنویس»، «تأخیر»، «کادر و تصویر» و «جست‌وجوی زیرنویس».
  */
 @Composable
 fun SubtitleSettingsPanel(
@@ -457,7 +456,7 @@ fun SubtitleSettingsPanel(
     onPickSubtitle: (Subtitle, Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) } // ۰ زیرنویس، ۱ کادر و تصویر، ۲ جست‌وجوی زیرنویس
+    var tab by remember { mutableIntStateOf(0) } // ۰ زیرنویس، ۱ تأخیر، ۲ کادر و تصویر، ۳ جست‌وجوی زیرنویس
     var searchMode by remember { mutableIntStateOf(0) } // ۰ هوشمند، ۱ دستی
     var manualQuery by remember(manualInitialQuery) { mutableStateOf(manualInitialQuery) }
     var manualLanguages by remember { mutableStateOf("fa,en") }
@@ -495,7 +494,8 @@ fun SubtitleSettingsPanel(
                     .border(1.dp, SubPanelBorder, RoundedCornerShape(14.dp)).padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                listOf("زیرنویس", "کادر و تصویر", "جست‌وجوی زیرنویس").forEachIndexed { index, label ->
+                listOf("زیرنویس", "تأخیر", "کادر و تصویر", "جست‌وجوی زیرنویس")
+                    .forEachIndexed { index, label ->
                     Box(
                         Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(11.dp))
                             .background(if (tab == index) SubRed else Color.Transparent)
@@ -513,6 +513,53 @@ fun SubtitleSettingsPanel(
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 when (tab) {
                     0 -> {
+                        SubtitlePreview(style)
+                        Spacer(Modifier.height(10.dp))
+                        SubSliderRow("اندازه متن", style.textSize, 12f..34f,
+                            style.textSize.toInt().toString()) {
+                            onStyleChange(style.copy(textSize = it))
+                        }
+                        SubSliderRow("مقیاس", style.scalePercent, 60f..160f,
+                            "${style.scalePercent.toInt()}%") {
+                            onStyleChange(style.copy(scalePercent = it))
+                        }
+                        SubColorRow("رنگ متن", SubtitleTextColors, style.textColorIndex) {
+                            onStyleChange(style.copy(textColorIndex = it))
+                        }
+                        BackgroundControls(style, onStyleChange)
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp)
+                            .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SubCheck("ضخیم (Bold)", style.bold) {
+                                onStyleChange(style.copy(bold = it)) }
+                            SubCheck("حاشیه دور متن", style.outline) {
+                                onStyleChange(style.copy(outline = it)) }
+                            SubCheck("سایه", style.shadow) {
+                                onStyleChange(style.copy(shadow = it)) }
+                            SubCheck("محو شدن نرم", style.softFade) {
+                                onStyleChange(style.copy(softFade = it)) }
+                        }
+                        SubSliderRow("ضخامت حاشیه", style.outlineWidth, 0f..6f,
+                            "%.1fpx".format(style.outlineWidth)) {
+                            onStyleChange(style.copy(outlineWidth = it))
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                onStyleChange(SubtitleStyle())
+                                onAspectChange(0)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent, contentColor = SubRed),
+                            border = BorderStroke(1.dp, SubRed),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("بازگشت تنظیمات پیش‌فرض", fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
+                    1 -> {
                         Text("هماهنگی زیرنویس و صدا", color = Color.White,
                             fontFamily = Vazir, fontWeight = FontWeight.Bold,
                             fontSize = 18.sp)
@@ -562,54 +609,8 @@ fun SubtitleSettingsPanel(
                                     fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
                         }
-                        Spacer(Modifier.height(18.dp))
-                        SubtitlePreview(style)
-                        Spacer(Modifier.height(10.dp))
-                        SubSliderRow("اندازه متن", style.textSize, 12f..34f,
-                            style.textSize.toInt().toString()) {
-                            onStyleChange(style.copy(textSize = it))
-                        }
-                        SubSliderRow("مقیاس", style.scalePercent, 60f..160f,
-                            "${style.scalePercent.toInt()}%") {
-                            onStyleChange(style.copy(scalePercent = it))
-                        }
-                        SubColorRow("رنگ متن", SubtitleTextColors, style.textColorIndex) {
-                            onStyleChange(style.copy(textColorIndex = it))
-                        }
-                        BackgroundControls(style, onStyleChange)
-                        Row(Modifier.fillMaxWidth().padding(top = 10.dp)
-                            .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            SubCheck("ضخیم (Bold)", style.bold) {
-                                onStyleChange(style.copy(bold = it)) }
-                            SubCheck("حاشیه دور متن", style.outline) {
-                                onStyleChange(style.copy(outline = it)) }
-                            SubCheck("سایه", style.shadow) {
-                                onStyleChange(style.copy(shadow = it)) }
-                            SubCheck("محو شدن نرم", style.softFade) {
-                                onStyleChange(style.copy(softFade = it)) }
-                        }
-                        SubSliderRow("ضخامت حاشیه", style.outlineWidth, 0f..6f,
-                            "%.1fpx".format(style.outlineWidth)) {
-                            onStyleChange(style.copy(outlineWidth = it))
-                        }
-                        Spacer(Modifier.height(14.dp))
-                        Button(
-                            onClick = {
-                                onStyleChange(SubtitleStyle())
-                                onAspectChange(0)
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Transparent, contentColor = SubRed),
-                            border = BorderStroke(1.dp, SubRed),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Text("بازگشت تنظیمات پیش‌فرض", fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
                     }
-                    1 -> {
+                    2 -> {
                         SubtitlePreview(style, compact = true)
                         Text("مکان نمایش زیرنویس (تکی / دوتایی)", color = Color.White,
                             fontFamily = Vazir, fontSize = 15.sp,
