@@ -234,24 +234,40 @@ fun popDetailOrigin(stack: List<Screen>): Pair<Screen?, List<Screen>> =
 
 @Composable
 fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
-             alignment: Alignment = Alignment.Center) {
+             alignment: Alignment = Alignment.Center,
+             fallbackUrl: String = "", secondFallbackUrl: String = "") {
     val ctx = LocalContext.current
-    // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه
-    var bmp by remember(url) { mutableStateOf(ImageCache.peek(url)) }
-    LaunchedEffect(url) {
-        if (bmp == null && url.isNotBlank()) {
-            bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, url) }
+    val candidates = listOf(url, fallbackUrl, secondFallbackUrl)
+        .filter { it.isNotBlank() }.distinct()
+    // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه.
+    // اگر مسیر اصلی پوستر شکست خورد، پشتیبان همان کارت امتحان می‌شود تا
+    // قاب خالی نماند.
+    var bmp by remember(candidates) {
+        mutableStateOf(candidates.firstNotNullOfOrNull { ImageCache.peek(it) })
+    }
+    LaunchedEffect(candidates) {
+        if (bmp == null) {
+            for (candidate in candidates) {
+                bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, candidate) }
+                if (bmp != null) break
+            }
         }
     }
     val b = bmp
     if (b != null) Image(b.asImageBitmap(), null, modifier,
         contentScale = ContentScale.Crop, alignment = alignment)
-    else Box(modifier.background(Card), contentAlignment = Alignment.Center) {
-        if (fallbackText.isNotBlank())
-            Text(fallbackText, color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 24.sp)
-        else
-            Icon(Icons.Filled.Movie, null, tint = Color.DarkGray, modifier = Modifier.size(36.dp))
+    else Box(
+        modifier.background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(
+                listOf(Color(0xFF3A1116), Color(0xFF17171B)))),
+        contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.Movie, null, tint = Color(0xFFE50914),
+                modifier = Modifier.size(30.dp))
+            if (fallbackText.isNotBlank())
+                Text(fallbackText, color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        }
     }
 }
 

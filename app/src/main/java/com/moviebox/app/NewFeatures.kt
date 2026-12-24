@@ -201,6 +201,7 @@ data class CalendarEntry(
     val category: CalendarCategory,
     val genreFa: String,
     val poster: String,
+    val posterFallback: String = "",
     val imdb: String,
     val year: Int,
     val weight: Int,
@@ -317,6 +318,9 @@ fun groupCalendarEntries(entries: List<CalendarEntry>): List<CalendarEntry> {
             category = sorted.minBy { categoryPriority(it.category) }.category,
             genreFa = sorted.firstOrNull { it.genreFa.isNotBlank() }?.genreFa.orEmpty(),
             poster = sorted.firstOrNull { it.poster.isNotBlank() }?.poster.orEmpty(),
+            posterFallback = sorted.firstOrNull {
+                it.posterFallback.isNotBlank()
+            }?.posterFallback.orEmpty(),
             imdb = sorted.firstOrNull { it.imdb.isNotBlank() }?.imdb.orEmpty(),
             year = sorted.firstOrNull { it.year > 0 }?.year ?: 0,
             weight = sorted.maxOf { it.weight },
@@ -405,13 +409,40 @@ data class CalendarLoadResult(
     val partial: Boolean = false,
 )
 
+/**
+ * پوستر تقویم همیشه از دامنه فریم و با مسیر تمیز می‌آید. کش‌های beta.24
+ * که URL قدیمی queryدار یا مستقیم دارند هم همین‌جا به مسیر تازه تبدیل
+ * می‌شوند تا بعد از آپدیت، بدون پاک‌کردن داده، عکس‌ها برگردند.
+ */
+private fun calendarPosterUrl(raw: String): String {
+    val value = raw.trim()
+    if (value.isBlank()) return ""
+    if (value.startsWith("https://frameapp.cv/api/calendar-image/")) return value
+    val decoded = runCatching {
+        java.net.URLDecoder.decode(value, "UTF-8")
+    }.getOrDefault(value)
+    val match = Regex(
+        """static\.tvmaze\.com/uploads/images/(original_untouched|medium_portrait)/(\d+)/(\d+\.(?:jpg|jpeg|png|webp))""",
+        RegexOption.IGNORE_CASE).find(decoded) ?: return value
+    return "https://frameapp.cv/api/calendar-image/" +
+        "${match.groupValues[1]}/${match.groupValues[2]}/${match.groupValues[3]}"
+}
+
+private fun calendarPosterFallback(raw: String): String {
+    val primary = calendarPosterUrl(raw)
+    return if (primary.contains("/original_untouched/")) {
+        primary.replace("/original_untouched/", "/medium_portrait/")
+    } else ""
+}
+
 private fun calendarEntryToJson(e: CalendarEntry) = JSONObject().apply {
     put("key", e.key); put("originalTitle", e.originalTitle)
     put("season", e.season); put("episode", e.episode)
     put("episodeName", e.episodeName); put("airMs", e.airMs)
     put("hasExactTime", e.hasExactTime); put("runtimeMin", e.runtimeMin)
     put("category", e.category.name); put("genreFa", e.genreFa)
-    put("poster", e.poster); put("imdb", e.imdb); put("year", e.year)
+    put("poster", e.poster); put("posterFallback", e.posterFallback)
+    put("imdb", e.imdb); put("year", e.year)
     put("weight", e.weight)
     put("seasonEpisodes", JSONObject().apply {
         e.groupedSeasonEpisodes.forEach { (season, episodes) ->
@@ -442,7 +473,10 @@ private fun calendarEntryFromJson(o: JSONObject): CalendarEntry? {
         category = runCatching {
             CalendarCategory.valueOf(o.optString("category"))
         }.getOrDefault(CalendarCategory.OTHER),
-        genreFa = o.optString("genreFa"), poster = o.optString("poster"),
+        genreFa = o.optString("genreFa"),
+        poster = calendarPosterUrl(o.optString("poster")),
+        posterFallback = calendarPosterUrl(o.optString("posterFallback"))
+            .ifBlank { calendarPosterFallback(o.optString("poster")) },
         imdb = o.optString("imdb"), year = o.optInt("year"),
         weight = o.optInt("weight"), inList = false, hasRule = false,
         movie = o.optJSONObject("movie")?.let { boxMovieFromJson(it) },
@@ -622,11 +656,15 @@ private fun loadCalendar(ctx: android.content.Context,
                     }
                     val imdb = show.optJSONObject("externals")
                         ?.optString("imdb").orEmpty()
-                    val poster = show.optJSONObject("image")
+                    val rawPoster = show.optJSONObject("image")
                         ?.optString("original").orEmpty()
                         .ifBlank {
                             show.optJSONObject("image")?.optString("medium").orEmpty()
                         }
+                    val poster = calendarPosterUrl(rawPoster)
+                    val posterFallback = calendarPosterUrl(
+                        show.optJSONObject("image")?.optString("medium").orEmpty())
+                        .ifBlank { calendarPosterFallback(rawPoster) }
                     val year = show.optString("premiered").take(4).toIntOrNull() ?: 0
                     val runtime = ep.optInt("runtime").takeIf { it > 0 }
                         ?: show.optInt("averageRuntime").takeIf { it > 0 }
@@ -641,7 +679,8 @@ private fun loadCalendar(ctx: android.content.Context,
                         runtimeMin = runtime,
                         category = category,
                         genreFa = genreFa(genres),
-                        poster = poster, imdb = imdb, year = year,
+                        poster = poster, posterFallback = posterFallback,
+                        imdb = imdb, year = year,
                         weight = show.optInt("weight"),
                         inList = inList(imdb, title),
                         hasRule = hasRule(imdb, title),
@@ -935,7 +974,9 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                     ?: entry.poster,
                     Modifier.width(82.dp).height(104.dp)
                         .clip(RoundedCornerShape(14.dp)),
-                    entry.originalTitle.take(1))
+                    entry.originalTitle.take(1),
+                    fallbackUrl = entry.poster.ifBlank { entry.posterFallback },
+                    secondFallbackUrl = entry.posterFallback)
                 Spacer(Modifier.width(13.dp))
                 Column(Modifier.weight(1f)) {
                     Text(title, color = Color.White, fontFamily = Vazir,
