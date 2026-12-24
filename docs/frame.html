@@ -145,7 +145,6 @@ function apply(kind,rel){
   document.querySelectorAll('[data-dltext="'+kind+'"]').forEach(e=>e.textContent=e.dataset.dltext.replace('{v}',ver));
 }
 latest('mahd3v/Frame',false).then(r=>apply('phone',r)).catch(()=>{});
-latest('mahd3v/Frame',true).then(r=>apply('beta',r)).catch(()=>{});
 latest('mahd3v/FrameTV',false).then(r=>apply('tv',r)).catch(()=>{});
 })();
 </script></body></html>
