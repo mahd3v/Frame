@@ -1013,4 +1013,3 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
     }
 }
 
-// ---------------- باکس‌آفیس ----------------
