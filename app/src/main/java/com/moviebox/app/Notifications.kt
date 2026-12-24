@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -27,6 +28,22 @@ data class FrameNotification(
     val id: Long, val title: String, val body: String, val ts: Long,
     val movie: Movie?, val read: Boolean,
 )
+
+/** قانون اعلان هوشمند یک عنوان؛ روی گوشی ذخیره می‌شود و ورود لازم ندارد. */
+data class SmartRule(
+    val key: String,
+    val movie: Movie,
+    val newEpisode: Boolean = true,
+    val goodQuality: Boolean = true,
+    val persianDub: Boolean = false,
+    val persianSubtitle: Boolean = true,
+    val minQuality: Int = 1080,
+    val seasonHint: Int = 0,
+    val episodeHint: Int = 0,
+) {
+    val anyEnabled: Boolean
+        get() = newEpisode || goodQuality || persianDub || persianSubtitle
+}
 
 /**
  * اعلان علاقه‌مندی‌ها: هر ۶ ساعت (WorkManager) علاقه‌مندی‌ها چک می‌شوند؛
@@ -206,6 +223,271 @@ object FavNotify {
     private fun qualityLabel(rank: Int) =
         listOf("", "480p", "720p", "1080p", "1440p", "4K").getOrElse(rank) { "" }
 
+    // ---------- اعلان هوشمند هر عنوان ----------
+    fun smartKey(movie: Movie): String = when {
+        movie.imdb.isNotBlank() -> "imdb:" + movie.imdb.lowercase()
+        movie.id.isNotBlank() -> (if (movie.isTv) "tv:" else "movie:") + movie.id
+        else -> (if (movie.isTv) "tvtitle:" else "movietitle:") +
+            Titles.norm(movie.englishTitle.ifBlank { movie.originalTitle }
+                .ifBlank { movie.title }) + ":" + movie.year
+    }
+
+    private fun sameSmartTitle(a: Movie, b: Movie): Boolean {
+        if (a.isTv != b.isTv) return false
+        if (a.imdb.isNotBlank() && b.imdb.isNotBlank())
+            return a.imdb.equals(b.imdb, true)
+        if (a.id.isNotBlank() && a.id == b.id) return true
+        val an = Titles.normAliases(a).toSet()
+        val bn = Titles.normAliases(b).toSet()
+        return an.intersect(bn).isNotEmpty() &&
+            (a.year == 0 || b.year == 0 || a.year == b.year)
+    }
+
+    private fun movieToJson(m: Movie) = JSONObject().apply {
+        put("id", m.id); put("title", m.title); put("year", m.year)
+        put("rating", if (m.rating.isFinite()) m.rating else 0.0)
+        put("poster", m.poster); put("backdrop", m.backdrop)
+        put("overview", m.overview); put("genres", JSONArray(m.genres))
+        put("imdb", m.imdb); put("runtime", m.runtime); put("isTv", m.isTv)
+        put("trailer", m.trailer)
+        put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
+        put("originalTitle", m.originalTitle); put("englishTitle", m.englishTitle)
+        put("genreIds", JSONArray(m.genreIds))
+        put("originalLanguage", m.originalLanguage)
+    }
+
+    private fun movieFromJson(m: JSONObject) = Movie(
+        m.optString("id"), m.optString("title"), m.optInt("year"),
+        m.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+        m.optString("poster"), m.optString("backdrop"), m.optString("overview"),
+        m.optJSONArray("genres")?.let { a ->
+            (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+        m.optString("imdb"), m.optInt("runtime"),
+        isTv = m.optBoolean("isTv"), trailer = m.optString("trailer"),
+        popularity = m.optDouble("popularity").takeIf { it.isFinite() } ?: 0.0,
+        originalTitle = m.optString("originalTitle"),
+        englishTitle = m.optString("englishTitle"),
+        genreIds = m.optJSONArray("genreIds")?.let { a ->
+            (0 until a.length()).map { a.optInt(it) } } ?: emptyList(),
+        originalLanguage = m.optString("originalLanguage"))
+
+    @Synchronized
+    fun smartRules(c: Context): List<SmartRule> {
+        val a = runCatching { JSONArray(prefs(c).getString("smart_rules", "[]")) }
+            .getOrDefault(JSONArray())
+        return (0 until a.length()).mapNotNull { i ->
+            val j = a.optJSONObject(i) ?: return@mapNotNull null
+            val movie = j.optJSONObject("movie")?.let(::movieFromJson)
+                ?: return@mapNotNull null
+            SmartRule(
+                key = j.optString("key").ifBlank { smartKey(movie) },
+                movie = movie,
+                newEpisode = j.optBoolean("newEpisode", true),
+                goodQuality = j.optBoolean("goodQuality", true),
+                persianDub = j.optBoolean("persianDub", false),
+                persianSubtitle = j.optBoolean("persianSubtitle", true),
+                minQuality = j.optInt("minQuality", 1080),
+                seasonHint = j.optInt("seasonHint"),
+                episodeHint = j.optInt("episodeHint"),
+            )
+        }
+    }
+
+    fun smartRuleFor(c: Context, movie: Movie): SmartRule? =
+        smartRules(c).firstOrNull { sameSmartTitle(it.movie, movie) }
+
+    @Synchronized
+    private fun writeSmartRules(c: Context, rules: List<SmartRule>) {
+        val arr = JSONArray()
+        rules.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("key", r.key); put("movie", movieToJson(r.movie))
+                put("newEpisode", r.newEpisode); put("goodQuality", r.goodQuality)
+                put("persianDub", r.persianDub)
+                put("persianSubtitle", r.persianSubtitle)
+                put("minQuality", r.minQuality)
+                put("seasonHint", r.seasonHint); put("episodeHint", r.episodeHint)
+            })
+        }
+        prefs(c).edit().putString("smart_rules", arr.toString()).apply()
+    }
+
+    /** ذخیره قانون؛ همه سوییچ‌ها خاموش یعنی حذف قانون. */
+    @Synchronized
+    fun saveSmartRule(c: Context, rule: SmartRule) {
+        val cur = smartRules(c).filterNot {
+            it.key == rule.key || sameSmartTitle(it.movie, rule.movie)
+        }.toMutableList()
+        if (rule.anyEnabled) cur.add(0, rule)
+        writeSmartRules(c, cur)
+        if (!rule.anyEnabled) {
+            val state = runCatching {
+                JSONObject(prefs(c).getString("smart_state", "{}"))
+            }.getOrDefault(JSONObject())
+            state.remove(rule.key)
+            prefs(c).edit().putString("smart_state", state.toString()).apply()
+        }
+        schedule(c)
+        runCatching {
+            val req = OneTimeWorkRequestBuilder<FavCheckWorker>()
+                .setConstraints(Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(c).enqueue(req)
+        }
+    }
+
+    private data class SmartObservation(
+        val detail: Movie,
+        val season: Int,
+        val episode: Int,
+        val sourcesObserved: Boolean,
+        val goodRank: Int,
+        val dubSeen: Boolean,
+        val hardsubSeen: Boolean,
+        val separateSubtitleSeen: Boolean?,
+    )
+
+    private fun observeSmartRule(c: Context, rule: SmartRule): SmartObservation {
+        val key = Prefs.tmdbKey(c)
+        val detail = runCatching {
+            if (rule.movie.isTv) Api.tmdbTvDetail(key, rule.movie).first
+            else Api.tmdbDetail(key, rule.movie)
+        }.getOrDefault(rule.movie)
+        var season = rule.seasonHint
+        var episode = rule.episodeHint
+        if (detail.isTv) {
+            val last = runCatching { Api.tmdbLastEpisode(key, detail) }.getOrNull()
+            if (last != null) { season = last.first; episode = last.second }
+        }
+        val sources = runCatching {
+            if (detail.isTv) {
+                if (season > 0 && episode > 0)
+                    Api.episodeSources(detail, season, episode,
+                        Prefs.torrentEnabled(c), deadlineMs = 30_000L)
+                else emptyList()
+            } else {
+                val direct = CCloud.movieSources(detail)
+                val built = if (detail.imdb.isNotBlank())
+                    Api.builtInStreams(detail.imdb, false,
+                        includeTorrent = Prefs.torrentEnabled(c)) else emptyList()
+                Api.cleanSources(direct + built)
+            }
+        }.getOrDefault(emptyList())
+        val goodRank = sources.filter { !Api.isWarningEncode(it) }
+            .maxOfOrNull { Api.qualityNumber(it) } ?: 0
+        val hardsub = sources.any { Api.isPersianHardsub(it) }
+        var separate: Boolean? = null
+        if (rule.persianSubtitle && !hardsub) {
+            val subResult = runCatching {
+                Api.smartSubtitles(detail, season, episode, "", "", "",
+                    Prefs.openSubtitlesKey(c))
+            }.getOrNull()
+            if (subResult != null && subResult.error.isBlank())
+                separate = subResult.items.any { it.lang == "fa" }
+        }
+        return SmartObservation(
+            detail = detail, season = season, episode = episode,
+            sourcesObserved = sources.isNotEmpty(),
+            goodRank = goodRank,
+            dubSeen = sources.any { Api.isPersianDub(it) },
+            hardsubSeen = hardsub,
+            separateSubtitleSeen = separate,
+        )
+    }
+
+    /**
+     * ذخیره با خط مبنای همان لحظه (روی نخ پس‌زمینه صدا زده شود):
+     * چیزی که همین حالا هست اعلان نمی‌سازد؛ فقط تغییر بعدی خبر می‌شود.
+     */
+    fun saveSmartRuleWithBaseline(c: Context, rule: SmartRule) {
+        if (rule.anyEnabled) {
+            val obs = runCatching { observeSmartRule(c, rule) }.getOrNull()
+            if (obs != null && (obs.sourcesObserved || obs.season > 0 || !rule.movie.isTv)) {
+                val state = runCatching {
+                    JSONObject(prefs(c).getString("smart_state", "{}"))
+                }.getOrDefault(JSONObject())
+                val prev = state.optJSONObject(rule.key)
+                // اگر قبلاً خط مبنا بوده، تغییر سوییچ‌ها نباید آن را از نو بسازد
+                if (prev == null) {
+                    state.put(rule.key, JSONObject().apply {
+                        put("season", obs.season); put("episode", obs.episode)
+                        put("goodRank", obs.goodRank)
+                        put("dub", obs.dubSeen)
+                        put("subtitle", obs.hardsubSeen ||
+                            (obs.separateSubtitleSeen == true))
+                    })
+                    prefs(c).edit().putString("smart_state", state.toString()).apply()
+                }
+            }
+        }
+        saveSmartRule(c, rule)
+    }
+
+    private fun checkSmartRules(c: Context) {
+        val rules = smartRules(c).take(20)
+        if (rules.isEmpty()) return
+        val state = runCatching { JSONObject(prefs(c).getString("smart_state", "{}")) }
+            .getOrDefault(JSONObject())
+        val liveKeys = rules.map { it.key }.toSet()
+        state.keys().asSequence().filter { it !in liveKeys }.toList()
+            .forEach { state.remove(it) }
+        for (rule in rules) {
+            try {
+                val obs = observeSmartRule(c, rule)
+                val prev = state.optJSONObject(rule.key)
+                val first = prev == null
+                val prevSeason = prev?.optInt("season", 0) ?: 0
+                val prevEpisode = prev?.optInt("episode", 0) ?: 0
+                val prevGood = prev?.optInt("goodRank", 0) ?: 0
+                val prevDub = prev?.optBoolean("dub", false) ?: false
+                val prevSub = prev?.optBoolean("subtitle", false) ?: false
+                val subtitleSeen = obs.hardsubSeen ||
+                    (obs.separateSubtitleSeen == true)
+                val events = mutableListOf<String>()
+                if (!first) {
+                    if (rule.newEpisode && obs.detail.isTv &&
+                        isNewEpisode(prevSeason, prevEpisode, obs.season, obs.episode))
+                        events += "فصل ${obs.season} قسمت ${obs.episode} منتشر شد"
+                    if (rule.goodQuality && obs.sourcesObserved &&
+                        obs.goodRank >= rule.minQuality.coerceAtLeast(1) &&
+                        (prevGood < rule.minQuality || obs.goodRank > prevGood))
+                        events += "کیفیت خوب ${obs.goodRank}p رسید"
+                    if (rule.persianDub && obs.sourcesObserved && obs.dubSeen && !prevDub)
+                        events += "دوبله فارسی آمد"
+                    if (rule.persianSubtitle && subtitleSeen && !prevSub)
+                        events += if (obs.hardsubSeen) "زیرنویس فارسی چسبیده آمد"
+                            else "زیرنویس فارسی جدا آمد"
+                }
+                if (events.isNotEmpty()) {
+                    push(c, "اعلان هوشمند ${obs.detail.title}",
+                        events.joinToString("؛ ") + ". برای پخش بزن.",
+                        obs.detail)
+                }
+                val observedSomething = obs.sourcesObserved || obs.season > 0 ||
+                    !obs.detail.isTv
+                if (!first || observedSomething) {
+                    state.put(rule.key, JSONObject().apply {
+                        put("season", if (obs.season > 0) obs.season else prevSeason)
+                        put("episode", if (obs.episode > 0) obs.episode else prevEpisode)
+                        put("goodRank", if (obs.sourcesObserved) obs.goodRank else prevGood)
+                        put("dub", if (obs.sourcesObserved) obs.dubSeen else prevDub)
+                        put("subtitle", when {
+                            obs.hardsubSeen -> true
+                            obs.separateSubtitleSeen != null -> obs.separateSubtitleSeen
+                            obs.sourcesObserved -> false
+                            else -> prevSub
+                        })
+                    })
+                    prefs(c).edit().putString("smart_state", state.toString()).apply()
+                }
+            } catch (t: Throwable) {
+                if (t is InterruptedException) Thread.currentThread().interrupt()
+            }
+        }
+        prefs(c).edit().putString("smart_state", state.toString()).apply()
+    }
+
     /** روی ترد پس‌زمینه صدا زده می‌شود (Worker). */
     fun check(c: Context) {
         // نسخه جدید برای همه (حتی مهمان و حتی با سوییچ علاقه‌مندی خاموش):
@@ -213,6 +495,8 @@ object FavNotify {
         runCatching {
             Api.latestRelease("mahd3v/Frame")?.let { notifyUpdate(c, it.version) }
         }
+        // اعلان هوشمندِ قانون صریح کاربر برای مهمان هم کار می‌کند
+        runCatching { checkSmartRules(c) }
         // اعلان علاقه‌مندی فقط با سوییچ روشن و برای کاربر ثبت‌نام‌شده
         if (!enabled(c) || !Account.isLoggedIn(c)) return
         val key = Prefs.tmdbKey(c)

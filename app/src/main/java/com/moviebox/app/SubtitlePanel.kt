@@ -72,6 +72,9 @@ data class SubtitleStyle(
     val positionMode: Int = 0,
     val bottomDistance: Float = 28f,
     val topDistance: Float = 22f,
+    // تأخیر هماهنگی بر حسب میلی‌ثانیه؛ مثبت یعنی دیرتر، منفی یعنی زودتر
+    val subtitleDelayMs: Long = 0L,
+    val audioDelayMs: Long = 0L,
 ) {
     val effectiveTextSize: Float get() = textSize * scalePercent / 100f
     val textColor: Color get() = SubtitleTextColors[textColorIndex.coerceIn(SubtitleTextColors.indices)]
@@ -101,6 +104,10 @@ fun loadSubtitleStyle(ctx: Context): SubtitleStyle {
         positionMode = i("sub_position", 0).coerceIn(0, 3),
         bottomDistance = f("sub_bottom_distance", 28f).coerceIn(0f, 120f),
         topDistance = f("sub_top_distance", 22f).coerceIn(0f, 120f),
+        subtitleDelayMs = (Prefs.get(ctx, "sub_delay_ms").toLongOrNull() ?: 0L)
+            .coerceIn(-5000L, 5000L),
+        audioDelayMs = (Prefs.get(ctx, "audio_delay_ms").toLongOrNull() ?: 0L)
+            .coerceIn(-5000L, 5000L),
     )
 }
 
@@ -119,6 +126,8 @@ fun saveSubtitleStyle(ctx: Context, s: SubtitleStyle) {
     Prefs.set(ctx, "sub_position", s.positionMode.toString())
     Prefs.set(ctx, "sub_bottom_distance", s.bottomDistance.toString())
     Prefs.set(ctx, "sub_top_distance", s.topDistance.toString())
+    Prefs.set(ctx, "sub_delay_ms", s.subtitleDelayMs.coerceIn(-5000L, 5000L).toString())
+    Prefs.set(ctx, "audio_delay_ms", s.audioDelayMs.coerceIn(-5000L, 5000L).toString())
 }
 
 /** متن زیرنویس با همان رنگ/حاشیه/سایه/پس‌زمینه‌ای که در پنل انتخاب شده است. */
@@ -235,6 +244,65 @@ private fun SubChoice(label: String, selected: Boolean, modifier: Modifier = Mod
         Text(label, color = Color.White,
             fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun delayText(ms: Long): String {
+    val sec = ms / 1000f
+    return if (ms == 0L) "0.0s" else "%+.1fs".format(sec)
+}
+
+@Composable
+private fun DelayControl(
+    label: String, valueMs: Long, onChange: (Long) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Color.White, fontFamily = Vazir,
+            fontWeight = FontWeight.Bold, fontSize = 16.sp,
+            modifier = Modifier.weight(1f))
+        Text(delayText(valueMs), color = SubRed, fontFamily = Vazir,
+            fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    }
+    Slider(
+        value = valueMs / 1000f,
+        onValueChange = { v ->
+            onChange((kotlin.math.round(v * 10f).toLong() * 100L).coerceIn(-5000L, 5000L))
+        },
+        valueRange = -5f..5f,
+        steps = 99,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White, activeTrackColor = SubRed,
+            inactiveTrackColor = Color(0xFF34343A)),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // در چیدمان راست‌به‌چپ، دکمه اول سمت راست طرح است: ‎-۰٫۱
+        Box(
+            Modifier.width(86.dp).height(38.dp).clip(RoundedCornerShape(50))
+                .background(Color(0xFF26262C))
+                .border(1.dp, SubPanelBorder, RoundedCornerShape(50))
+                .clickable {
+                    onChange((valueMs - 100L).coerceIn(-5000L, 5000L))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("-۰٫۱", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
+        Text("ثانیه", color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+            textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+        Box(
+            Modifier.width(86.dp).height(38.dp).clip(RoundedCornerShape(50))
+                .background(Color(0xFF26262C))
+                .border(1.dp, SubPanelBorder, RoundedCornerShape(50))
+                .clickable {
+                    onChange((valueMs + 100L).coerceIn(-5000L, 5000L))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("+۰٫۱", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        }
     }
 }
 
@@ -393,6 +461,12 @@ fun SubtitleSettingsPanel(
     var searchMode by remember { mutableIntStateOf(0) } // ۰ هوشمند، ۱ دستی
     var manualQuery by remember(manualInitialQuery) { mutableStateOf(manualInitialQuery) }
     var manualLanguages by remember { mutableStateOf("fa,en") }
+    // تأخیرها پیش‌نویس‌اند و با «اعمال تنظیم» روی پخش می‌نشینند تا حرکت
+    // اسلایدر وسط فیلم صدا را چند بار جلو/عقب نبرد.
+    var draftSubtitleDelay by remember(style.subtitleDelayMs) {
+        mutableLongStateOf(style.subtitleDelayMs) }
+    var draftAudioDelay by remember(style.audioDelayMs) {
+        mutableLongStateOf(style.audioDelayMs) }
 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
         .clickable { onClose() }, contentAlignment = Alignment.Center) {
@@ -439,6 +513,56 @@ fun SubtitleSettingsPanel(
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 when (tab) {
                     0 -> {
+                        Text("هماهنگی زیرنویس و صدا", color = Color.White,
+                            fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp)
+                        Text("اگر زیرنویس جلو یا عقب است، اینجا دقیق تنظیمش کن",
+                            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 3.dp, bottom = 12.dp))
+                        DelayControl("تأخیر زیرنویس", draftSubtitleDelay) {
+                            draftSubtitleDelay = it
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        DelayControl("تأخیر صدا", draftAudioDelay) {
+                            draftAudioDelay = it
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    onStyleChange(style.copy(
+                                        subtitleDelayMs = draftSubtitleDelay,
+                                        audioDelayMs = draftAudioDelay))
+                                    onClose()
+                                },
+                                modifier = Modifier.weight(1.25f).height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SubRed, contentColor = Color.White),
+                                shape = RoundedCornerShape(50),
+                            ) {
+                                Icon(Icons.Filled.Check, null,
+                                    modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text("اعمال تنظیم", fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    draftSubtitleDelay = 0L
+                                    draftAudioDelay = 0L
+                                },
+                                modifier = Modifier.weight(1f).height(52.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF26262C),
+                                    contentColor = Color.White),
+                                shape = RoundedCornerShape(50),
+                            ) {
+                                Text("بازگشت پیش‌فرض", fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(18.dp))
                         SubtitlePreview(style)
                         Spacer(Modifier.height(10.dp))
                         SubSliderRow("اندازه متن", style.textSize, 12f..34f,
