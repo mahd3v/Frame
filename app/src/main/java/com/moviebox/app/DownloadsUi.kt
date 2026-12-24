@@ -43,49 +43,74 @@ private fun StorageCard(storage: FrameStorage) {
             .background(DlCard).border(1.dp, DlBorder, RoundedCornerShape(20.dp))
             .padding(16.dp),
     ) {
-        Text("فضای دانلودهای فریم", color = Color.White, fontFamily = Vazir,
-            fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        val capacity = storage.capacityBytes.coerceAtLeast(1L)
+        val usedBytes = (capacity - storage.freeBytes).coerceIn(0L, capacity)
+        val otherBytes = (usedBytes - storage.frameBytes).coerceAtLeast(0L)
+        val usedPct = (usedBytes * 100 / capacity).toInt()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("فضای دانلودهای فریم", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                modifier = Modifier.weight(1f))
+            Text("٪${faDigits(usedPct)} پر", color = Red, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+        }
         Text(
-            "${faSize(storage.frameBytes)} از ${faSize(storage.capacityBytes)}" +
-                " • فضای آزاد گوشی: ${faSize(storage.freeBytes)}",
+            "حافظه گوشی: ${faSize(usedBytes)} از ${faSize(capacity)} پر است" +
+                " • آزاد: ${faSize(storage.freeBytes)}",
             color = Silver, fontFamily = Vazir, fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp))
+        Text(
+            "سهم فریم: ${faSize(storage.frameBytes)}",
+            color = Silver, fontFamily = Vazir, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 2.dp))
         Spacer(Modifier.height(13.dp))
+        // نوار زنده پر بودن حافظه: بخش‌های فریم + بقیه گوشی + فضای آزاد
         BoxWithConstraints(
             Modifier.fillMaxWidth().height(13.dp)
                 .clip(RoundedCornerShape(50)).background(Color(0xFF34343A)),
         ) {
-            val capacity = storage.capacityBytes.coerceAtLeast(1L).toFloat()
-            val videoW = maxWidth * (storage.videoBytes / capacity)
-                .coerceIn(0f, 1f)
-            val subW = maxWidth * (storage.subtitleBytes / capacity)
-                .coerceIn(0f, 1f)
-            val cacheW = maxWidth * (storage.cacheBytes / capacity)
-                .coerceIn(0f, 1f)
+            val capF = capacity.toFloat()
+            fun segW(bytes: Long) =
+                maxWidth * (bytes / capF).coerceIn(0f, 1f)
             Row(Modifier.fillMaxSize()) {
+                val videoW = segW(storage.videoBytes)
                 if (videoW > 0.dp)
                     Box(Modifier.width(videoW).fillMaxHeight().background(Red))
+                val subW = segW(storage.subtitleBytes)
                 if (subW > 0.dp)
                     Box(Modifier.width(subW).fillMaxHeight()
                         .background(Color(0xFF55B7F5)))
+                val cacheW = segW(storage.cacheBytes)
                 if (cacheW > 0.dp)
                     Box(Modifier.width(cacheW).fillMaxHeight()
                         .background(Color(0xFFFFC46B)))
+                val otherW = segW(otherBytes)
+                if (otherW > 0.dp)
+                    Box(Modifier.width(otherW).fillMaxHeight()
+                        .background(Color(0xFF8E8E99)))
+                // باقی نوار = فضای آزاد گوشی
             }
         }
         Spacer(Modifier.height(11.dp))
-        Row(Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(
-                Triple("فیلم و سریال", storage.videoBytes, Red),
-                Triple("زیرنویس", storage.subtitleBytes, Color(0xFF55B7F5)),
-                Triple("کش", storage.cacheBytes, Color(0xFFFFC46B)),
-            ).forEach { (label, bytes, color) ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(6.dp))
-                    Text("$label ${faSize(bytes)}", color = Silver,
-                        fontFamily = Vazir, fontSize = 12.sp)
+        val legend = listOf(
+            Triple("فیلم و سریال", storage.videoBytes, Red),
+            Triple("زیرنویس", storage.subtitleBytes, Color(0xFF55B7F5)),
+            Triple("کش", storage.cacheBytes, Color(0xFFFFC46B)),
+            Triple("بقیه گوشی", otherBytes, Color(0xFF8E8E99)),
+            Triple("آزاد", storage.freeBytes, Color(0xFF34343A)),
+        )
+        legend.chunked(3).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                rowItems.forEach { (label, bytes, color) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(9.dp).clip(CircleShape)
+                            .background(color)
+                            .border(1.dp, DlBorder, CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text("$label ${faSize(bytes)}", color = Silver,
+                            fontFamily = Vazir, fontSize = 12.sp, maxLines = 1)
+                    }
                 }
             }
         }

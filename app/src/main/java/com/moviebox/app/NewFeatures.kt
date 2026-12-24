@@ -420,6 +420,9 @@ private fun loadCalendar(ctx: android.content.Context,
     for (d in listOf(date.minusDays(1), date)) {
         jobs += JobSpec("https://api.tvmaze.com/schedule/web?date=$d", "")
     }
+    // جدول کامل همه کشورها؛ جدول‌های کشوری بالا فقط چند کشور را پوشش می‌دادند
+    // و سریال‌های بقیه دنیا (روسیه، تایلند، مکزیک و…) جا می‌ماندند.
+    jobs += JobSpec("https://api.tvmaze.com/schedule/full", "")
     val pool = Executors.newFixedThreadPool(6)
     val raw = try {
         jobs.map { job ->
@@ -824,22 +827,6 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                     }
                 }
             }
-        }
-        item {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF2A0D10))
-                    .border(1.dp, Color(0xFF5A151D), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.CalendarMonth, null, tint = Red,
-                    modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("قسمت‌های لیست من در اولویت نمایش‌اند؛ ساعت‌ها به وقت تهران‌اند.",
-                    color = Color.White, fontFamily = Vazir, fontSize = 14.sp)
-            }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
