@@ -28,7 +28,7 @@ data class Source(
 ) {
     val isDirect get() = url.isNotBlank()
     /** برچسب نوع واقعی فایل؛ اگر از نام/لینک معلوم نباشد خالی می‌ماند. */
-    val encodeLabel: String get() = encode.ifBlank { Api.encodeLabel(name, url, quality) }
+    val encodeLabel: String get() = Api.mergeEncodeLabel(encode, name, url, quality)
 }
 data class CastMember(val name: String, val photo: String = "")
 data class Subtitle(
@@ -1258,6 +1258,31 @@ object Api {
      * فقط وقتی هیچ نشانه منبعی در نام نیست. مرز واژه در همه الگوها هست تا نام‌های
      * گمراه‌کننده مثل Website یا Campfire برچسب اشتباه نگیرند.
      */
+    private val warningEncodes = setOf(
+        "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
+        "WORKPRINT", "R5", "PreDVD", "WEBCap")
+
+    fun isWarningEncodeLabel(label: String): Boolean =
+        label in warningEncodes ||
+            Regex("""^V[2-9]$""").matches(label) ||
+            warningEncodes.any {
+                Regex("""^${Regex.escape(it)} V[2-9]$""").matches(label)
+            }
+
+    /**
+     * برچسب ذخیره‌شده در کش قدیمی نباید نسخه پرده‌ای تازه (V2 تا V9) را پنهان کند؛
+     * اگر نام/لینک فعلی V6 دارد و کش فقط HDTC است، نتیجه «HDTC V6» می‌شود.
+     */
+    fun mergeEncodeLabel(stored: String, vararg texts: String): String {
+        val fresh = encodeLabel(*texts)
+        if (stored.isBlank()) return fresh
+        if (fresh.isBlank()) return stored
+        val cam = Regex("""(?<![A-Za-z0-9])(V[2-9])(?![A-Za-z0-9])""")
+            .find(fresh)?.groupValues?.get(1) ?: return stored
+        if (stored.contains(cam)) return stored
+        return if (stored in warningEncodes) "$stored $cam" else fresh
+    }
+
     fun encodeLabel(vararg texts: String): String {
         val patterns = listOf(
             // هشدار: ضبط از پرده/سینما و نسخه‌های پیش‌نمایش
@@ -1329,15 +1354,28 @@ object Api {
             "DivX" to Regex("""(?i)(?<![A-Za-z0-9])DIVX(?![A-Za-z0-9])"""),
             "ISO" to Regex("""(?i)(?<![A-Za-z0-9])ISO(?![A-Za-z0-9])"""),
         )
-        for (text in texts) {
-            if (text.isBlank()) continue
-            val decoded = runCatching { java.net.URLDecoder.decode(text.replace("+", "%2B"), "UTF-8") }
+        val decodedTexts = texts.filter { it.isNotBlank() }.map { text ->
+            runCatching { java.net.URLDecoder.decode(text.replace("+", "%2B"), "UTF-8") }
                 .getOrDefault(text)
                 // پسوند .ts/.m2ts فایل، برچسب TS (تل‌سینک) نیست
                 .replace(Regex("""[.](?:m2ts|ts)(?=$|[ ?&#])"""), " ")
-            for ((label, re) in patterns) if (re.containsMatchIn(decoded)) return label
         }
-        return ""
+        // نسخه‌های پرده‌ای V2 تا V9 با مرز واژه؛ V60، AV6 و شماره نسخه‌هایی
+        // مثل V6.1 برچسب پرده‌ای نیستند.
+        val camVersion = decodedTexts.firstNotNullOfOrNull { text ->
+            Regex("""(?i)(?<![A-Za-z0-9])V([2-9])(?![A-Za-z0-9]|[._-][0-9])""")
+                .find(text)?.groupValues?.get(1)
+        }?.let { "V$it" }
+        val base = patterns.firstOrNull { (_, re) ->
+            decodedTexts.any { re.containsMatchIn(it) }
+        }?.first ?: ""
+        return when {
+            base.isNotBlank() && camVersion != null && base in warningEncodes ->
+                "$base $camVersion"
+            base.isNotBlank() -> base
+            camVersion != null -> camVersion
+            else -> ""
+        }
     }
 
     private fun sizeBytes(size: String): Long {

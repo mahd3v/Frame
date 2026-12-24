@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
@@ -209,6 +210,7 @@ sealed class Screen {
                       val continueEntries: List<ContinueEntry> = emptyList()) : Screen()
     object Search : Screen()
     object SmartSearch : Screen()
+    object Calendar : Screen()
     object Downloads : Screen()
     object Settings : Screen()
     object Notifications : Screen()
@@ -219,24 +221,40 @@ sealed class Screen {
 
 @Composable
 fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
-             alignment: Alignment = Alignment.Center) {
+             alignment: Alignment = Alignment.Center,
+             fallbackUrl: String = "", secondFallbackUrl: String = "") {
     val ctx = LocalContext.current
-    // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه
-    var bmp by remember(url) { mutableStateOf(ImageCache.peek(url)) }
-    LaunchedEffect(url) {
-        if (bmp == null && url.isNotBlank()) {
-            bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, url) }
+    val candidates = listOf(url, fallbackUrl, secondFallbackUrl)
+        .filter { it.isNotBlank() }.distinct()
+    // اول کش حافظه (فوری)، بعد دیسک، و فقط اگر هیچ‌کدام نبود شبکه.
+    // اگر مسیر اصلی پوستر شکست خورد، پشتیبان همان کارت امتحان می‌شود تا
+    // قاب خالی نماند.
+    var bmp by remember(candidates) {
+        mutableStateOf(candidates.firstNotNullOfOrNull { ImageCache.peek(it) })
+    }
+    LaunchedEffect(candidates) {
+        if (bmp == null) {
+            for (candidate in candidates) {
+                bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, candidate) }
+                if (bmp != null) break
+            }
         }
     }
     val b = bmp
     if (b != null) Image(b.asImageBitmap(), null, modifier,
         contentScale = ContentScale.Crop, alignment = alignment)
-    else Box(modifier.background(Card), contentAlignment = Alignment.Center) {
-        if (fallbackText.isNotBlank())
-            Text(fallbackText, color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 24.sp)
-        else
-            Icon(Icons.Filled.Movie, null, tint = Color.DarkGray, modifier = Modifier.size(36.dp))
+    else Box(
+        modifier.background(
+            Brush.verticalGradient(
+                listOf(Color(0xFF3A1116), Color(0xFF17171B)))),
+        contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.Movie, null, tint = Color(0xFFE50914),
+                modifier = Modifier.size(30.dp))
+            if (fallbackText.isNotBlank())
+                Text(fallbackText, color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        }
     }
 }
 
@@ -284,9 +302,19 @@ fun App() {
     // پشته صفحه‌های عنوان: رفتن از یک اثر به عنوان پیشنهادی و برگشت،
     // باید به همان صفحه عنوان قبلی برگردد، نه صفحه اصلی.
     var detailStack by remember { mutableStateOf<List<Screen.Detail>>(emptyList()) }
+    // مبدأ تقویم جدا نگه داشته می‌شود تا برگشت از جزئیات به همان تقویم
+    // برگردد؛ پشته عنوان‌های مرتبط مثل قبل یک‌به‌یک عقب می‌رود.
+    var detailOrigin by remember { mutableStateOf<Screen?>(null) }
+    val calendarUiState = remember { CalendarUiState() }
     fun openDetail(movie: Movie) {
         detailStack = emptyList()
+        detailOrigin = null
         screen = Screen.Detail(movie)
+    }
+    fun openCalendarDetail(movie: Movie, season: Int, episode: Int) {
+        detailStack = emptyList()
+        detailOrigin = Screen.Calendar
+        screen = Screen.Detail(movie, season, episode)
     }
     fun openRelated(current: Screen.Detail, movie: Movie) {
         if (movie.id != current.movie.id) detailStack = detailStack + current
@@ -297,6 +325,9 @@ fun App() {
         if (previous != null) {
             detailStack = detailStack.dropLast(1)
             screen = previous
+        } else if (detailOrigin is Screen.Calendar) {
+            detailOrigin = null
+            screen = Screen.Calendar
         } else {
             homeRefresh++; screen = Screen.Home
         }
@@ -589,9 +620,12 @@ fun App() {
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
-        screen is Screen.Notifications) {
+        screen is Screen.Notifications || screen is Screen.Calendar) {
         if (screen is Screen.Detail) backFromDetail()
-        else { detailStack = emptyList(); homeRefresh++; screen = Screen.Home }
+        else {
+            detailStack = emptyList(); detailOrigin = null
+            homeRefresh++; screen = Screen.Home
+        }
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(bottom = if (screen is Screen.Player) 0.dp else 84.dp)) {
@@ -627,6 +661,11 @@ fun App() {
                 is Screen.SmartSearch -> SmartSearchScreen(
                     open = { openDetail(it) },
                     onBack = { screen = Screen.Home })
+                is Screen.Calendar -> CalendarScreen(
+                    openDetail = { movie, season, episode ->
+                        openCalendarDetail(movie, season, episode)
+                    },
+                    state = calendarUiState)
                 is Screen.Downloads -> DownloadsScreen(
                     playLocal = { entry ->
                         screen = Screen.Player(PlayReq(
@@ -654,7 +693,7 @@ fun App() {
                 is Screen.Detail -> key(s.movie.id, s.initialSeason, s.initialEpisode) {
                     DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
                         onBack = { backFromDetail() },
-                        requireLogin = { detailStack = emptyList(); screen = Screen.Settings },
+                        requireLogin = { detailStack = emptyList(); detailOrigin = null; screen = Screen.Settings },
                         open = { openRelated(s, it) }) { req ->
                         screen = Screen.Player(req)
                     }
@@ -715,6 +754,7 @@ fun App() {
                     listOf(
                         Triple(Icons.Outlined.Home, "خانه", screen is Screen.Home),
                         Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
+                        Triple(Icons.Outlined.CalendarMonth, "تقویم", screen is Screen.Calendar),
                         Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
                         Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
                     ).forEachIndexed { i, (icon, label, sel) ->
@@ -723,11 +763,13 @@ fun App() {
                             Modifier.weight(1f)
                                 .clip(RoundedCornerShape(24.dp))
                                 .clickable {
+                                    detailStack = emptyList(); detailOrigin = null
                                     when (i) {
-                                        0 -> { detailStack = emptyList(); homeRefresh++; screen = Screen.Home }
-                                        1 -> { detailStack = emptyList(); screen = Screen.Search }
-                                        2 -> { detailStack = emptyList(); screen = Screen.Downloads }
-                                        else -> { detailStack = emptyList(); screen = Screen.Settings }
+                                        0 -> { homeRefresh++; screen = Screen.Home }
+                                        1 -> screen = Screen.Search
+                                        2 -> screen = Screen.Calendar
+                                        3 -> screen = Screen.Downloads
+                                        else -> screen = Screen.Settings
                                     }
                                 }.padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1667,15 +1709,14 @@ fun SourceRow(src: Source, playOnly: Boolean,
                         Text(qHead, color = Color.White, fontFamily = Vazir,
                             fontWeight = FontWeight.Bold)
                     if (enc.isNotBlank()) {
-                        val (chipBg, chipFg) = when (enc) {
-                            "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
-                            "WORKPRINT", "R5", "PreDVD", "WEBCap" ->
+                        val (chipBg, chipFg) = when {
+                            Api.isWarningEncodeLabel(enc) ->
                                 Color(0xFF3A2A10) to Color(0xFFFFB84D)
-                            "WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
-                            "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
-                            "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5" ->
+                            enc in setOf("WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
+                                "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
+                                "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5") ->
                                 Color(0xFF123524) to Color(0xFF5FE08A)
-                            "BluRay", "REMUX" ->
+                            enc == "BluRay" || enc == "REMUX" ->
                                 Color(0xFF12283F) to Color(0xFF6FB7FF)
                             else -> Color(0xFF2A2D33) to Color(0xFFC9CDD6)
                         }
