@@ -2218,34 +2218,23 @@ fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.Ima
     }
 }
 
-/** ردیف ورود به اعلان هوشمند در صفحه جزئیات؛ وضعیت قانون واقعی خوانده می‌شود. */
+/** زنگوله اعلان هوشمند بالای صفحه جزئیات، کنار اشتراک‌گذاری و لیست من.
+ *  وقتی قانون اعلان این عنوان روشن است، زنگوله قرمز و نقطه‌دار دیده می‌شود. */
 @Composable
-fun SmartNotifyRow(movie: Movie, season: Int, episode: Int,
-                   onClick: () -> Unit) {
+fun SmartNotifyBell(movie: Movie, onClick: () -> Unit) {
     val ctx = LocalContext.current
-    val hasRule = remember(movie.id, movie.imdb) {
-        FavNotify.smartRuleFor(ctx, movie)?.anyEnabled == true
-    }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF17171B))
-            .border(1.dp, Color(0xFF2C2C33), RoundedCornerShape(14.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Notifications, null,
-            tint = if (hasRule) Red else Silver, modifier = Modifier.size(23.dp))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text("اعلان هوشمند", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text(if (hasRule) "روشن است؛ برای تغییر بزن"
-                else "قسمت جدید، کیفیت خوب، دوبله یا زیرنویس را خبر می‌کنیم",
-                color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+    val hasRule = FavNotify.smartRuleFor(ctx, movie)?.anyEnabled == true
+    Box(Modifier.size(48.dp).clickable { onClick() },
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Filled.Notifications,
+            if (hasRule) "اعلان هوشمند روشن است" else "اعلان هوشمند",
+            tint = if (hasRule) Red else Color.White,
+            modifier = Modifier.size(29.dp))
+        if (hasRule) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp)
+                .size(10.dp).clip(CircleShape).background(Red)
+                .border(1.5.dp, Color.White, CircleShape))
         }
-        Icon(Icons.Filled.ChevronLeft, null, tint = Silver,
-            modifier = Modifier.size(22.dp))
     }
 }
 
@@ -3028,6 +3017,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             tint = if (isFav) Red else Color.White,
                             modifier = Modifier.size(29.dp))
                     }
+                    SmartNotifyBell(movie) {
+                        if (movie.isTv) openSmart(movie,
+                            selectedEp?.season ?: season, selectedEp?.number ?: 0)
+                        else openSmart(movie, 0, 0)
+                    }
                 }
                 Box(Modifier.align(Alignment.TopCenter).padding(top = 262.dp)) {
                     TrailerDiamond { playTrailer() }
@@ -3099,11 +3093,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         epBoxMode = m; flowStep = 1
                         if (m != null && !epLoading && epSources.none { it.isDirect })
                             selectedEp?.let { loadEpisode(it) }
-                    }
-                    SmartNotifyRow(movie, selectedEp?.season ?: season,
-                        selectedEp?.number ?: 0) {
-                        openSmart(movie, selectedEp?.season ?: season,
-                            selectedEp?.number ?: 0)
                     }
                 }
                 if (epBoxMode != null) {
@@ -3278,7 +3267,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     PlayDownloadPills(sources, loading, movieBoxMode) { m ->
                         movieBoxMode = m
                     }
-                    SmartNotifyRow(movie, 0, 0) { openSmart(movie, 0, 0) }
                 }
                 if (movieBoxMode != null) {
                     Spacer(Modifier.height(8.dp))
