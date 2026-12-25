@@ -135,7 +135,7 @@ async function fetchText(url) {
     headers: {
       Accept: "text/html,application/xhtml+xml",
       "Accept-Language": "en-US,en;q=0.9",
-      "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36 Frame/7.16",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36 Frame/7.17",
     },
     signal: AbortSignal.timeout(20000),
     cf: { cacheTtl: 1800, cacheEverything: true },
@@ -164,9 +164,9 @@ function movieFromTmdb(item, englishTitle = "") {
     year: Number(String(item.release_date || item.first_air_date || "").slice(0, 4)) || 0,
     rating: Number(item.vote_average) || 0,
     poster: imageUrl("w500", item.poster_path),
-    posterFallback: imageUrl("w185", item.poster_path),
+    posterFallback: imageUrl("w500", item.poster_path),
     backdrop: imageUrl("w1280", item.backdrop_path),
-    backdropFallback: imageUrl("w780", item.backdrop_path),
+    backdropFallback: imageUrl("w1280", item.backdrop_path),
     overview: item.overview || "",
     genres: Array.isArray(item.genres)
       ? item.genres.map((g) => g.name).filter(Boolean) : [],
@@ -194,7 +194,7 @@ async function tmdbJson(key, path) {
   const response = await fetch(
     `https://api.themoviedb.org/3/${path}${separator}api_key=${encodeURIComponent(key)}`,
     {
-      headers: { Accept: "application/json", "User-Agent": "Frame/7.16" },
+      headers: { Accept: "application/json", "User-Agent": "Frame/7.17" },
       signal: AbortSignal.timeout(15000),
       cf: { cacheTtl: 21600, cacheEverything: true },
     });
@@ -202,24 +202,45 @@ async function tmdbJson(key, path) {
   return response.json();
 }
 
-async function enrichRows(rows, key) {
-  if (!key) return rows;
-  return Promise.all(rows.map(async (row) => {
+async function enrichOneRow(row, key) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      const language = attempt === 0 ? "fa-IR" : "en-US";
       const data = await tmdbJson(key,
-        `search/movie?language=fa-IR&include_adult=false&query=${encodeURIComponent(row.title)}`);
+        `search/movie?language=${language}&include_adult=false&query=${encodeURIComponent(row.title)}`);
       const wanted = normTitle(row.title);
       const results = Array.isArray(data.results) ? data.results : [];
       const exact = results.filter((item) =>
         [item.title, item.original_title].some((name) => normTitle(name) === wanted));
       const chosen = (exact.length ? exact : results)
+        .filter((item) => item.poster_path && item.backdrop_path)
         .sort((a, b) => (Number(b.popularity) || 0) - (Number(a.popularity) || 0))[0];
-      if (!chosen) return row;
-      return { ...row, movie: movieFromTmdb(chosen, row.title) };
+      if (chosen) return { ...row, movie: movieFromTmdb(chosen, row.title) };
     } catch (_) {
-      return row;
+      // One bounded retry below; incomplete charts are never edge-cached.
     }
-  }));
+  }
+  return row;
+}
+
+async function enrichRows(rows, key) {
+  if (!key) return rows;
+  const out = new Array(rows.length);
+  let next = 0;
+  async function worker() {
+    while (next < rows.length) {
+      const index = next++;
+      out[index] = await enrichOneRow(rows[index], key);
+    }
+  }
+  await Promise.all(Array.from(
+    { length: Math.min(6, rows.length) }, () => worker()));
+  return out;
+}
+
+function chartComplete(chart) {
+  return Array.isArray(chart?.rows) && chart.rows.length > 0 &&
+    chart.rows.every((row) => row.movie?.poster && row.movie?.backdrop);
 }
 
 async function buildToday(key) {
@@ -349,23 +370,31 @@ export async function buildBoxOffice(tab, key) {
   throw new Error("bad tab");
 }
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
   const url = new URL(request.url);
   const tab = url.searchParams.get("tab") || "";
   if (!["today", "week", "month", "all-time"].includes(tab)) {
     return Response.json({ ok: false, error: "bad_tab" }, { status: 400 });
   }
   const cache = globalThis.caches?.default;
-  const cacheKey = new Request(`https://frameapp.cv/api/box-office?tab=${tab}`);
+  const cacheKey = new Request(`https://frameapp.cv/api/box-office?tab=${tab}&v=2`);
   const cached = cache ? await cache.match(cacheKey) : null;
-  if (cached) return cached;
+  if (cached) {
+    try {
+      const payload = await cached.clone().json();
+      if (chartComplete(payload)) return cached;
+    } catch (_) {
+      // A poisoned/incomplete cached chart must not hide real posters.
+    }
+  }
 
   // The app supplies its already-embedded catalogue key over HTTPS to its own
   // domain; it is used only for this request and is never stored or logged.
   const key = request.headers.get("x-frame-tmdb-key") || env?.TMDB_API_KEY || "";
   try {
     const chart = await buildBoxOffice(tab, key);
-    const maxAge = tab === "all-time" ? 86400 : 1800;
+    const complete = chartComplete(chart);
+    const maxAge = complete ? (tab === "all-time" ? 86400 : 1800) : 0;
     const response = Response.json({
       ok: true,
       tab,
@@ -373,11 +402,16 @@ export async function onRequestGet({ request, env }) {
       ...chart,
     }, {
       headers: {
-        "Cache-Control": `public, max-age=${maxAge}, stale-while-revalidate=21600`,
+        "Cache-Control": complete
+          ? `public, max-age=${maxAge}, stale-while-revalidate=21600`
+          : "no-store",
         "Access-Control-Allow-Origin": "*",
       },
     });
-    if (cache) await cache.put(cacheKey, response.clone());
+    if (cache && complete) {
+      const put = cache.put(cacheKey, response.clone());
+      if (waitUntil) waitUntil(put); else await put;
+    }
     return response;
   } catch (_) {
     return Response.json(

@@ -410,13 +410,16 @@ object ImageCache {
     private val inFlight = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Bitmap?>>()
     // سقف اتصال هم‌زمان؛ ده‌ها دانلود هم‌زمان روی اینترنت کند همه را کند می‌کند
     private val gate = java.util.concurrent.Semaphore(6)
+    // تصویرهای کامل دامنه فریم روی اینترنت کند با سه اتصال قابل‌اتکاترند؛
+    // شش دانلود هم‌زمان باعث timeout و قاب جایگزین بعضی کارت‌ها می‌شد.
+    private val frameGate = java.util.concurrent.Semaphore(3)
     // همان پشته شبکه‌ای که JSON تقویم را روی اینترنت ایران می‌آورد؛
     // HttpURLConnection برای تصویرهای دامنه فریم روی گوشی محمد همه را
     // بی‌صدا شکست می‌داد و قاب‌ها خالی می‌ماندند.
     private val frameHttp = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(90, TimeUnit.SECONDS)
         .build()
     private val saveCount = java.util.concurrent.atomic.AtomicInteger(0)
     // اگر مسیر مستقیم TMDB یک بار شکست خورد، تا ۱۰ دقیقه بقیه مستقیم سراغ واسط می‌روند
@@ -490,7 +493,10 @@ object ImageCache {
             "&output=webp&q=80"
 
     private fun fetchFrameBytes(url: String): ByteArray? {
-        repeat(2) {
+        repeat(3) { attempt ->
+            if (attempt > 0) {
+                runCatching { Thread.sleep(if (attempt == 1) 1_000L else 3_000L) }
+            }
             val bytes = runCatching {
                 val request = Request.Builder().url(url)
                     .header("User-Agent", "Frame Android")
@@ -510,10 +516,14 @@ object ImageCache {
     }
 
     private fun fetchNetwork(url: String): ByteArray? {
-        gate.acquire()
+        val isFrame = url.startsWith("https://frameapp.cv/")
+        val selectedGate = if (isFrame) frameGate else gate
+        selectedGate.acquire()
         try {
-            if (url.startsWith("https://frameapp.cv/")) {
-                return fetchFrameBytes(url) ?: fetchBytes(url)
+            if (isFrame) {
+                // HttpURLConnection روی گوشی محمد برای دامنه فریم شکست
+                // می‌خورد؛ فقط OkHttp و تلاش دوباره همان تصویر کامل.
+                return fetchFrameBytes(url)
             }
             if (!url.contains("image.tmdb.org")) return fetchBytes(url)
             // بدون فیلترشکن مسیر مستقیم TMDB بسته/کند است؛ اول واسط سبک (webp)
@@ -526,7 +536,7 @@ object ImageCache {
             if (direct != null) return direct
             tmdbDirectBadUntil = System.currentTimeMillis() + 10 * 60 * 1000L
             return fetchBytes(proxied(url))
-        } finally { gate.release() }
+        } finally { selectedGate.release() }
     }
 
     /** روی IO صدا زده شود: اول حافظه/دیسک، بعد شبکه؛ دانلود تکراری هم‌زمان یکی می‌شود. */

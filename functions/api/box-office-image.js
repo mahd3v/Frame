@@ -9,7 +9,7 @@ export function boxOfficeImageTarget(request) {
   return new URL(`https://image.tmdb.org/t/p/${match[1]}/${match[2]}`);
 }
 
-export async function serveBoxOfficeImage(request) {
+export async function serveBoxOfficeImage(request, waitUntil) {
   const target = boxOfficeImageTarget(request);
   if (!target) return new Response("bad image", { status: 400 });
 
@@ -19,12 +19,16 @@ export async function serveBoxOfficeImage(request) {
   if (cached) return cached;
 
   try {
-    const upstream = await fetch(target.toString(), {
-      headers: { Accept: "image/*", "User-Agent": "Frame/7.16 Box Office" },
-      signal: AbortSignal.timeout(20000),
-      cf: { cacheTtl: 604800, cacheEverything: true },
-    });
-    if (!upstream.ok || !upstream.body) {
+    let upstream = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      upstream = await fetch(target.toString(), {
+        headers: { Accept: "image/*", "User-Agent": "Frame/7.17 Box Office" },
+        signal: AbortSignal.timeout(30000),
+        cf: { cacheTtl: 604800, cacheEverything: true },
+      });
+      if (upstream.ok && upstream.body) break;
+    }
+    if (!upstream?.ok || !upstream.body) {
       return new Response("image unavailable", { status: 502 });
     }
     const headers = new Headers(upstream.headers);
@@ -32,13 +36,16 @@ export async function serveBoxOfficeImage(request) {
     headers.set("Access-Control-Allow-Origin", "*");
     headers.delete("set-cookie");
     const response = new Response(upstream.body, { status: 200, headers });
-    if (cache) await cache.put(cacheKey, response.clone());
+    if (cache) {
+      const put = cache.put(cacheKey, response.clone());
+      if (waitUntil) waitUntil(put); else await put;
+    }
     return response;
   } catch (_) {
     return new Response("image unavailable", { status: 502 });
   }
 }
 
-export async function onRequestGet({ request }) {
-  return serveBoxOfficeImage(request);
+export async function onRequestGet({ request, waitUntil }) {
+  return serveBoxOfficeImage(request, waitUntil);
 }

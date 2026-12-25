@@ -247,9 +247,21 @@ fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
         mutableStateOf(candidates.firstNotNullOfOrNull { ImageCache.peek(it) })
     }
     LaunchedEffect(candidates) {
-        if (bmp == null) {
-            for (candidate in candidates) {
-                bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, candidate) }
+        if (bmp == null && candidates.isNotEmpty()) {
+            // قاب جایگزین نباید دائمی شود: روی اینترنت کند، همان تصویر
+            // باکیفیت با فاصله دوباره تلاش می‌شود تا پوستر واقعی برسد.
+            val retryDelaysMs = longArrayOf(0L, 2_000L, 5_000L, 10_000L,
+                20_000L, 30_000L, 45_000L, 60_000L)
+            for (waitMs in retryDelaysMs) {
+                if (waitMs > 0L) delay(waitMs)
+                bmp = candidates.firstNotNullOfOrNull { ImageCache.peek(it) }
+                if (bmp != null) break
+                for (candidate in candidates) {
+                    bmp = withContext(Dispatchers.IO) {
+                        ImageCache.load(ctx, candidate)
+                    }
+                    if (bmp != null) break
+                }
                 if (bmp != null) break
             }
         }

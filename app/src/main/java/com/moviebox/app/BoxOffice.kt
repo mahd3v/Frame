@@ -256,12 +256,10 @@ private fun boxRowWithFrameImages(row: BoxOfficeRow): BoxOfficeRow {
     val backdrop = boxFrameImageUrl(movie.backdrop, "w1280")
     return row.copy(
         movie = movie.copy(poster = poster, backdrop = backdrop),
-        posterFallback = row.posterFallback.ifBlank {
-            boxFrameImageUrl(movie.poster, "w185")
-        },
-        backdropFallback = row.backdropFallback.ifBlank {
-            boxFrameImageUrl(movie.backdrop, "w780")
-        },
+        // کیفیت کم نمی‌شود: پشتیبان هم همان پوستر/بک‌دراپ کامل است و
+        // کش قدیمی w185/w780 هنگام خواندن به اندازه کامل تبدیل می‌شود.
+        posterFallback = poster,
+        backdropFallback = backdrop,
     )
 }
 
@@ -478,6 +476,10 @@ private fun enrichBoxRows(ctx: android.content.Context,
     try {
         val futures = rows.take(20).map { row ->
             pool.submit<BoxOfficeRow> {
+                if (row.movie?.poster?.isNotBlank() == true &&
+                    row.movie.backdrop.isNotBlank()) {
+                    return@submit boxRowWithFrameImages(row)
+                }
                 val movie = runCatching {
                     resolveBoxMovie(ctx, row.title, 0, "", isTv = false)
                 }.getOrNull()
@@ -692,9 +694,28 @@ private fun fetchBoxOfficeViaFrame(ctx: android.content.Context,
     )
 }
 
+private fun boxChartComplete(chart: BoxOfficeChart): Boolean =
+    chart.rows.isNotEmpty() && chart.rows.all { row ->
+        val movie = row.movie
+        movie != null && movie.poster.isNotBlank() && movie.backdrop.isNotBlank()
+    }
+
 private fun fetchBoxOffice(ctx: android.content.Context,
-                           tab: BoxOfficeTab): BoxOfficeChart? =
-    fetchBoxOfficeViaFrame(ctx, tab) ?: fetchBoxOfficeDirect(ctx, tab)
+                           tab: BoxOfficeTab): BoxOfficeChart? {
+    val viaFrame = fetchBoxOfficeViaFrame(ctx, tab)
+    if (viaFrame != null && boxChartComplete(viaFrame)) return viaFrame
+    if (viaFrame != null) {
+        // مثل بتا، ردیف بدون فیلم/پوستر دوباره غنی می‌شود؛ بعد همه
+        // تصویرها به مسیر دامنه فریم و اندازه کامل تبدیل می‌شوند.
+        val enriched = viaFrame.copy(
+            rows = enrichBoxRows(ctx, viaFrame.rows).map(::boxRowWithFrameImages))
+        if (boxChartComplete(enriched)) return enriched
+        // جدول ناقص را به‌عنوان تازه ذخیره نمی‌کنیم تا قاب جایگزین
+        // برای ۳۰ دقیقه قفل نشود؛ تلاش بعدی دوباره از سرور می‌گیرد.
+        return enriched.copy(fetchedAtMs = 0L)
+    }
+    return fetchBoxOfficeDirect(ctx, tab)
+}
 
 private fun loadBoxOffice(ctx: android.content.Context, tab: BoxOfficeTab,
                           forceRefresh: Boolean = false,
@@ -706,7 +727,17 @@ private fun loadBoxOffice(ctx: android.content.Context, tab: BoxOfficeTab,
     }
     val fresh = runCatching { fetchBoxOffice(ctx, tab) }.getOrNull()
     if (fresh != null && fresh.rows.isNotEmpty()) {
-        saveBoxOfficeCache(ctx, tab, fresh)
+        if (boxChartComplete(fresh)) {
+            saveBoxOfficeCache(ctx, tab, fresh)
+            return fresh
+        }
+        // اگر کش کامل قبلی برای همان جدول هست، همان پوسترهای واقعی
+        // حفظ می‌شوند؛ وگرنه جدول ناقص فقط همین بار نشان داده می‌شود.
+        val cachedChart = cached?.chart
+        if (cachedChart != null && boxChartComplete(cachedChart) &&
+            cachedChart.chartDateEpochDay == fresh.chartDateEpochDay) {
+            return cachedChart.copy(fromCache = true)
+        }
         return fresh
     }
     // کش قدیمی جلوی تلاش تازه را نمی‌گیرد: اول همیشه منبع بررسی شده است.
@@ -904,10 +935,7 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                         NetImage(hero.movie?.backdrop?.ifBlank { hero.movie.poster }
                             ?: hero.movie?.poster ?: "",
                             Modifier.fillMaxSize(), hero.title.take(1),
-                            fallbackUrl = hero.backdropFallback.ifBlank {
-                                hero.movie?.poster.orEmpty()
-                            },
-                            secondFallbackUrl = hero.posterFallback)
+                            fallbackUrl = hero.movie?.poster.orEmpty())
                         Box(Modifier.fillMaxSize().background(
                             Brush.verticalGradient(listOf(
                                 Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
@@ -978,8 +1006,7 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                         textAlign = TextAlign.Center)
                     NetImage(row.movie?.poster ?: "",
                         Modifier.width(62.dp).height(82.dp)
-                            .clip(RoundedCornerShape(12.dp)), row.title.take(1),
-                        fallbackUrl = row.posterFallback)
+                            .clip(RoundedCornerShape(12.dp)), row.title.take(1))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(row.movie?.title?.ifBlank { row.title } ?: row.title,
