@@ -21,19 +21,27 @@ async function tmdbJson(key, path) {
   return response.json();
 }
 
-async function resolveShowId(key, { imdb, title, originalTitle, year }) {
+async function resolveShowId(key, { imdb, title, originalTitle, englishTitle, year }) {
   if (/^tt\d+$/.test(imdb)) {
     const found = await tmdbJson(key,
       `find/${imdb}?language=fa-IR&external_source=imdb_id`);
     const hit = Array.isArray(found.tv_results) ? found.tv_results[0] : null;
     if (hit?.id) return hit.id;
   }
-  const queries = [...new Set([originalTitle, title].filter(Boolean))];
+  const queries = [...new Set([originalTitle, englishTitle, title].filter(Boolean))];
   const wanted = new Set(queries.map(normTitle).filter(Boolean));
   for (const query of queries) {
-    const data = await tmdbJson(key,
-      `search/tv?language=fa-IR&include_adult=false&query=${encodeURIComponent(query)}`);
-    const results = Array.isArray(data.results) ? data.results : [];
+    const searches = await Promise.allSettled(["fa-IR", "en-US"].map((language) =>
+      tmdbJson(key,
+        `search/tv?language=${language}&include_adult=false&query=${encodeURIComponent(query)}`)));
+    const byId = new Map();
+    for (const search of searches) {
+      if (search.status !== "fulfilled") continue;
+      for (const item of Array.isArray(search.value.results) ? search.value.results : []) {
+        if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
+      }
+    }
+    const results = [...byId.values()];
     const exact = results.filter((item) =>
       [item.name, item.original_name].some((name) => wanted.has(normTitle(name))) &&
       (!year || !item.first_air_date ||
@@ -75,10 +83,12 @@ export async function onRequestGet({ request, env }) {
   const title = (url.searchParams.get("title") || "").trim().slice(0, 160);
   const originalTitle = (url.searchParams.get("originalTitle") || "")
     .trim().slice(0, 160);
+  const englishTitle = (url.searchParams.get("englishTitle") || "")
+    .trim().slice(0, 160);
   const imdb = (url.searchParams.get("imdb") || "").trim();
   const year = Number(url.searchParams.get("year")) || 0;
   if (!Number.isInteger(season) || season < 1 || season > 100 ||
-      (!title && !originalTitle && !imdb)) {
+      (!title && !originalTitle && !englishTitle && !imdb)) {
     return Response.json({ ok: false, error: "bad_request" }, { status: 400 });
   }
   const key = request.headers.get("x-frame-tmdb-key") || env?.TMDB_API_KEY || "";
@@ -87,7 +97,7 @@ export async function onRequestGet({ request, env }) {
   }
   try {
     const result = await buildEpisodeRuntimes(key,
-      { imdb, title, originalTitle, year, season });
+      { imdb, title, originalTitle, englishTitle, year, season });
     return Response.json({
       ok: true,
       season,
