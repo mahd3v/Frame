@@ -666,7 +666,8 @@ fun App() {
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
                     },
-                    requireLogin = { screen = Screen.Settings })
+                    requireLogin = { screen = Screen.Settings },
+                    openSmart = { openSmart(it) })
                 is Screen.Settings -> MyFrameScreen(updateMsg) { checkUpdate(true) }
                 is Screen.Notifications -> NotificationsScreen(
                     onBack = { homeRefresh++; screen = Screen.Home },
@@ -3013,7 +3014,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     }
                     Box(Modifier.size(48.dp).clickable { toggleFav() },
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Bookmark, "لیست من",
+                        Icon(Icons.Filled.Favorite, "علاقه‌مندی",
                             tint = if (isFav) Red else Color.White,
                             modifier = Modifier.size(29.dp))
                     }

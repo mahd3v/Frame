@@ -30,7 +30,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.content.Intent
+import android.widget.Toast
 import java.io.File
 
 private val DlCard = Color(0xFF17171B)
@@ -289,15 +292,190 @@ private fun DownloadQueueRow(e: DownloadEntry, onPlay: () -> Unit,
     }
 }
 
+
+/** نوار اشتراک عمومی لیست: فقط با اقدام کاربر منتشر می‌شود و لغو دارد. */
+@Composable
+private fun ShareListBar(kind: String, listTitle: String, itemCount: Int) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shareState by remember(kind) { mutableStateOf(SharedLists.state(ctx, kind)) }
+    var busy by remember { mutableStateOf(false) }
+    var confirmPublish by remember { mutableStateOf(false) }
+    var confirmRevoke by remember { mutableStateOf(false) }
+
+    fun sendLink(url: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "$listTitle من در فریم:\n$url")
+        }
+        runCatching { ctx.startActivity(Intent.createChooser(send, "اشتراک‌گذاری لیست")) }
+    }
+    fun publish(sendAfter: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val owner = if (Account.isLoggedIn(ctx)) Account.username(ctx) else ""
+                val published = withContext(Dispatchers.IO) {
+                    SharedLists.publish(ctx, kind, owner)
+                }
+                shareState = published
+                Toast.makeText(ctx, "لینک $listTitle آماده است", Toast.LENGTH_SHORT).show()
+                if (sendAfter) sendLink(published.url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(ctx, e.message ?: "اشتراک‌گذاری انجام نشد",
+                    Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+    fun revoke() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { SharedLists.revoke(ctx, kind) }
+                shareState = null
+                Toast.makeText(ctx, "اشتراک $listTitle لغو شد و لینک دیگر کار نمی‌کند",
+                    Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(ctx, e.message ?: "لغو اشتراک انجام نشد",
+                    Toast.LENGTH_LONG).show()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    if (confirmPublish) {
+        AlertDialog(
+            onDismissRequest = { confirmPublish = false },
+            title = { Text("اشتراک‌گذاری $listTitle", fontFamily = Vazir,
+                fontWeight = FontWeight.Bold) },
+            text = { Text(
+                "هر کسی لینک را داشته باشد می‌تواند این لیست را در سایت فریم ببیند. " +
+                    "هر وقت خواستی می‌توانی اشتراک را لغو کنی تا لینک از کار بیفتد.",
+                fontFamily = Vazir, lineHeight = 24.sp) },
+            confirmButton = {
+                TextButton(onClick = { confirmPublish = false; publish(true) }) {
+                    Text("منتشر کن و بفرست", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, color = Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPublish = false }) {
+                    Text("بی‌خیال", fontFamily = Vazir)
+                }
+            },
+        )
+    }
+    if (confirmRevoke) {
+        AlertDialog(
+            onDismissRequest = { confirmRevoke = false },
+            title = { Text("لغو اشتراک $listTitle", fontFamily = Vazir,
+                fontWeight = FontWeight.Bold) },
+            text = { Text("لیست از سایت حذف می‌شود و لینک قبلی دیگر باز نمی‌شود.",
+                fontFamily = Vazir, lineHeight = 24.sp) },
+            confirmButton = {
+                TextButton(onClick = { confirmRevoke = false; revoke() }) {
+                    Text("لغو کن", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, color = Red)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRevoke = false }) {
+                    Text("بی‌خیال", fontFamily = Vazir)
+                }
+            },
+        )
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(18.dp)).background(DlCard)
+            .border(1.dp, DlBorder, RoundedCornerShape(18.dp)).padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.IosShare, null, tint = Red, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (shareState == null) "اشتراک‌گذاری $listTitle"
+                     else "لینک اشتراک $listTitle فعال است",
+                    color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(if (shareState == null)
+                         "با لینک سایت فریم برای دیگران بفرست"
+                     else "هر کسی لینک را داشته باشد لیست را می‌بیند",
+                    color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+            }
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Red,
+                strokeWidth = 2.5.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (shareState == null) {
+            Button(
+                onClick = { confirmPublish = true },
+                enabled = !busy && itemCount > 0,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(13.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Red),
+            ) {
+                Text("ساختن لینک و اشتراک‌گذاری", fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { shareState?.let { sendLink(it.url) } },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(13.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red),
+                ) {
+                    Text("ارسال لینک", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { publish(false) },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(13.dp),
+                ) {
+                    Text("به‌روزرسانی", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { confirmRevoke = true },
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(13.dp),
+                ) {
+                    Text("لغو اشتراک", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
 /** صفحه کتابخانه، با تب‌های لیست دانلود، مشاهده‌ها و علاقه‌مندی‌ها. */
 @Composable
 fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
-                    resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit) {
+                    resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit,
+                    openSmart: (Movie) -> Unit = {}) {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var list by remember { mutableStateOf(Library.downloads(ctx)) }
     var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
     var favorites by remember { mutableStateOf(Library.favorites(ctx)) }
+    var tracking by remember {
+        mutableStateOf(FavNotify.smartRules(ctx).filter { it.anyEnabled })
+    }
     var storage by remember { mutableStateOf<FrameStorage?>(null) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
     var autoDelete by remember {
@@ -311,6 +489,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
             list = Library.downloads(ctx)
             continueList = Library.continueList(ctx)
             favorites = Library.favorites(ctx)
+            tracking = FavNotify.smartRules(ctx).filter { it.anyEnabled }
             if (loops % 3 == 0) {
                 storage = withContext(Dispatchers.IO) {
                     FrameDownloads.storage(ctx)
@@ -384,7 +563,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                 Column(Modifier.weight(1f)) {
                     Text("کتابخانه", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 30.sp)
-                    Text("لیست دانلود، مشاهده‌ها و علاقه‌مندی‌ها",
+                    Text("دانلودها، مشاهده‌ها، علاقه‌مندی‌ها و پیگیری من",
                         color = Silver, fontFamily = Vazir, fontSize = 14.sp)
                 }
                 Text("FRAME", color = Red, fontFamily = Vazir,
@@ -396,7 +575,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     .background(Card).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf("لیست دانلود", "مشاهده‌ها", "علاقه‌مندی‌ها")
+                listOf("لیست دانلود", "مشاهده‌ها", "علاقه‌مندی‌ها", "پیگیری من")
                     .forEachIndexed { i, label ->
                         Box(
                             Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
@@ -408,7 +587,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                             Text(label,
                                 color = if (tab == i) Color.White else Silver,
                                 fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp, maxLines = 1)
+                                fontSize = 12.sp, maxLines = 1)
                         }
                     }
             }
@@ -524,62 +703,72 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            1 -> if (continueList.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.History, "هنوز چیزی تماشا نکردی",
-                    "فیلم و سریال‌هایی که ببینی اینجا می‌آیند تا از همان‌جا ادامه بدهی.")
-                else LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    gridItems(continueList.distinctBy { it.movie.id + it.epLabel },
-                        key = { it.movie.id + it.epLabel }) { e ->
-                        val frac = if (e.durationMs > 0)
-                            (e.positionMs.toFloat() / e.durationMs)
-                                .coerceIn(0f, 1f) else 0f
-                        val watchedFull = frac >= 0.90f
-                        Column(Modifier.clickable { resume(e) }) {
-                            Box {
-                                NetImage(e.movie.poster,
-                                    Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(10.dp)))
-                                Box(
-                                    Modifier.align(Alignment.TopStart).padding(4.dp)
-                                        .size(28.dp).clip(CircleShape)
-                                        .background(Color(0xCC000000)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Filled.Visibility, null,
-                                        tint = if (watchedFull)
-                                            Color(0xFF22C55E) else Color(0xFF9E9E9E),
-                                        modifier = Modifier.size(17.dp))
-                                }
+            1 -> Column(Modifier.fillMaxSize()) {
+                ShareListBar(SharedLists.KIND_WATCH, "لیست تماشا",
+                    continueList.distinctBy { it.movie.id to it.movie.isTv }.size)
+                if (continueList.isEmpty()) Box(Modifier.weight(1f)) {
+                    DownloadsEmptyState(
+                        Icons.Filled.History, "هنوز چیزی تماشا نکردی",
+                        "فیلم و سریال‌هایی که ببینی اینجا می‌آیند تا از همان‌جا ادامه بدهی.")
+                } else LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                gridItems(continueList.distinctBy { it.movie.id + it.epLabel },
+                    key = { it.movie.id + it.epLabel }) { e ->
+                    val frac = if (e.durationMs > 0)
+                        (e.positionMs.toFloat() / e.durationMs)
+                            .coerceIn(0f, 1f) else 0f
+                    val watchedFull = frac >= 0.90f
+                    Column(Modifier.clickable { resume(e) }) {
+                        Box {
+                            NetImage(e.movie.poster,
+                                Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .clip(RoundedCornerShape(10.dp)))
+                            Box(
+                                Modifier.align(Alignment.TopStart).padding(4.dp)
+                                    .size(28.dp).clip(CircleShape)
+                                    .background(Color(0xCC000000)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Visibility, null,
+                                    tint = if (watchedFull)
+                                        Color(0xFF22C55E) else Color(0xFF9E9E9E),
+                                    modifier = Modifier.size(17.dp))
                             }
-                            Spacer(Modifier.height(5.dp))
-                            Text(e.movie.title, color = Color.White,
-                                fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(listOf(e.epLabel,
-                                e.movie.genres.firstOrNull() ?: "",
-                                if (e.movie.year > 0) e.movie.year.toString() else "")
-                                .filter { it.isNotBlank() }.joinToString(" • "),
-                                color = Silver, fontFamily = Vazir, fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (watchedFull) "کامل دیده‌ای" else "نصفه دیده‌ای",
-                                color = if (watchedFull) Color(0xFF22C55E) else Silver,
-                                fontFamily = Vazir, fontSize = 12.sp)
                         }
+                        Spacer(Modifier.height(5.dp))
+                        Text(e.movie.title, color = Color.White,
+                            fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Text(listOf(e.epLabel,
+                            e.movie.genres.firstOrNull() ?: "",
+                            if (e.movie.year > 0) e.movie.year.toString() else "")
+                            .filter { it.isNotBlank() }.joinToString(" • "),
+                            color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (watchedFull) "کامل دیده‌ای" else "نصفه دیده‌ای",
+                            color = if (watchedFull) Color(0xFF22C55E) else Silver,
+                            fontFamily = Vazir, fontSize = 12.sp)
                     }
                 }
-            else -> if (favorites.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.Bookmark, "هنوز چیزی را ذخیره نکرده‌ای",
-                    "روی علامت بوکمارک «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+            }
+            }
+            2 -> Column(Modifier.fillMaxSize()) {
+                ShareListBar(SharedLists.KIND_FAVORITES, "لیست علاقه‌مندی‌ها",
+                    favorites.size)
+                if (favorites.isEmpty()) Box(Modifier.weight(1f)) {
+                    DownloadsEmptyState(
+                        Icons.Filled.Favorite, "هنوز چیزی را ذخیره نکرده‌ای",
+                        "روی قلب علاقه‌مندی در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+                }
                 else LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -592,8 +781,38 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                                 Library.toggleFavorite(ctx, m)
                                 favorites = Library.favorites(ctx)
                             }, modifier = Modifier.align(Alignment.TopStart)) {
-                                Icon(Icons.Filled.Bookmark,
+                                Icon(Icons.Filled.Favorite,
                                     "حذف از علاقه‌مندی‌ها", tint = Red)
+                            }
+                        }
+                    }
+                }
+            }
+            else -> if (tracking.isEmpty()) DownloadsEmptyState(
+                    Icons.Filled.Notifications, "هنوز چیزی را پیگیری نمی‌کنی",
+                    "روی زنگوله بالای صفحه هر فیلم و سریال بزن تا از قسمت جدید و کیفیت بهترش باخبر شوی و اینجا بیاید.")
+                else LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(tracking, key = { it.key }) { rule ->
+                        Box {
+                            MovieCard(rule.movie, Modifier.fillMaxWidth()) {
+                                open(rule.movie)
+                            }
+                            Box(
+                                Modifier.align(Alignment.TopStart).padding(4.dp)
+                                    .size(34.dp).clip(CircleShape)
+                                    .background(Color(0xCC000000))
+                                    .clickable { openSmart(rule.movie) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Notifications,
+                                    "تنظیمات پیگیری", tint = Red,
+                                    modifier = Modifier.size(20.dp))
                             }
                         }
                     }
