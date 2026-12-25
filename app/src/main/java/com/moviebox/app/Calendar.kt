@@ -115,7 +115,9 @@ private fun jalaliLabel(date: LocalDate, withYear: Boolean = false): String {
 }
 
 @Composable
-private fun FeatureHeader(title: String, subtitle: String) {
+private fun FeatureHeader(title: String, subtitle: String,
+                          actionLabel: String? = null,
+                          onAction: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
             Text(title, color = Color.White, fontFamily = Vazir,
@@ -123,8 +125,27 @@ private fun FeatureHeader(title: String, subtitle: String) {
             Text(subtitle, color = FeatureMuted, fontFamily = Vazir,
                 fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        Text("FRAME", color = Red, fontFamily = Vazir,
-            fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Column(horizontalAlignment = Alignment.End) {
+            Text("FRAME", color = Red, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            if (actionLabel != null && onAction != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.clip(RoundedCornerShape(50))
+                        .background(Color(0xFF26262C))
+                        .border(1.dp, FeatureBorder, RoundedCornerShape(50))
+                        .clickable { onAction() }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.BarChart, null, tint = Color(0xFFFFC46B),
+                        modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(actionLabel, color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+        }
     }
 }
 
@@ -175,6 +196,7 @@ data class CalendarEntry(
     val year: Int,
     val weight: Int,
     val inList: Boolean,
+    val hasRule: Boolean = false,
     val movie: Movie? = null,
     val seasonEpisodes: Map<Int, List<Int>> = emptyMap(),
 ) {
@@ -293,11 +315,13 @@ fun groupCalendarEntries(entries: List<CalendarEntry>): List<CalendarEntry> {
             year = sorted.firstOrNull { it.year > 0 }?.year ?: 0,
             weight = sorted.maxOf { it.weight },
             inList = sorted.any { it.inList },
+            hasRule = sorted.any { it.hasRule },
             movie = sorted.firstNotNullOfOrNull { it.movie },
             seasonEpisodes = seasonEpisodes,
         )
     }.sortedWith(
         compareByDescending<CalendarEntry> { it.inList }
+            .thenByDescending { it.hasRule }
             .thenBy { if (it.hasExactTime) it.airMs else Long.MAX_VALUE }
             .thenByDescending { it.weight }
             .thenBy { Titles.norm(it.originalTitle) }
@@ -534,14 +558,21 @@ private fun loadCalendar(ctx: android.content.Context,
                          date: LocalDate): CalendarLoadResult {
     val tehran = ZoneId.of("Asia/Tehran")
     val favorites = Library.favorites(ctx)
+    val rules = FavNotify.smartRules(ctx)
     fun inList(imdb: String, title: String): Boolean = favorites.any { fav ->
         (imdb.isNotBlank() && fav.imdb.equals(imdb, true)) ||
             Titles.normAliases(fav).contains(Titles.norm(title))
     }
+    fun hasRule(imdb: String, title: String): Boolean = rules.any { rule ->
+        (imdb.isNotBlank() && rule.movie.imdb.equals(imdb, true)) ||
+            Titles.normAliases(rule.movie).contains(Titles.norm(title))
+    }
     // کش فقط داده پخش را نگه می‌دارد؛ وضعیت لیست و اعلان هر بار تازه می‌شود.
     fun decorate(entries: List<CalendarEntry>): List<CalendarEntry> =
         entries.map { entry ->
-            entry.copy(inList = inList(entry.imdb, entry.originalTitle))
+            entry.copy(
+                inList = inList(entry.imdb, entry.originalTitle),
+                hasRule = hasRule(entry.imdb, entry.originalTitle))
         }.let { groupCalendarEntries(it) }
 
     synchronized(calendarCache) {
@@ -670,6 +701,7 @@ private fun loadCalendar(ctx: android.content.Context,
                         imdb = imdb, year = year,
                         weight = show.optInt("weight"),
                         inList = inList(imdb, title),
+                        hasRule = hasRule(imdb, title),
                     )
                 }
                 out
@@ -741,6 +773,8 @@ class CalendarUiState {
 
 @Composable
 fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
+                   openSmart: (Movie, Int, Int) -> Unit,
+                   openBoxOffice: () -> Unit,
                    state: CalendarUiState = remember { CalendarUiState() }) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -787,11 +821,12 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
         }
     }
 
-    fun resolve(entry: CalendarEntry) {
+    fun resolve(entry: CalendarEntry, smart: Boolean) {
         if (resolvingKey != null) return
         val known = entry.movie
         if (known != null) {
-            openDetail(known, entry.season, entry.episode)
+            if (smart) openSmart(known, entry.season, entry.episode)
+            else openDetail(known, entry.season, entry.episode)
             return
         }
         resolvingKey = entry.key
@@ -811,7 +846,8 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                 Toast.makeText(ctx,
                     "این عنوان در فریم پیدا نشد؛ شاید هنوز ثبت نشده باشد",
                     Toast.LENGTH_LONG).show()
-            } else openDetail(movie, entry.season, entry.episode)
+            } else if (smart) openSmart(movie, entry.season, entry.episode)
+            else openDetail(movie, entry.season, entry.episode)
         }
     }
 
@@ -834,7 +870,8 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            FeatureHeader("تقویم پخش", "برنامه روزانه سریال‌های دنیا")
+            FeatureHeader("تقویم پخش", "برنامه روزانه سریال‌های دنیا",
+                "باکس‌آفیس") { openBoxOffice() }
             Spacer(Modifier.height(18.dp))
             // طرح ۱ تأییدشده: نوار شیشه‌ای یکپارچه، هفت سگمنت هم‌عرض و
             // فقط روز انتخابی با قرص قرمز داخلی؛ بدون کارت جدا برای هر روز.
@@ -947,7 +984,7 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
                     .background(FeatureCard)
                     .border(1.dp, FeatureBorder, RoundedCornerShape(20.dp))
-                    .clickable { resolve(entry) }
+                    .clickable { resolve(entry, smart = false) }
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1002,10 +1039,25 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                             fontWeight = FontWeight.Bold, fontSize = 12.sp,
                             maxLines = 1)
                     }
-                    if (resolvingKey == entry.key) {
-                        Spacer(Modifier.height(10.dp))
-                        CircularProgressIndicator(color = Red,
-                            modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        Modifier.clip(RoundedCornerShape(12.dp))
+                            .clickable { resolve(entry, smart = true) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (resolvingKey == entry.key) {
+                            CircularProgressIndicator(color = Red,
+                                modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Notifications, "اعلان هوشمند",
+                                tint = if (entry.hasRule) Red else FeatureMuted,
+                                modifier = Modifier.size(27.dp))
+                        }
+                        Text(if (entry.hasRule) "یادآوری" else "بدون اعلان",
+                            color = if (entry.hasRule) Color(0xFFFF3B47)
+                                else FeatureMuted,
+                            fontFamily = Vazir, fontSize = 11.sp, maxLines = 1)
                     }
                 }
             }

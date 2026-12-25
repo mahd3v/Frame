@@ -196,6 +196,18 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         (Prefs.get(ctx, "sub_aspect").toIntOrNull() ?: 0).coerceIn(0, 2)) }
     // ۰ اصلی، ۱ تمام‌صفحه، ۲ کشیده
     var subStyle by remember { mutableStateOf(loadSubtitleStyle(ctx)) }
+    // تأخیر زنده زیرنویس/صدا؛ با عوض شدن منبع پلیر تازه ساخته می‌شود و
+    // پردازشگر صدا هم تازه است تا وضعیت بافر قبلی روی منبع تازه ننشیند.
+    val subtitleDelayHolder = remember(sourceKey(currentSource), file?.absolutePath, attempt) {
+        SubtitleDelayHolder(subStyle.subtitleDelayMs)
+    }
+    val audioDelayProcessor = remember(sourceKey(currentSource), file?.absolutePath, attempt) {
+        AudioDelayProcessor(subStyle.audioDelayMs)
+    }
+    LaunchedEffect(subStyle.subtitleDelayMs, subStyle.audioDelayMs) {
+        subtitleDelayHolder.delayMs = subStyle.subtitleDelayMs
+        audioDelayProcessor.targetDelayMs = subStyle.audioDelayMs
+    }
     var tracksVersion by remember { mutableIntStateOf(0) }
     var subtitlesOffByUser by remember { mutableStateOf(false) }
     // راست؟، ثانیه، زمان نمایش — زمان باعث می‌شود هر دابل‌تپ یک رویداد تازه باشد
@@ -638,6 +650,8 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                     .build())
             }
             ExoPlayer.Builder(ctx)
+                .setRenderersFactory(FrameRenderersFactory(
+                    ctx, audioDelayProcessor) { subtitleDelayHolder.delayMs })
                 .setTrackSelector(trackSelector)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
@@ -724,10 +738,11 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     }
 
     // همگام‌سازی زیرنویس دوم با موقعیت پلیر، جدا از حلقه آمار تا تأخیرش محسوس نباشد
-    LaunchedEffect(secondaryVisible, secondaryCues) {
+    LaunchedEffect(secondaryVisible, secondaryCues, subStyle.subtitleDelayMs) {
         if (!secondaryVisible) { secondaryCueText = ""; return@LaunchedEffect }
         while (true) {
-            val pos = playerRef?.currentPosition ?: 0L
+            // همان تأخیر زیرنویس اصلی روی زیرنویس دوم هم اعمال می‌شود
+            val pos = (playerRef?.currentPosition ?: 0L) - subStyle.subtitleDelayMs
             secondaryCueText = secondaryCues.firstOrNull {
                 pos in it.startMs..it.endMs
             }?.text ?: ""

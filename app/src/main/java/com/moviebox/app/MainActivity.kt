@@ -55,8 +55,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -211,6 +215,9 @@ sealed class Screen {
     object Search : Screen()
     object SmartSearch : Screen()
     object Calendar : Screen()
+    object BoxOffice : Screen()
+    data class SmartNotification(val movie: Movie, val season: Int = 0,
+                                 val episode: Int = 0) : Screen()
     object Downloads : Screen()
     object Settings : Screen()
     object Notifications : Screen()
@@ -218,6 +225,13 @@ sealed class Screen {
                       val initialEpisode: Int = 0) : Screen()
     data class Player(val req: PlayReq) : Screen()
 }
+
+/** مبدأ جزئیات روی پشته می‌رود تا بک دقیقاً به همان بخش قبلی برگردد. */
+fun pushDetailOrigin(stack: List<Screen>, current: Screen): List<Screen> =
+    stack + current
+
+fun popDetailOrigin(stack: List<Screen>): Pair<Screen?, List<Screen>> =
+    stack.lastOrNull() to stack.dropLast(1)
 
 @Composable
 fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
@@ -268,6 +282,7 @@ fun App() {
         ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         runCatching { FavNotify.schedule(ctx) }
+        runCatching { FrameDownloads.recover(ctx) }
         runCatching {
             if (!FavNotify.hasPermission(ctx) &&
                 android.os.Build.VERSION.SDK_INT >= 33)
@@ -305,7 +320,9 @@ fun App() {
     // مبدأ تقویم جدا نگه داشته می‌شود تا برگشت از جزئیات به همان تقویم
     // برگردد؛ پشته عنوان‌های مرتبط مثل قبل یک‌به‌یک عقب می‌رود.
     var detailOrigin by remember { mutableStateOf<Screen?>(null) }
+    var smartReturn by remember { mutableStateOf<Screen>(Screen.Home) }
     val calendarUiState = remember { CalendarUiState() }
+    val boxOfficeUiState = remember { BoxOfficeUiState() }
     fun openDetail(movie: Movie) {
         detailStack = emptyList()
         detailOrigin = null
@@ -315,6 +332,15 @@ fun App() {
         detailStack = emptyList()
         detailOrigin = Screen.Calendar
         screen = Screen.Detail(movie, season, episode)
+    }
+    fun openBoxOfficeDetail(movie: Movie) {
+        detailStack = emptyList()
+        detailOrigin = Screen.BoxOffice
+        screen = Screen.Detail(movie)
+    }
+    fun openSmart(movie: Movie, season: Int = 0, episode: Int = 0) {
+        smartReturn = screen
+        screen = Screen.SmartNotification(movie, season, episode)
     }
     fun openRelated(current: Screen.Detail, movie: Movie) {
         if (movie.id != current.movie.id) detailStack = detailStack + current
@@ -328,6 +354,9 @@ fun App() {
         } else if (detailOrigin is Screen.Calendar) {
             detailOrigin = null
             screen = Screen.Calendar
+        } else if (detailOrigin is Screen.BoxOffice) {
+            detailOrigin = null
+            screen = Screen.BoxOffice
         } else {
             homeRefresh++; screen = Screen.Home
         }
@@ -620,8 +649,10 @@ fun App() {
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
-        screen is Screen.Notifications || screen is Screen.Calendar) {
-        if (screen is Screen.Detail) backFromDetail()
+        screen is Screen.Notifications || screen is Screen.Calendar ||
+        screen is Screen.BoxOffice || screen is Screen.SmartNotification) {
+        if (screen is Screen.SmartNotification) screen = smartReturn
+        else if (screen is Screen.Detail) backFromDetail()
         else {
             detailStack = emptyList(); detailOrigin = null
             homeRefresh++; screen = Screen.Home
@@ -665,13 +696,29 @@ fun App() {
                     openDetail = { movie, season, episode ->
                         openCalendarDetail(movie, season, episode)
                     },
+                    openSmart = { movie, season, episode ->
+                        openSmart(movie, season, episode)
+                    },
+                    openBoxOffice = { screen = Screen.BoxOffice },
                     state = calendarUiState)
+                is Screen.BoxOffice -> BoxOfficeScreen(
+                    openDetail = { openBoxOfficeDetail(it) },
+                    openSmart = { openSmart(it) },
+                    openCalendar = { screen = Screen.Calendar },
+                    state = boxOfficeUiState)
+                is Screen.SmartNotification -> SmartNotificationScreen(
+                    s.movie, s.season, s.episode,
+                    onBack = { screen = smartReturn })
                 is Screen.Downloads -> DownloadsScreen(
                     playLocal = { entry ->
                         screen = Screen.Player(PlayReq(
-                            Movie(entry.magnet.hashCode().toString(), entry.title, 0, 0.0, "", "", "",
-                                emptyList(), "", 0),
-                            null, File(entry.filePath), null))
+                            entry.movieSnapshot(),
+                            null, File(entry.filePath),
+                            entry.subtitlePath.takeIf { it.isNotBlank() }
+                                ?.let { File(it) }?.takeIf { it.exists() },
+                            epLabel = if (entry.season > 0 && entry.episode > 0)
+                                "فصل ${entry.season} قسمت ${entry.episode}" else "",
+                            season = entry.season, episode = entry.episode))
                     },
                     open = { openDetail(it) },
                     resume = { entry ->
@@ -694,7 +741,10 @@ fun App() {
                     DetailScreen(s.movie, s.initialSeason, s.initialEpisode,
                         onBack = { backFromDetail() },
                         requireLogin = { detailStack = emptyList(); detailOrigin = null; screen = Screen.Settings },
-                        open = { openRelated(s, it) }) { req ->
+                        open = { openRelated(s, it) },
+                        openSmart = { movie, season, episode ->
+                            openSmart(movie, season, episode)
+                        }) { req ->
                         screen = Screen.Player(req)
                     }
                 }
@@ -754,8 +804,9 @@ fun App() {
                     listOf(
                         Triple(Icons.Outlined.Home, "خانه", screen is Screen.Home),
                         Triple(Icons.Outlined.Search, "جستجو", screen is Screen.Search),
-                        Triple(Icons.Outlined.CalendarMonth, "تقویم", screen is Screen.Calendar),
-                        Triple(Icons.Outlined.Download, "دانلودها", screen is Screen.Downloads),
+                        Triple(Icons.Outlined.CalendarMonth, "تقویم",
+                            screen is Screen.Calendar || screen is Screen.BoxOffice),
+                        Triple(null, "کتابخانه", screen is Screen.Downloads),
                         Triple(Icons.Outlined.Person, "فریم من", screen is Screen.Settings),
                     ).forEachIndexed { i, (icon, label, sel) ->
                         val tint = if (sel) Red else Color(0xFFD6D6DA)
@@ -773,7 +824,11 @@ fun App() {
                                     }
                                 }.padding(vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                            if (icon == null) {
+                                LibraryShelfIcon(tint, Modifier.size(27.dp))
+                            } else {
+                                Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(label, color = tint, fontFamily = Vazir, fontSize = 11.sp,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
@@ -782,6 +837,47 @@ fun App() {
                 }
             }
         }
+    }
+}
+
+/**
+ * آیکون تأییدشده «کتابخانه»: سه جلد/پوستر روی قفسه، جلد وسط بلندتر با دکمه پخش.
+ * هندسه همان گزینه ۱ طرح محمد است و با رنگ فعال/غیرفعال ناوبری رسم می‌شود.
+ */
+@Composable
+fun LibraryShelfIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val u = minOf(size.width / 76f, size.height / 60f)
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val stroke = Stroke(width = 5.5f * u)
+        fun spine(x1: Float, y1: Float, x2: Float, y2: Float, fill: Color? = null) {
+            val topLeft = Offset(cx + x1 * u, cy + y1 * u)
+            val spineSize = Size((x2 - x1) * u, (y2 - y1) * u)
+            val radius = CornerRadius(4f * u, 4f * u)
+            if (fill != null) {
+                drawRoundRect(fill, topLeft, spineSize, radius)
+            }
+            drawRoundRect(color, topLeft, spineSize, radius, style = stroke)
+        }
+        spine(-30f, -16f, -13f, 20f)
+        spine(-8f, -27f, 9f, 20f,
+            fill = if (color == Red) Color(0xFF780810) else color.copy(alpha = 0.18f))
+        spine(14f, -16f, 30f, 20f)
+        val play = Path().apply {
+            moveTo(cx - 3f * u, cy - 8f * u)
+            lineTo(cx - 3f * u, cy + 6f * u)
+            lineTo(cx + 6f * u, cy - 1f * u)
+            close()
+        }
+        drawPath(play, Color.White)
+        drawLine(
+            color = color,
+            start = Offset(cx - 36f * u, cy + 27f * u),
+            end = Offset(cx + 36f * u, cy + 27f * u),
+            strokeWidth = 6.5f * u,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -1763,79 +1859,15 @@ fun SourceRow(src: Source, playOnly: Boolean,
     }
 }
 
-// اسکوپ مستقل دانلود: بستن صفحه جزئیات نباید دانلود را وسط راه بکشد
-private val downloadScope =
-    kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO)
-private val activeDownloadKeys =
-    java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
-/** دانلود آفلاین: تورنت در پس‌زمینه دانلود می‌شود و در صفحه دانلودها دیده می‌شود */
-fun startOfflineDownload(ctx: android.content.Context, title: String, src: Source,
-                         scope: kotlinx.coroutines.CoroutineScope, poster: String = "") {
-    val appCtx = ctx.applicationContext
-    if (Prefs.wifiOnlyDownload(ctx) && !Prefs.onWifi(ctx)) {
-        Toast.makeText(ctx, "دانلود فقط با وای‌فای فعال است؛ به وای‌فای وصل شو یا از تنظیمات خاموشش کن",
-            Toast.LENGTH_LONG).show()
-        return
-    }
-    if (src.isDirect) {
-        // دانلود مستقیم فایل (HLS دانلود نمی‌شود؛ فقط لینک فایل مستقیم)
-        if (src.url.contains(".m3u8", true)) {
-            Toast.makeText(ctx, "این منبع فقط پخش مستقیم است و دانلود ندارد", Toast.LENGTH_LONG).show()
-            return
-        }
-        if (!activeDownloadKeys.add(src.url)) {
-            Toast.makeText(ctx, "این دانلود از قبل در حال انجام است", Toast.LENGTH_LONG).show()
-            return
-        }
-        Library.saveDownload(appCtx, DownloadEntry(title, src.url, "", false, poster))
-        Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
-        downloadScope.launch {
-            try {
-                // پسوند فقط از بخش آخر مسیر و فقط اگر امن بود؛ وگرنه mp4
-                val lastSeg = src.url.substringBefore("?").substringAfterLast("/")
-                val rawExt = lastSeg.substringAfterLast(".", "").lowercase()
-                val ext = if (rawExt in setOf("mp4", "mkv", "avi", "mov", "webm", "m4v"))
-                    rawExt else "mp4"
-                // نام فایل از خود لینک: دو عنوان هم‌نام/هم‌هش روی هم نمی‌نویسند
-                val dest = File(appCtx.filesDir,
-                    "downloads/${(title + "|" + src.url).hashCode()}.$ext")
-                val ok = Api.downloadFile(src.url, dest) { }
-                Library.saveDownload(appCtx, DownloadEntry(title, src.url,
-                    if (ok) dest.absolutePath else "", ok, poster))
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                Library.saveDownload(appCtx, DownloadEntry(title, src.url, "", false, poster))
-            } finally { activeDownloadKeys.remove(src.url) }
-        }
-        return
-    }
-    if (!activeDownloadKeys.add(src.magnet)) {
-        Toast.makeText(ctx, "این دانلود از قبل در حال انجام است", Toast.LENGTH_LONG).show()
-        return
-    }
-    Library.saveDownload(appCtx, DownloadEntry(title, src.magnet, "", false, poster))
-    Toast.makeText(ctx, "دانلود شروع شد؛ در صفحه دانلودها ببین", Toast.LENGTH_LONG).show()
-    downloadScope.launch {
-        try {
-            val f = TorrentStream.start(appCtx, src.magnet)
-            if (f != null) {
-                Library.saveDownload(appCtx,
-                    DownloadEntry(title, src.magnet, f.absolutePath, false, poster))
-                while (TorrentStream.activeMagnet == src.magnet) {
-                    val (p, _, _) = TorrentStream.progress()
-                    if (p >= 0.999f) {
-                        Library.saveDownload(appCtx,
-                            DownloadEntry(title, src.magnet, f.absolutePath, true, poster))
-                        break
-                    }
-                    delay(3000)
-                }
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { /* ورودی دانلود می‌ماند تا کاربر دوباره تلاش کند */ }
-        finally { activeDownloadKeys.remove(src.magnet) }
-    }
+/**
+ * دانلود آفلاین از صف فریم رد می‌شود: یک دانلود هم‌زمان، بقیه در صف،
+ * با توقف/ادامه و وضعیت واقعی در صفحه دانلودها.
+ */
+fun startOfflineDownload(ctx: android.content.Context, movie: Movie, src: Source,
+                         scope: kotlinx.coroutines.CoroutineScope,
+                         season: Int = 0, episode: Int = 0) {
+    val result = FrameDownloads.enqueue(ctx, movie, src, season, episode)
+    Toast.makeText(ctx, result.message, Toast.LENGTH_LONG).show()
 }
 
 
@@ -2248,10 +2280,203 @@ fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.Ima
     }
 }
 
+/** ردیف ورود به اعلان هوشمند در صفحه جزئیات؛ وضعیت قانون واقعی خوانده می‌شود. */
+@Composable
+fun SmartNotifyRow(movie: Movie, season: Int, episode: Int,
+                   onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    val hasRule = remember(movie.id, movie.imdb) {
+        FavNotify.smartRuleFor(ctx, movie)?.anyEnabled == true
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF17171B))
+            .border(1.dp, Color(0xFF2C2C33), RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Notifications, null,
+            tint = if (hasRule) Red else Silver, modifier = Modifier.size(23.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("اعلان هوشمند", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(if (hasRule) "روشن است؛ برای تغییر بزن"
+                else "قسمت جدید، کیفیت خوب، دوبله یا زیرنویس را خبر می‌کنیم",
+                color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+        }
+        Icon(Icons.Filled.ChevronLeft, null, tint = Silver,
+            modifier = Modifier.size(22.dp))
+    }
+}
+
+fun faSize(bytes: Long): String {
+    if (bytes <= 0) return "نامشخص"
+    val text = when {
+        bytes >= 1_073_741_824L -> "%.1f گیگ".format(bytes / 1073741824.0)
+        bytes >= 1_048_576L -> "%.0f مگ".format(bytes / 1048576.0)
+        else -> "%.0f کیلوبایت".format(bytes / 1024.0)
+    }
+    return text.map { c -> when {
+        c.isDigit() -> '۰' + (c - '0')
+        c == '.' -> '٫'
+        else -> c
+    } }.joinToString("")
+}
+
+/**
+ * کارت دانلود فصل کامل، عین طرح تأییدشده: کیفیت انتخابی، حجم تقریبی از
+ * حجم واقعی منبع هر قسمت، و صف شدن تک‌تک قسمت‌ها.
+ */
+@Composable
+fun SeasonDownloadCard(movie: Movie, season: Int, episodes: List<Episode>) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var quality by remember(movie.id, season) { mutableIntStateOf(1080) }
+    var plan by remember(movie.id, season, quality) {
+        mutableStateOf<SeasonPlan?>(null)
+    }
+    var preparing by remember(movie.id, season, quality) { mutableStateOf(false) }
+    var enqueueing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(movie.id, season, quality, episodes.size) {
+        if (episodes.isEmpty()) return@LaunchedEffect
+        preparing = true
+        plan = null
+        try {
+            plan = withContext(Dispatchers.IO) {
+                FrameDownloads.prepareSeason(ctx, movie, season, episodes, quality)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            plan = null
+        } finally {
+            preparing = false
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brush.verticalGradient(
+                listOf(Color(0xFF2A0D10), Color(0xFF141014))))
+            .border(1.dp, Color(0xFF5A151D), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        NetImage(movie.poster,
+            Modifier.width(92.dp).height(128.dp).clip(RoundedCornerShape(14.dp)),
+            movie.title.take(1))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("دانلود فصل کامل", color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Text("${movie.title} • فصل ${faDigits(season)}",
+                color = Color.White, fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (episodes.isEmpty()) "در حال گرفتن قسمت‌های فصل…"
+                else "${faDigits(episodes.size)} قسمت • زیرنویس فارسی هر قسمت بررسی می‌شود",
+                color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                lineHeight = 19.sp)
+            Spacer(Modifier.height(9.dp))
+            // هر سه کیفیت دقیقاً هم‌عرض و هم‌ارتفاع‌اند؛ در عرض گوشی و با فونت
+            // بزرگ‌تر هم متن 2160p نباید عمودی بشکند یا دکمه آخر فشرده شود.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                listOf(720, 1080, 2160).forEach { q ->
+                    val isSelected = quality == q
+                    Box(
+                        Modifier.weight(1f).height(38.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isSelected) Red else Color(0xFF26262C))
+                            .border(1.dp, if (isSelected) Red
+                                else Color(0xFF3A3A40), RoundedCornerShape(50))
+                            .clickable { quality = q }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("${q}p", color = Color.White, fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                            maxLines = 1, softWrap = false,
+                            textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            val currentPlan = plan
+            Text(when {
+                episodes.isEmpty() -> "حجم تقریبی: در حال بررسی…"
+                preparing -> "حجم تقریبی: در حال بررسی لینک قسمت‌ها…"
+                currentPlan == null -> "حجم تقریبی: بررسی نشد؛ دوباره کیفیت را بزن"
+                currentPlan.found.isEmpty() ->
+                    "برای این فصل با این کیفیت لینکی پیدا نشد"
+                else -> buildString {
+                    append("حجم تقریبی: ")
+                    append(faSize(currentPlan.knownBytes))
+                    if (currentPlan.unknownSizeCount > 0)
+                        append(" + حجم نامشخص ${faDigits(currentPlan.unknownSizeCount)} قسمت")
+                    if (currentPlan.fallbackCount > 0)
+                        append(" • ${faDigits(currentPlan.fallbackCount)} قسمت با نزدیک‌ترین کیفیت")
+                    if (currentPlan.missing.isNotEmpty())
+                        append(" • ${faDigits(currentPlan.missing.size)} قسمت لینک ندارد")
+                }
+            }, color = Color(0xFFFFC46B), fontFamily = Vazir,
+                fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 21.sp)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    val readyPlan = plan ?: return@Button
+                    if (enqueueing || readyPlan.found.isEmpty()) return@Button
+                    enqueueing = true
+                    scope.launch {
+                        try {
+                            val (queued, already) = withContext(Dispatchers.IO) {
+                                FrameDownloads.enqueueSeason(ctx, readyPlan)
+                            }
+                            Toast.makeText(ctx, buildString {
+                                append("${faDigits(queued)} قسمت در صف دانلود رفت")
+                                if (already > 0)
+                                    append("؛ ${faDigits(already)} قسمت از قبل بود")
+                                if (readyPlan.missing.isNotEmpty())
+                                    append("؛ ${faDigits(readyPlan.missing.size)} قسمت لینک نداشت")
+                            }, Toast.LENGTH_LONG).show()
+                        } finally {
+                            enqueueing = false
+                        }
+                    }
+                },
+                enabled = !preparing && !enqueueing &&
+                    (plan?.found?.isNotEmpty() == true),
+                colors = ButtonDefaults.buttonColors(containerColor = Red),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.height(48.dp),
+            ) {
+                if (preparing || enqueueing) {
+                    CircularProgressIndicator(color = Color.White,
+                        modifier = Modifier.size(19.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                } else {
+                    Icon(Icons.Filled.Download, null, tint = Color.White,
+                        modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(7.dp))
+                }
+                Text("دانلود فصل", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
 @Composable
 fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                  onBack: () -> Unit, requireLogin: () -> Unit,
-                 open: (Movie) -> Unit = {}, play: (PlayReq) -> Unit) {
+                 open: (Movie) -> Unit = {},
+                 openSmart: (Movie, Int, Int) -> Unit = { _, _, _ -> },
+                 play: (PlayReq) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     // جزئیات/فصل/قسمت از کش حافظه/دیسک و منبع‌ها از کش حافظه فوری می‌آیند؛
@@ -2903,6 +3128,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         if (m != null && !epLoading && epSources.none { it.isDirect })
                             selectedEp?.let { loadEpisode(it) }
                     }
+                    SmartNotifyRow(movie, selectedEp?.season ?: season,
+                        selectedEp?.number ?: 0) {
+                        openSmart(movie, selectedEp?.season ?: season,
+                            selectedEp?.number ?: 0)
+                    }
                 }
                 if (epBoxMode != null) {
                     // چیپ‌های فصل
@@ -2919,6 +3149,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                                 Text("فصل ${faDigits(s)}", color = Color.White, fontFamily = Vazir,
                                     fontWeight = FontWeight.Bold)
                             }
+                        }
+                    }
+                    if (epBoxMode == "download" && flowStep == 1) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            SeasonDownloadCard(movie, season, episodes)
                         }
                     }
                     if (flowStep == 2) {
@@ -2953,9 +3188,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                                     val targets = episodes.filter {
                                         "${it.season}:${it.number}" in downloadChecked }
                                     if (targets.size <= 1) {
-                                        startOfflineDownload(ctx,
-                                            "${movie.title} فصل ${selEp.season} قسمت ${selEp.number}",
-                                            src, scope, movie.poster)
+                                        startOfflineDownload(ctx, movie, src, scope,
+                                            selEp.season, selEp.number)
                                     } else if (!downloadBusy) {
                                         downloadBusy = true
                                         Toast.makeText(ctx,
@@ -2974,9 +3208,9 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                                                     val pick = list.firstOrNull { it.isDirect &&
                                                         (wantQ == null || it.quality.contains(wantQ)) }
                                                         ?: list.firstOrNull { it.isDirect }
-                                                    if (pick != null) startOfflineDownload(ctx,
-                                                        "${movie.title} فصل ${ep.season} قسمت ${ep.number}",
-                                                        pick, scope, movie.poster)
+                                                    if (pick != null) startOfflineDownload(
+                                                        ctx, movie, pick, scope,
+                                                        ep.season, ep.number)
                                                 }
                                             } finally { downloadBusy = false }
                                         }
@@ -3072,13 +3306,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     PlayDownloadPills(sources, loading, movieBoxMode) { m ->
                         movieBoxMode = m
                     }
+                    SmartNotifyRow(movie, 0, 0) { openSmart(movie, 0, 0) }
                 }
                 if (movieBoxMode != null) {
                     Spacer(Modifier.height(8.dp))
                     Box(Modifier.padding(horizontal = 16.dp)) {
                         SourceBoxes(sources, loading, movie.trailer,
                             onPlay = { src -> play(PlayReq(movie, src, null, null, sources = sources)) },
-                            onDownload = { src -> startOfflineDownload(ctx, movie.title, src, scope, movie.poster) },
+                            onDownload = { src -> startOfflineDownload(ctx, movie, src, scope) },
                             only = movieBoxMode, linksOnly = true)
                     }
                 }
@@ -3110,183 +3345,6 @@ fun DownloadsEmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, t
 
 /** تب دانلودها به سبک دیجی‌مووی با رنگ قرمز/مشکی فریم:
  *  لیست دانلود / مشاهده‌ها (ادامه تماشا) / علاقه‌مندی‌ها (مخصوص کاربر واردشده) */
-@Composable
-fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
-                    resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit) {
-    val ctx = LocalContext.current
-    var tab by remember { mutableStateOf(0) }
-    var list by remember { mutableStateOf(Library.downloads(ctx)) }
-    var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
-    var favorites by remember { mutableStateOf(Library.favorites(ctx)) }
-    var activeProgress by remember { mutableStateOf(0f) }
-    var activeRate by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            list = Library.downloads(ctx)
-            continueList = Library.continueList(ctx)
-            favorites = Library.favorites(ctx)
-            val (pr, r, _) = TorrentStream.progress()
-            activeProgress = pr; activeRate = r
-            delay(2000)
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        Text("دانلودها", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-            fontSize = 22.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        Spacer(Modifier.height(12.dp))
-        // تب‌های بالا
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(14.dp)).background(Card).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("لیست دانلود", "مشاهده‌ها", "علاقه‌مندی‌ها").forEachIndexed { i, label ->
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
-                    .background(if (tab == i) Red else Color.Transparent)
-                    .clickable { tab = i }.padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center) {
-                    Text(label, color = if (tab == i) Color.White else Silver, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        when (tab) {
-            0 -> if (list.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.CloudDownload, "هیچ دانلودی یافت نشد",
-                    "از صفحه هر فیلم یا سریال، باکس «دانلود» را بزن تا اینجا بیاید.")
-                else LazyVerticalGrid(columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(list.distinctBy { it.magnet }, key = { it.magnet }) { e ->
-                        val isActive = TorrentStream.activeMagnet == e.magnet && !e.done
-                        val file = File(e.filePath)
-                        val pct = (activeProgress * 100).toInt().coerceIn(0, 100)
-                        Column(Modifier.clickable {
-                            if (e.filePath.isNotBlank() && file.exists() &&
-                                file.length() > 1024 * 1024) playLocal(e)
-                        }) {
-                            Box {
-                                NetImage(e.poster, Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(10.dp)))
-                                // علامت وضعیت روی پوستر
-                                Row(Modifier.align(Alignment.TopStart).padding(4.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(when {
-                                        e.done -> Color(0xFF22C55E)
-                                        isActive -> Red
-                                        else -> Color(0xFF555555)
-                                    }).padding(horizontal = 6.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(when {
-                                        e.done -> Icons.Filled.Download
-                                        isActive -> Icons.Filled.Download
-                                        else -> Icons.Filled.Schedule
-                                    }, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    if (isActive) {
-                                        Spacer(Modifier.width(3.dp))
-                                        Text("$pct٪", color = Color.White, fontFamily = Vazir,
-                                            fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                    }
-                                }
-                                IconButton(onClick = {
-                                    if (TorrentStream.activeMagnet == e.magnet) TorrentStream.stop()
-                                    runCatching { file.delete() }
-                                    Library.removeDownload(ctx, e)
-                                    list = Library.downloads(ctx)
-                                }, modifier = Modifier.align(Alignment.BottomStart).size(32.dp)) {
-                                    Icon(Icons.Filled.Delete, "حذف", tint = Color.White,
-                                        modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            Text(e.title, color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(when {
-                                e.done -> "دانلود کامل شد" +
-                                    if (file.exists()) " • ${Api.humanSize(file.length())}" else ""
-                                isActive -> "در حال دانلود • $pct٪"
-                                e.filePath.isNotBlank() && file.exists() ->
-                                    "ناتمام • ${Api.humanSize(file.length())}"
-                                else -> "در صف / متوقف"
-                            }, color = if (e.done) Color(0xFF22C55E) else Silver,
-                                fontFamily = Vazir, fontSize = 12.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            1 -> if (continueList.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.History, "هنوز چیزی تماشا نکردی",
-                    "فیلم و سریال‌هایی که ببینی اینجا می‌آیند تا از همان‌جا ادامه بدهی.")
-                else LazyVerticalGrid(columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(continueList.distinctBy { it.movie.id + it.epLabel },
-                        key = { it.movie.id + it.epLabel }) { e ->
-                        val frac = if (e.durationMs > 0)
-                            (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f
-                        val watchedFull = frac >= 0.90f
-                        Column(Modifier.clickable { resume(e) }) {
-                            Box {
-                                NetImage(e.movie.poster, Modifier.fillMaxWidth()
-                                    .aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
-                                // علامت چشم روی پوستر
-                                Box(Modifier.align(Alignment.TopStart).padding(4.dp)
-                                    .size(28.dp).clip(CircleShape)
-                                    .background(Color(0xCC000000)),
-                                    contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Visibility, null,
-                                        tint = if (watchedFull) Color(0xFF22C55E)
-                                               else Color(0xFF9E9E9E),
-                                        modifier = Modifier.size(17.dp))
-                                }
-                            }
-                            Spacer(Modifier.height(5.dp))
-                            Text(e.movie.title, color = Color.White, fontFamily = Vazir,
-                                fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            Text(listOf(e.epLabel,
-                                e.movie.genres.firstOrNull() ?: "",
-                                if (e.movie.year > 0) e.movie.year.toString() else "")
-                                .filter { it.isNotBlank() }.joinToString(" • "),
-                                color = Silver, fontFamily = Vazir, fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (watchedFull) "کامل دیده‌ای" else "نصفه دیده‌ای",
-                                color = if (watchedFull) Color(0xFF22C55E) else Silver,
-                                fontFamily = Vazir, fontSize = 12.sp)
-                        }
-                    }
-                }
-            else -> if (favorites.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.Bookmark, "هنوز چیزی را ذخیره نکرده‌ای",
-                    "روی علامت بوکمارک «لیست من» در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
-                else LazyVerticalGrid(columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    gridItems(favorites.distinctBy { it.id + it.isTv },
-                        key = { it.id + it.isTv }) { m ->
-                        Box {
-                            MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
-                            IconButton(onClick = {
-                                Library.toggleFavorite(ctx, m)
-                                favorites = Library.favorites(ctx)
-                            }, modifier = Modifier.align(Alignment.TopStart)) {
-                                Icon(Icons.Filled.Bookmark, "حذف از علاقه‌مندی‌ها",
-                                    tint = Red)
-                            }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-
 @Composable
 fun NotificationsScreen(onBack: () -> Unit, requireLogin: () -> Unit, open: (Movie) -> Unit) {
     val ctx = LocalContext.current

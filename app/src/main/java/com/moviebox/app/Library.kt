@@ -14,10 +14,64 @@ data class ContinueEntry(
     val positionMs: Long, val durationMs: Long, val season: Int, val episode: Int,
 )
 
+object DownloadStatus {
+    const val QUEUED = "queued"
+    const val DOWNLOADING = "downloading"
+    const val PAUSED = "paused"
+    const val COMPLETED = "completed"
+    const val FAILED = "failed"
+}
+
+/**
+ * رکورد کامل دانلود. فیلدهای قدیمی (title/magnet/filePath/done/poster) سر جایشان
+ * مانده‌اند تا دانلودهای نسخه‌های قبلی بدون گم‌شدن مهاجرت کنند؛ وضعیت صف،
+ * پیشرفت، حجم، سرعت، کیفیت، فصل/قسمت، زیرنویس و هدرهای منبع تازه‌اند.
+ * magnet برای دانلود مستقیم همان URL فایل است (رفتار قبلی اپ).
+ */
 data class DownloadEntry(
     val title: String, val magnet: String, val filePath: String, val done: Boolean,
     val poster: String = "",
-)
+    val id: String = "",
+    val status: String = "",
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val quality: String = "",
+    val encode: String = "",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val movieId: String = "",
+    val movieTitle: String = "",
+    val isTv: Boolean = false,
+    val year: Int = 0,
+    val imdb: String = "",
+    val originalTitle: String = "",
+    val englishTitle: String = "",
+    val backdrop: String = "",
+    val subtitlePath: String = "",
+    // "", "attached" (زیرنویس فارسی جدا وصل است)، "hardsub" (چسبیده روی خود فایل)، "none"
+    val subtitleState: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    val createdAt: Long = 0L,
+    val error: String = "",
+    val sourceName: String = "",
+) {
+    val effectiveStatus: String get() = when {
+        status.isNotBlank() -> status
+        done -> DownloadStatus.COMPLETED
+        filePath.isNotBlank() -> DownloadStatus.PAUSED
+        else -> DownloadStatus.QUEUED
+    }
+    val isDirect: Boolean get() = magnet.startsWith("http://") || magnet.startsWith("https://")
+    fun movieSnapshot(): Movie = Movie(
+        id = movieId.ifBlank { "download" + (id.ifBlank { magnet }).hashCode() },
+        title = movieTitle.ifBlank { title }, year = year, rating = 0.0,
+        poster = poster, backdrop = backdrop, overview = "", genres = emptyList(),
+        imdb = imdb, runtime = 0, isTv = isTv,
+        originalTitle = originalTitle, englishTitle = englishTitle,
+    )
+}
 
 /** علاقه‌مندی‌ها، ادامه تماشا و دانلودها — ذخیره در SharedPreferences */
 object Library {
@@ -57,7 +111,8 @@ object Library {
         a.movie.id == b.movie.id && a.movie.isTv == b.movie.isTv && a.epLabel == b.epLabel
     // هویت دانلود: یک مگنت (مثل پک فصل) برای چند قسمت با عنوان‌های متفاوت است
     private fun sameDownload(a: DownloadEntry, b: DownloadEntry) =
-        a.magnet == b.magnet && a.title == b.title
+        if (a.id.isNotBlank() && b.id.isNotBlank()) a.id == b.id
+        else a.magnet == b.magnet && a.title == b.title
     private fun isFinished(positionMs: Long, durationMs: Long) =
         durationMs > 0 && positionMs >= durationMs - 60_000 &&
             positionMs >= durationMs * 9 / 10
@@ -134,6 +189,24 @@ object Library {
         val finished = isFinished(e.positionMs, e.durationMs)
         val cur = continueList(c).filterNot { sameContinue(it, e) }.toMutableList()
         if (!finished) cur.add(0, e)
+        if (finished && Prefs.get(c, "auto_delete_watched") == "1") {
+            // حذف خودکار بعد از تماشا: فقط دانلود کاملِ همان فیلم/قسمت،
+            // با فایل و زیرنویس جدایش؛ دانلود ناتمام یا قسمت دیگر دست نمی‌خورد.
+            val doomed = downloads(c).filter { d ->
+                d.effectiveStatus == DownloadStatus.COMPLETED &&
+                    ((d.movieId.isNotBlank() && d.movieId == e.movie.id &&
+                        d.isTv == e.movie.isTv &&
+                        (!e.movie.isTv || (d.season == e.season && d.episode == e.episode))) ||
+                        (d.movieId.isBlank() && d.title == e.movie.title))
+            }
+            if (doomed.isNotEmpty()) {
+                doomed.forEach { d ->
+                    runCatching { if (d.filePath.isNotBlank()) java.io.File(d.filePath).delete() }
+                    runCatching { if (d.subtitlePath.isNotBlank()) java.io.File(d.subtitlePath).delete() }
+                }
+                writeDownloads(c, downloads(c).filterNot { d -> doomed.any { sameDownload(it, d) } })
+            }
+        }
         writeArr(c, "continue", JSONArray().apply {
             cur.take(20).forEach { x ->
                 put(JSONObject().apply {
@@ -208,35 +281,135 @@ object Library {
     }
 
     // ---------- دانلودها ----------
+    private fun downloadFrom(j: JSONObject, index: Int, total: Int): DownloadEntry {
+        val title = j.optString("title")
+        val magnet = j.optString("magnet")
+        val filePath = j.optString("filePath")
+        val done = j.optBoolean("done")
+        val headers = mutableMapOf<String, String>()
+        j.optJSONObject("headers")?.let { h ->
+            h.keys().forEach { k -> headers[k] = h.optString(k) }
+        }
+        val fileLen = if (filePath.isNotBlank())
+            runCatching { java.io.File(filePath).length() }.getOrDefault(0L) else 0L
+        val partLen = if (filePath.isNotBlank())
+            runCatching { java.io.File(filePath + ".part").length() }.getOrDefault(0L) else 0L
+        val totalBytes = j.optLong("totalBytes")
+        val downloaded = j.optLong("downloadedBytes").takeIf { it > 0 }
+            ?: maxOf(fileLen, partLen)
+        val status = j.optString("status").ifBlank {
+            when {
+                done -> DownloadStatus.COMPLETED
+                // دانلود قدیمی ناتمام بعد از آپدیت «متوقف» است تا کاربر خودش ادامه دهد؛
+                // خودکار از سر گرفته نمی‌شود تا وسط آپدیت اینترنت کاربر مصرف نشود.
+                filePath.isNotBlank() || magnet.isNotBlank() -> DownloadStatus.PAUSED
+                else -> DownloadStatus.QUEUED
+            }
+        }
+        return DownloadEntry(
+            title = title, magnet = magnet, filePath = filePath, done = done,
+            poster = j.optString("poster"),
+            id = j.optString("id").ifBlank {
+                "dl" + (magnet + "|" + title).hashCode().toString().replace("-", "m")
+            },
+            status = status,
+            progress = when {
+                done -> 1f
+                j.has("progress") -> j.optDouble("progress").toFloat().coerceIn(0f, 1f)
+                totalBytes > 0 -> (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f)
+                else -> 0f
+            },
+            downloadedBytes = downloaded,
+            totalBytes = totalBytes,
+            speedBytesPerSec = 0L,
+            quality = j.optString("quality"), encode = j.optString("encode"),
+            season = j.optInt("season"), episode = j.optInt("episode"),
+            movieId = j.optString("movieId"), movieTitle = j.optString("movieTitle"),
+            isTv = j.optBoolean("isTv"), year = j.optInt("year"),
+            imdb = j.optString("imdb"), originalTitle = j.optString("originalTitle"),
+            englishTitle = j.optString("englishTitle"), backdrop = j.optString("backdrop"),
+            subtitlePath = j.optString("subtitlePath"),
+            subtitleState = j.optString("subtitleState"),
+            headers = headers,
+            // ترتیب قدیمی لیست (جدیدتر اول) به createdAt تبدیل می‌شود تا صف به‌هم نریزد
+            createdAt = j.optLong("createdAt").takeIf { it > 0 }
+                ?: (1_700_000_000_000L + (total - index) * 1000L),
+            error = j.optString("error"), sourceName = j.optString("sourceName"),
+        )
+    }
+
     @Synchronized
     fun downloads(c: Context): List<DownloadEntry> {
         val a = readArr(c, "downloads")
         return (0 until a.length()).mapNotNull { i ->
-            a.optJSONObject(i)?.let { j ->
-                DownloadEntry(j.optString("title"), j.optString("magnet"),
-                    j.optString("filePath"), j.optBoolean("done"), j.optString("poster"))
-            }
+            a.optJSONObject(i)?.let { downloadFrom(it, i, a.length()) }
         }.filter { it.magnet.isNotBlank() || it.filePath.isNotBlank() }
-            .distinctBy { it.magnet to it.title }
+            .distinctBy { it.id.ifBlank { it.magnet + "|" + it.title } }
     }
+
+    /** ثبت/به‌روزرسانی بدون جابه‌جا کردن جای رکورد در صف. */
     @Synchronized
-    fun saveDownload(c: Context, e: DownloadEntry) {
+    fun upsertDownload(c: Context, e: DownloadEntry) {
         if (e.magnet.isBlank() && e.filePath.isBlank()) return
-        val cur = downloads(c).filterNot { sameDownload(it, e) }.toMutableList()
-        cur.add(0, e)
+        val cur = downloads(c).toMutableList()
+        val idx = cur.indexOfFirst { sameDownload(it, e) }
+        val merged = e.copy(
+            id = e.id.ifBlank { cur.getOrNull(idx)?.id ?: "" },
+            createdAt = if (e.createdAt > 0) e.createdAt
+                else cur.getOrNull(idx)?.createdAt ?: System.currentTimeMillis(),
+            status = e.status.ifBlank { e.effectiveStatus },
+            done = e.done || e.effectiveStatus == DownloadStatus.COMPLETED,
+        )
+        if (idx >= 0) cur[idx] = merged else cur.add(merged)
         writeDownloads(c, cur)
     }
+
+    @Synchronized
+    fun saveDownload(c: Context, e: DownloadEntry) = upsertDownload(c, e)
+
+    @Synchronized
+    fun updateDownload(c: Context, id: String,
+                       transform: (DownloadEntry) -> DownloadEntry): DownloadEntry? {
+        val cur = downloads(c).toMutableList()
+        val idx = cur.indexOfFirst { it.id == id }
+        if (idx < 0) return null
+        val updated = transform(cur[idx])
+        cur[idx] = updated.copy(
+            done = updated.done || updated.effectiveStatus == DownloadStatus.COMPLETED)
+        writeDownloads(c, cur)
+        return cur[idx]
+    }
+
     @Synchronized
     fun removeDownload(c: Context, e: DownloadEntry) =
         writeDownloads(c, downloads(c).filterNot { sameDownload(it, e) })
+
     private fun writeDownloads(c: Context, list: List<DownloadEntry>) {
         writeArr(c, "downloads", JSONArray().apply {
             list.forEach { x ->
                 put(JSONObject().apply {
                     put("title", x.title); put("magnet", x.magnet)
                     put("filePath", x.filePath); put("done", x.done); put("poster", x.poster)
+                    put("id", x.id); put("status", x.effectiveStatus)
+                    put("progress", x.progress.toDouble())
+                    put("downloadedBytes", x.downloadedBytes)
+                    put("totalBytes", x.totalBytes)
+                    put("quality", x.quality); put("encode", x.encode)
+                    put("season", x.season); put("episode", x.episode)
+                    put("movieId", x.movieId); put("movieTitle", x.movieTitle)
+                    put("isTv", x.isTv); put("year", x.year); put("imdb", x.imdb)
+                    put("originalTitle", x.originalTitle)
+                    put("englishTitle", x.englishTitle); put("backdrop", x.backdrop)
+                    put("subtitlePath", x.subtitlePath)
+                    put("subtitleState", x.subtitleState)
+                    put("headers", JSONObject().apply {
+                        x.headers.forEach { (k, v) -> put(k, v) }
+                    })
+                    put("createdAt", x.createdAt); put("error", x.error)
+                    put("sourceName", x.sourceName)
                 })
             }
         })
     }
+
 }

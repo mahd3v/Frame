@@ -925,6 +925,33 @@ object Api {
         return if (season > 0 && ep > 0) season to ep else null
     }
 
+    data class EpisodeAir(val season: Int, val episode: Int,
+                          val airDate: String, val name: String)
+
+    /** قسمت بعدیِ اعلام‌شده سریال از TMDB؛ اگر اعلام نشده باشد null. */
+    fun tmdbNextEpisode(key: String, show: Movie): EpisodeAir? {
+        if (key.isBlank() || !show.id.startsWith("tmdb")) return null
+        val tid = show.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/tv/$tid?api_key=" + key +
+            "&language=fa-IR") ?: return null
+        val next = runCatching { JSONObject(s).optJSONObject("next_episode_to_air") }
+            .getOrNull() ?: return null
+        val season = next.optInt("season_number")
+        val ep = next.optInt("episode_number")
+        if (season <= 0 || ep <= 0) return null
+        return EpisodeAir(season, ep, next.optString("air_date"),
+            next.optString("name"))
+    }
+
+    /** فروش جهانی فیلم از جزئیات TMDB؛ نامعلوم یعنی صفر. */
+    fun tmdbMovieRevenue(key: String, movie: Movie): Long {
+        if (key.isBlank() || !movie.id.startsWith("tmdb")) return 0L
+        val tid = movie.id.removePrefix("tmdb")
+        val s = get("https://api.themoviedb.org/3/movie/$tid?api_key=" + key +
+            "&language=fa-IR", callTimeoutSec = 15) ?: return 0L
+        return runCatching { JSONObject(s).optLong("revenue") }.getOrDefault(0L)
+    }
+
     fun tmdbEpisodes(key: String, show: Movie, season: Int): List<Episode> {
         if (key.isBlank() || !show.id.startsWith("tmdb")) return emptyList()
         val tid = show.id.removePrefix("tmdb")
@@ -1249,6 +1276,29 @@ object Api {
         return null
     }
 
+    fun isWarningEncode(src: Source): Boolean = isWarningEncodeLabel(src.encodeLabel)
+
+    /** کیفیت خوب یعنی حداقل کیفیت خواسته‌شده و بدون نسخه دوربینی/TS/TC/SCR. */
+    fun isGoodQuality(src: Source, minQuality: Int): Boolean =
+        !isWarningEncode(src) && qualityNumber(src) >= minQuality &&
+            (minQuality > 0 || qualityNumber(src) > 0)
+
+    private fun sourceText(src: Source): String =
+        (src.quality + " " + src.name + " " + src.url).lowercase()
+
+    fun isPersianDub(src: Source): Boolean {
+        val t = sourceText(src)
+        return t.contains("دوبله") || t.contains("dubbed") || t.contains("/dub/") ||
+            Regex("(?<![a-z])dub(?![a-z])").containsMatchIn(t)
+    }
+
+    fun isPersianHardsub(src: Source): Boolean {
+        val t = sourceText(src)
+        return t.contains("زیرنویس چسبیده") || t.contains("زیرنویس") ||
+            t.contains("farsi.sub") || t.contains("persian.sub") ||
+            t.contains("/sub/") || Regex("(?<![a-z])sub(?![a-z])").containsMatchIn(t)
+    }
+
     /**
      * نوع واقعی فایل از نام/لینک: دوربینی، HDTC، TS، WEB-DL، BluRay و… کوتاه و تمیز.
      * فهرست کامل نشانه‌های رایج منبع/انکود فیلم و سریال تا لینکی بی‌برچسب نماند؛
@@ -1258,6 +1308,15 @@ object Api {
      * فقط وقتی هیچ نشانه منبعی در نام نیست. مرز واژه در همه الگوها هست تا نام‌های
      * گمراه‌کننده مثل Website یا Campfire برچسب اشتباه نگیرند.
      */
+    /** عدد کیفیت منبع (۷۲۰/۱۰۸۰/۲۱۶۰…)؛ نامعلوم یعنی صفر، بدون حدس. */
+    fun qualityNumber(src: Source): Int =
+        qualityFrom(src.quality, src.name, src.url)
+            ?.removeSuffix("p")?.toIntOrNull() ?: 0
+
+    /** حجم متنی منبع به بایت؛ نامعلوم یعنی صفر. */
+    fun parseSizeBytes(size: String): Long =
+        sizeBytes(size).takeIf { it != Long.MAX_VALUE } ?: 0L
+
     private val warningEncodes = setOf(
         "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
         "WORKPRINT", "R5", "PreDVD", "WEBCap")
@@ -1635,7 +1694,12 @@ object Api {
      * دانلود با ادامه (Range) و تلاش مجدد؛ روی فایل .part می‌نویسد و فقط وقتی کامل شد
      * به dest منتقل می‌کند تا فایل ناقص نصب نشود. خروجی: null یعنی موفق، وگرنه متن خطای فارسی.
      */
+    const val DOWNLOAD_PAUSED = "__frame_download_paused__"
+
     fun downloadWithResume(url: String, dest: File, expectedSize: Long = 0,
+                           headers: Map<String, String> = emptyMap(),
+                           shouldContinue: () -> Boolean = { true },
+                           maxAttempts: Int = 4,
                            onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }): String? {
         val part = File(dest.parentFile, dest.name + ".part")
         dest.parentFile?.mkdirs()
@@ -1650,7 +1714,7 @@ object Api {
             if (moved) return null
         }
         var lastError = "خطای نامشخص"
-        for (attempt in 1..4) {
+        for (attempt in 1..maxAttempts.coerceAtLeast(1)) {
             try {
                 val have = if (part.exists()) part.length() else 0L
                 var contentTotal = 0L
@@ -1659,10 +1723,11 @@ object Api {
                     .header("Cache-Control", "no-cache")
                     .header("Pragma", "no-cache")
                     .header("Accept", "application/octet-stream")
+                headers.forEach { (k, v) -> if (k.isNotBlank()) b.header(k, v) }
                 if (have > 0) b.header("Range", "bytes=$have-")
                 downloadHttp.newCall(b.build()).execute().use { r ->
                     if (r.code == 416 && expectedSize > 0 && have >= expectedSize) return@use
-                    if (!r.isSuccessful) { lastError = "سرور گیت‌هاب پاسخ ${r.code} داد"; return@use }
+                    if (!r.isSuccessful) { lastError = "سرور پاسخ ${r.code} داد"; return@use }
                     val body = r.body ?: run { lastError = "پاسخ خالی از سرور"; return@use }
                     val append = have > 0 && r.code == 206
                     if (!append && have > 0) part.delete()
@@ -1677,6 +1742,7 @@ object Api {
                         java.io.FileOutputStream(part, append).use { out ->
                             val buf = ByteArray(64 * 1024)
                             while (true) {
+                                if (!shouldContinue()) throw InterruptedException("paused")
                                 val n = input.read(buf); if (n < 0) break
                                 out.write(buf, 0, n); done += n
                                 runCatching { onProgress(done, total) }
@@ -1698,23 +1764,26 @@ object Api {
                         part.copyTo(dest, overwrite = true); part.delete(); return null
                     }
                 } else if (got > effectiveExpected) {
-                    part.delete(); lastError = "حجم فایل با نسخه گیت‌هاب نمی‌خواند؛ از نو دانلود می‌شود"
+                    part.delete(); lastError = "حجم فایل با حجم اعلام‌شده نمی‌خواند؛ از نو دانلود می‌شود"
                 } else {
                     lastError = "اتصال وسط دانلود قطع شد (${got / 1048576} از ${effectiveExpected / 1048576} مگابایت آمده)"
                 }
+            } catch (e: InterruptedException) {
+                // توقف کاربر: فایل .part می‌ماند تا ادامه از همان‌جا باشد
+                return DOWNLOAD_PAUSED
             } catch (e: Exception) {
                 lastError = when (e) {
                     is java.net.SocketTimeoutException -> "اینترنت کند است و دانلود تایم‌اوت شد"
-                    is java.net.UnknownHostException -> "به سرور گیت‌هاب وصل نشد (DNS/فیلترینگ؟)"
-                    is javax.net.ssl.SSLException -> "خطای اتصال امن به گیت‌هاب"
+                    is java.net.UnknownHostException -> "به سرور وصل نشد (DNS/فیلترینگ؟)"
+                    is javax.net.ssl.SSLException -> "خطای اتصال امن به سرور"
                     else -> "خطای شبکه: ${e.javaClass.simpleName} ${e.message ?: ""}".trim()
                 }
             }
-            if (attempt < 4) try { Thread.sleep(attempt * 3000L) } catch (e: InterruptedException) {
+            if (attempt < maxAttempts) try { Thread.sleep(attempt * 3000L) } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt(); return "دانلود لغو شد"
             }
         }
-        return "$lastError — دکمه بررسی به‌روزرسانی را دوباره بزن تا از همان‌جا ادامه دهد"
+        return "$lastError — دوباره تلاش کن تا از همان‌جا ادامه دهد"
     }
 
     fun downloadFile(url: String, dest: File, onProgress: (Int) -> Unit): Boolean =
