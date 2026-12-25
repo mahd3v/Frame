@@ -1,0 +1,83 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لیست اشتراکی فریم</title>
+<meta name="description" content="لیست فیلم و سریال اشتراکی در فریم">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#050505;--panel:#141416;--line:#2a2a30;--txt:#f5f5f7;--mut:#a7a7b3;--red:#e50914;--red2:#ff2e3a;--gold:#f5c518}
+body{background:radial-gradient(900px 480px at 85% -10%,rgba(229,9,20,.30),transparent 60%),var(--bg);color:var(--txt);font-family:Vazirmatn,Tahoma,system-ui,sans-serif;min-height:100vh}
+.wrap{max-width:1100px;margin:auto;padding:26px 18px 60px}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:30px}
+.logo{font-size:30px;font-weight:900;letter-spacing:6px;color:#fff;text-decoration:none}
+.logo b{color:var(--red2)}
+.dl{background:linear-gradient(180deg,var(--red2),var(--red));color:#fff;font-weight:900;padding:11px 20px;border-radius:14px;text-decoration:none;box-shadow:0 12px 30px rgba(229,9,20,.35);white-space:nowrap}
+h1{font-size:clamp(30px,5vw,48px);font-weight:900;line-height:1.35}
+.sub{color:var(--mut);margin-top:10px;line-height:2;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px;margin-top:30px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden;text-decoration:none;color:inherit;transition:.2s;display:block}
+.card:hover{border-color:rgba(229,9,20,.6);transform:translateY(-3px)}
+.poster{aspect-ratio:2/3;background:linear-gradient(160deg,#3a0d16,#141c30);display:grid;place-items:center;font-weight:900;color:#ff8f97;letter-spacing:2px}
+.poster img{width:100%;height:100%;object-fit:cover;display:block}
+.meta{padding:12px}
+.t{font-weight:900;font-size:15px;line-height:1.7;min-height:2.6em}
+.m{color:var(--mut);font-size:12.5px;font-weight:700;margin-top:4px;line-height:1.9}
+.rate{color:var(--gold)}
+.bar{height:6px;background:#2c2c33;border-radius:99px;margin-top:9px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--red2);border-radius:99px}
+.state{max-width:560px;margin:70px auto;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:38px 26px;line-height:2.1}
+.state h2{font-size:24px;font-weight:900;margin-bottom:8px}
+.state p{color:var(--mut);font-weight:700}
+@media(max-width:560px){.grid{grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:12px}.dl{padding:10px 14px}}
+</style></head><body><div class="wrap">
+<header><a class="logo" href="https://frameapp.cv/">FR<b>A</b>ME</a>
+<a class="dl" href="https://frameapp.cv/download.html">دریافت اپ فریم</a></header>
+<main id="app"><div class="state"><h2>در حال آوردن لیست…</h2><p>چند لحظه صبر کن.</p></div></main>
+</div>
+<script>
+const app=document.getElementById('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fa=n=>String(n).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+function state(title,text){app.innerHTML='<div class="state"><h2>'+esc(title)+'</h2><p>'+esc(text)+'</p></div>'}
+function titleLink(item){
+  const raw=String(item.id||'');const num=raw.replace(/^tmdb/,'');
+  const short=/^tmdb\d+$/.test(raw)?(item.isTv?'s':'m')+num:raw;
+  if(!short)return '#';
+  let u='https://frameapp.cv/t.html?t='+encodeURIComponent(short)+'&n='+encodeURIComponent(item.title||'');
+  if(item.year>0)u+='&y='+item.year;
+  if(item.rating>0)u+='&r='+Number(item.rating).toFixed(1);
+  return u;
+}
+async function load(){
+  const id=new URLSearchParams(location.search).get('id')||'';
+  if(!/^[a-z0-9]{12,32}$/.test(id)){state('این لینک درست نیست','لینک لیست را کامل از فرستنده بگیر.');return}
+  try{
+    const r=await fetch('/api/shared-list?id='+encodeURIComponent(id));
+    const d=await r.json().catch(()=>null);
+    if(!r.ok||!d||!d.ok){
+      if(d&&d.error==='not_found')state('این لیست دیگر در دسترس نیست','صاحب لیست اشتراکش را لغو کرده یا لینک اشتباه است.');
+      else state('لیست باز نشد','اینترنتت را بررسی کن و دوباره تلاش کن.');
+      return;
+    }
+    const kindTitle=d.kind==='watch'?'لیست تماشا':'لیست علاقه‌مندی‌ها';
+    const owner=(d.ownerName||'').trim();
+    document.title=(owner?kindTitle+' '+owner:kindTitle)+' | فریم';
+    const items=Array.isArray(d.items)?d.items:[];
+    const cards=items.map(item=>{
+      const meta=[item.isTv?'سریال':'فیلم',item.year>0?fa(item.year):'',item.epLabel||'']
+        .filter(Boolean).join(' • ');
+      const rate=item.rating>0?' <span class="rate">★ '+fa(Number(item.rating).toFixed(1))+'</span>':'';
+      const poster=item.poster?'<img loading="lazy" alt="" src="'+esc(item.poster)+'">':'FRAME';
+      const bar=d.kind==='watch'&&item.progress>0
+        ?'<div class="bar"><i style="width:'+Math.round(item.progress*100)+'%"></i></div>':'';
+      return '<a class="card" href="'+esc(titleLink(item))+'"><div class="poster">'+poster+'</div>'+
+        '<div class="meta"><div class="t">'+esc(item.title)+'</div><div class="m">'+esc(meta)+rate+'</div>'+bar+'</div></a>';
+    }).join('');
+    app.innerHTML='<h1>'+esc(owner?kindTitle+' '+owner:kindTitle)+'</h1>'+
+      '<p class="sub">'+fa(items.length)+' عنوان • روی هر عنوان بزن تا در فریم باز شود.</p>'+
+      (items.length?'<div class="grid">'+cards+'</div>'
+        :'<div class="state"><h2>این لیست خالی است</h2><p>هنوز عنوانی به آن اضافه نشده.</p></div>');
+  }catch(e){state('لیست باز نشد','اینترنتت را بررسی کن و دوباره تلاش کن.')}
+}
+load();
+</script></body></html>
