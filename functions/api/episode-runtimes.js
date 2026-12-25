@@ -38,12 +38,16 @@ async function resolveShowId(key, { imdb, title, originalTitle, englishTitle, ye
     for (const search of searches) {
       if (search.status !== "fulfilled") continue;
       for (const item of Array.isArray(search.value.results) ? search.value.results : []) {
-        if (item?.id && !byId.has(item.id)) byId.set(item.id, item);
+        if (!item?.id) continue;
+        const existing = byId.get(item.id);
+        if (!existing) byId.set(item.id, { ...item, names: [item.name, item.original_name] });
+        else existing.names.push(item.name, item.original_name);
       }
     }
     const results = [...byId.values()];
     const exact = results.filter((item) =>
-      [item.name, item.original_name].some((name) => wanted.has(normTitle(name))) &&
+      (item.names || [item.name, item.original_name])
+        .some((name) => wanted.has(normTitle(name))) &&
       (!year || !item.first_air_date ||
         Math.abs(Number(String(item.first_air_date).slice(0, 4)) - year) <= 1));
     if (exact.length === 1) return exact[0].id;
