@@ -329,7 +329,8 @@ object FrameCache {
             a.optJSONObject(i)?.let { e ->
                 Episode(e.optInt("season"), e.optInt("number"), e.optString("name"),
                     e.optString("overview"), e.optString("still"),
-                    e.optDouble("rating").takeIf { it.isFinite() } ?: 0.0)
+                    e.optDouble("rating").takeIf { it.isFinite() } ?: 0.0,
+                    runtimeMin = e.optInt("runtimeMin").takeIf { it in 1..600 } ?: 0)
             }
         }
         if (eps.isEmpty()) return null
@@ -349,6 +350,7 @@ object FrameCache {
                         put("season", e.season); put("number", e.number); put("name", e.name)
                         put("overview", e.overview); put("still", e.still)
                         put("rating", if (e.rating.isFinite()) e.rating else 0.0)
+                        put("runtimeMin", e.runtimeMin)
                     })
                 }
             })

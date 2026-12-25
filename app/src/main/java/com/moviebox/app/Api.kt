@@ -963,8 +963,45 @@ object Api {
                 Episode(season, e.optInt("episode_number"), e.optString("name"),
                     e.optString("overview"),
                     e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-                    e.finiteDouble("vote_average"))
+                    e.finiteDouble("vote_average"),
+                    runtimeMin = e.optInt("runtime").takeIf { it in 1..600 } ?: 0)
             }
+        }
+    }
+
+    /**
+     * مدت دقیق قسمت‌ها از دامنه فریم؛ برای حالت بدون VPN و عنوان‌های کاتالوگ
+     * دوم. اگر تطبیق سریال قطعی نباشد یا مدت قسمتی ثبت نشده باشد، صفر می‌ماند
+     * تا UI هیچ عدد ساختگی نشان ندهد.
+     */
+    fun episodeRuntimesViaFrame(key: String, show: Movie, season: Int,
+                                 episodes: List<Episode>): List<Episode> {
+        if (key.isBlank() || episodes.isEmpty()) return episodes
+        if (episodes.all { it.runtimeMin > 0 }) return episodes
+        fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
+        val url = "https://frameapp.cv/api/episode-runtimes?season=$season" +
+            "&title=${enc(show.title)}&originalTitle=${enc(show.originalTitle)}" +
+            "&englishTitle=${enc(show.englishTitle)}&imdb=${enc(show.imdb)}" +
+            "&year=${show.year}"
+        val body = get(url, mapOf("x-frame-tmdb-key" to key), callTimeoutSec = 20) ?: return episodes
+        val arr = runCatching { JSONObject(body).optJSONArray("episodes") }
+            .getOrNull() ?: return episodes
+        val byNumber = (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { e ->
+                val number = e.optInt("number")
+                val runtime = e.optInt("runtimeMin").takeIf { it in 1..600 } ?: 0
+                if (number > 0) number to Triple(runtime, e.optString("name"),
+                    e.finiteDouble("rating")) else null
+            }
+        }.toMap()
+        if (byNumber.isEmpty()) return episodes
+        return episodes.map { ep ->
+            val found = byNumber[ep.number] ?: return@map ep
+            ep.copy(
+                runtimeMin = if (ep.runtimeMin > 0) ep.runtimeMin else found.first,
+                name = ep.name.ifBlank { found.second },
+                rating = if (ep.rating > 0) ep.rating else found.third,
+            )
         }
     }
     /** پیشنهادها و مشابه‌های TMDB برای یک عنوان (جستجوی هوشمند و ردیف پیشنهاد) */
@@ -1066,7 +1103,8 @@ object Api {
         return Episode(season, e.optInt("episode_number"), e.optString("name"),
             e.optString("overview"),
             e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-            e.finiteDouble("vote_average"))
+            e.finiteDouble("vote_average"),
+            runtimeMin = e.optInt("runtime").takeIf { it in 1..600 } ?: 0)
     }
 
     /**

@@ -53,12 +53,14 @@ private val boxFeatureHttp = OkHttpClient.Builder()
     .callTimeout(30, TimeUnit.SECONDS)
     .build()
 
-private fun boxFeatureGet(url: String, accept: String = "application/json"): String? = try {
-    val req = Request.Builder().url(url)
+private fun boxFeatureGet(url: String, accept: String = "application/json",
+                          headers: Map<String, String> = emptyMap()): String? = try {
+    val builder = Request.Builder().url(url)
         .header("User-Agent", "Frame Android")
         .header("Accept", accept)
         .header("Cache-Control", "no-cache")
-        .build()
+    headers.forEach { (name, value) -> builder.header(name, value) }
+    val req = builder.build()
     boxFeatureHttp.newCall(req).execute().use { r ->
         if (r.isSuccessful) r.body?.string()?.takeIf { it.isNotBlank() } else null
     }
@@ -208,6 +210,8 @@ data class BoxOfficeRow(
     val isNew: Boolean,
     val estimated: Boolean = false,
     val movie: Movie? = null,
+    val posterFallback: String = "",
+    val backdropFallback: String = "",
 )
 
 data class BoxOfficeChart(
@@ -230,7 +234,36 @@ private const val BOX_ALL_TIME_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 private data class CachedBoxOffice(val chart: BoxOfficeChart, val fetchedAtMs: Long)
 private val boxChartCache = mutableMapOf<BoxOfficeTab, CachedBoxOffice>()
 
-private fun boxCacheKey(tab: BoxOfficeTab) = "box_office_cache_v2_${tab.name}"
+private fun boxCacheKey(tab: BoxOfficeTab) = "box_office_cache_v3_${tab.name}"
+
+/** پوستر/بک‌دراپ باکس‌آفیس همیشه از دامنه فریم می‌آید؛ کش قدیمی مستقیم هم تبدیل می‌شود. */
+private fun boxFrameImageUrl(raw: String, size: String): String {
+    val value = raw.trim()
+    if (value.isBlank()) return ""
+    if (value.startsWith("https://frameapp.cv/api/box-office-image/")) {
+        return value.replace(Regex("/api/box-office-image/(w185|w500|w780|w1280)/"),
+            "/api/box-office-image/$size/")
+    }
+    val match = Regex(
+        """image\.tmdb\.org/t/p/(?:w185|w500|w780|w1280|original)/([A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp))""",
+        RegexOption.IGNORE_CASE).find(value) ?: return value
+    return "https://frameapp.cv/api/box-office-image/$size/${match.groupValues[1]}"
+}
+
+private fun boxRowWithFrameImages(row: BoxOfficeRow): BoxOfficeRow {
+    val movie = row.movie ?: return row
+    val poster = boxFrameImageUrl(movie.poster, "w500")
+    val backdrop = boxFrameImageUrl(movie.backdrop, "w1280")
+    return row.copy(
+        movie = movie.copy(poster = poster, backdrop = backdrop),
+        posterFallback = row.posterFallback.ifBlank {
+            boxFrameImageUrl(movie.poster, "w185")
+        },
+        backdropFallback = row.backdropFallback.ifBlank {
+            boxFrameImageUrl(movie.backdrop, "w780")
+        },
+    )
+}
 
 private fun boxMovieToJson(m: Movie) = JSONObject().apply {
     put("id", m.id); put("title", m.title); put("year", m.year)
@@ -272,6 +305,8 @@ private fun saveBoxOfficeCache(ctx: android.content.Context,
                 put("gross", row.gross)
                 if (row.lastRank != null) put("lastRank", row.lastRank)
                 put("isNew", row.isNew); put("estimated", row.estimated)
+                put("posterFallback", row.posterFallback)
+                put("backdropFallback", row.backdropFallback)
                 row.movie?.let { put("movie", boxMovieToJson(it)) }
             })
         }
@@ -294,7 +329,9 @@ private fun loadBoxOfficeCache(ctx: android.content.Context,
                                tab: BoxOfficeTab): CachedBoxOffice? {
     synchronized(boxChartCache) { boxChartCache[tab]?.let { return it } }
     val raw = runCatching {
-        ctx.getSharedPreferences("moviebox", 0).getString(boxCacheKey(tab), null)
+        val prefs = ctx.getSharedPreferences("moviebox", 0)
+        prefs.getString(boxCacheKey(tab), null)
+            ?: prefs.getString("box_office_cache_v2_${tab.name}", null)
     }.getOrNull() ?: return null
     val cached = runCatching {
         val obj = JSONObject(raw)
@@ -311,7 +348,9 @@ private fun loadBoxOfficeCache(ctx: android.content.Context,
                 isNew = r.optBoolean("isNew"),
                 estimated = r.optBoolean("estimated"),
                 movie = r.optJSONObject("movie")?.let(::boxMovieFromJson),
-            )
+                posterFallback = r.optString("posterFallback"),
+                backdropFallback = r.optString("backdropFallback"),
+            ).let(::boxRowWithFrameImages)
         }.sortedBy { it.rank }
         if (fetchedAt <= 0L || rows.isEmpty()) null else CachedBoxOffice(
             BoxOfficeChart(
@@ -442,7 +481,7 @@ private fun enrichBoxRows(ctx: android.content.Context,
                 val movie = runCatching {
                     resolveBoxMovie(ctx, row.title, 0, "", isTv = false)
                 }.getOrNull()
-                if (movie == null) row else row.copy(movie = movie)
+                if (movie == null) row else boxRowWithFrameImages(row.copy(movie = movie))
             }
         }
         return futures.mapIndexed { i, f ->
@@ -456,7 +495,7 @@ private fun enrichBoxRows(ctx: android.content.Context,
 private const val BOX_SOURCE_NOTE =
     "منبع: The Numbers • خودکار هر ۳۰ دقیقه در این صفحه و هر ۶ ساعت در پس‌زمینه بررسی می‌شود"
 
-private fun fetchBoxOffice(ctx: android.content.Context,
+private fun fetchBoxOfficeDirect(ctx: android.content.Context,
                            tab: BoxOfficeTab): BoxOfficeChart? {
     val today = northAmericaToday()
     return when (tab) {
@@ -584,7 +623,7 @@ private fun fetchBoxOffice(ctx: android.content.Context,
                             title = movie.englishTitle.ifBlank { movie.originalTitle }
                                 .ifBlank { movie.title },
                             gross = revenue, lastRank = null, isNew = false,
-                            movie = movie)
+                            movie = movie).let(::boxRowWithFrameImages)
                     },
                     periodLabel = "پرفروش‌ترین فیلم‌های تاریخ بر اساس فروش جهانی ثبت‌شده",
                     scopeLabel = "فروش جهانی",
@@ -598,6 +637,64 @@ private fun fetchBoxOffice(ctx: android.content.Context,
         }
     }
 }
+
+/**
+ * مسیر اصلی باکس‌آفیس از دامنه فریم است تا جدول و پوسترها روی اینترنت ایران
+ * بدون VPN بیایند. مسیر مستقیم فقط پشتیبان شبکه‌هایی است که منبع را باز می‌کنند.
+ */
+private fun fetchBoxOfficeViaFrame(ctx: android.content.Context,
+                                   tab: BoxOfficeTab): BoxOfficeChart? {
+    val tabName = when (tab) {
+        BoxOfficeTab.TODAY -> "today"
+        BoxOfficeTab.WEEK -> "week"
+        BoxOfficeTab.MONTH -> "month"
+        BoxOfficeTab.ALL_TIME -> "all-time"
+    }
+    val body = boxFeatureGet(
+        "https://frameapp.cv/api/box-office?tab=$tabName",
+        headers = mapOf("x-frame-tmdb-key" to Prefs.tmdbKey(ctx))) ?: return null
+    val payload = runCatching { JSONObject(body) }.getOrNull() ?: return null
+    if (!payload.optBoolean("ok") || payload.optString("tab") != tabName) return null
+    val rowsJson = payload.optJSONArray("rows") ?: return null
+    val rows = (0 until rowsJson.length()).mapNotNull { i ->
+        val r = rowsJson.optJSONObject(i) ?: return@mapNotNull null
+        val title = r.optString("title").trim()
+        if (title.isBlank()) return@mapNotNull null
+        val movieJson = r.optJSONObject("movie")
+        BoxOfficeRow(
+            rank = r.optInt("rank", i + 1),
+            title = title,
+            gross = r.optLong("gross"),
+            lastRank = if (r.has("lastRank") && !r.isNull("lastRank"))
+                r.optInt("lastRank") else null,
+            isNew = r.optBoolean("isNew"),
+            estimated = r.optBoolean("estimated"),
+            movie = movieJson?.let(::boxMovieFromJson),
+            posterFallback = movieJson?.optString("posterFallback").orEmpty(),
+            backdropFallback = movieJson?.optString("backdropFallback").orEmpty(),
+        ).let(::boxRowWithFrameImages)
+    }.sortedBy { it.rank }
+    if (rows.isEmpty()) return null
+    val chartDate = runCatching {
+        LocalDate.parse(payload.optString("chartDate")).toEpochDay()
+    }.getOrDefault(0L)
+    if (chartDate <= 0L) return null
+    return BoxOfficeChart(
+        rows = rows,
+        periodLabel = payload.optString("periodLabel"),
+        scopeLabel = payload.optString("scopeLabel"),
+        grossLabel = payload.optString("grossLabel"),
+        sourceNote = payload.optString("sourceNote"),
+        fetchedAtMs = payload.optLong("fetchedAt").takeIf { it > 0 }
+            ?: System.currentTimeMillis(),
+        chartDateEpochDay = chartDate,
+        stale = payload.optBoolean("stale"),
+    )
+}
+
+private fun fetchBoxOffice(ctx: android.content.Context,
+                           tab: BoxOfficeTab): BoxOfficeChart? =
+    fetchBoxOfficeViaFrame(ctx, tab) ?: fetchBoxOfficeDirect(ctx, tab)
 
 private fun loadBoxOffice(ctx: android.content.Context, tab: BoxOfficeTab,
                           forceRefresh: Boolean = false,
@@ -737,22 +834,27 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
             BoxFeatureHeader("باکس‌آفیس", "فیلم‌های روز دنیا و فروش سینماها",
                 "تقویم پخش") { openCalendar() }
             Spacer(Modifier.height(18.dp))
+            // هر چهار تب هم‌عرض و کامل داخل عرض گوشی‌اند؛ اسکرول افقی باعث
+            // بریده‌شدن «همه دوران» در اسکرین‌شات محمد شده بود.
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(state.tabScrollState),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BoxOfficeTab.values().forEach { t ->
                     val isSelected = t == state.tab
                     Box(
-                        Modifier.clip(RoundedCornerShape(50))
+                        Modifier.weight(1f).clip(RoundedCornerShape(50))
                             .background(if (isSelected) Red else Color(0xFF26262C))
                             .border(1.dp, if (isSelected) Red else BoxFeatureBorder,
                                 RoundedCornerShape(50))
                             .clickable { state.tab = t }
-                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                            .padding(horizontal = 4.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(t.label, color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -801,7 +903,11 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                     ) {
                         NetImage(hero.movie?.backdrop?.ifBlank { hero.movie.poster }
                             ?: hero.movie?.poster ?: "",
-                            Modifier.fillMaxSize(), hero.title.take(1))
+                            Modifier.fillMaxSize(), hero.title.take(1),
+                            fallbackUrl = hero.backdropFallback.ifBlank {
+                                hero.movie?.poster.orEmpty()
+                            },
+                            secondFallbackUrl = hero.posterFallback)
                         Box(Modifier.fillMaxSize().background(
                             Brush.verticalGradient(listOf(
                                 Color.Transparent, Color.Black.copy(alpha = 0.88f)))))
@@ -872,7 +978,8 @@ fun BoxOfficeScreen(openDetail: (Movie) -> Unit,
                         textAlign = TextAlign.Center)
                     NetImage(row.movie?.poster ?: "",
                         Modifier.width(62.dp).height(82.dp)
-                            .clip(RoundedCornerShape(12.dp)), row.title.take(1))
+                            .clip(RoundedCornerShape(12.dp)), row.title.take(1),
+                        fallbackUrl = row.posterFallback)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(row.movie?.title?.ifBlank { row.title } ?: row.title,

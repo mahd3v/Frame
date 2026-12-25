@@ -2817,8 +2817,13 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (ss.isNotEmpty()) {
                         seasons = ss
                         if (season !in ss) season = ss.first()
-                        val eps = CCloud.seriesEpisodes(movie, season)
-                        if (eps.isNotEmpty()) episodes = eps
+                        val eps = Api.episodeRuntimesViaFrame(
+                            Prefs.tmdbKey(ctx), movie, season,
+                            CCloud.seriesEpisodes(movie, season))
+                        if (eps.isNotEmpty()) {
+                            episodes = eps
+                            FrameCache.saveEpisodes(ctx, movie, season, eps)
+                        }
                         loading = false
                         if (episodes.isEmpty()) epLoading = false
                         return@withContext
@@ -2844,7 +2849,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (css.isNotEmpty()) {
                         seasons = css
                         if (season !in css) season = css.first()
-                        eps = CCloud.seriesEpisodes(full, season)
+                        eps = Api.episodeRuntimesViaFrame(
+                        key, full, season, CCloud.seriesEpisodes(full, season))
                     }
                 }
                 if (eps.isNotEmpty()) {
@@ -2929,9 +2935,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         scope.launch {
             try {
                 val fresh = withContext(Dispatchers.IO) {
-                    if (Api.iranMode || movie.id.startsWith("cc")) CCloud.seriesEpisodes(movie, s)
-                    else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
-                        .ifEmpty { CCloud.seriesEpisodes(movie, s) }
+                    if (Api.iranMode || movie.id.startsWith("cc")) {
+                        Api.episodeRuntimesViaFrame(Prefs.tmdbKey(ctx), movie, s,
+                            CCloud.seriesEpisodes(movie, s))
+                    } else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
+                        .ifEmpty {
+                            Api.episodeRuntimesViaFrame(Prefs.tmdbKey(ctx), movie, s,
+                                CCloud.seriesEpisodes(movie, s))
+                        }
                 }
                 if (fresh.isNotEmpty() && season == s) {
                     episodes = fresh
@@ -3275,8 +3286,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             Text("قسمت ${faDigits(ep.number)}",
                                 color = Color.White, fontFamily = Vazir,
                                 fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+                            // فقط مدت واقعی همین قسمت؛ مدت کلی سریال زیر همه
+                            // قسمت‌ها تکرار نمی‌شود و اگر مدت دقیق نبود، خط
+                            // مدت حذف می‌شود و نام/امتیاز قسمت می‌آید.
                             val sub = when {
-                                movie.runtime > 0 -> "${faDigits(movie.runtime)} دقیقه"
+                                ep.runtimeMin > 0 -> "${faDigits(ep.runtimeMin)} دقیقه"
                                 cleanEpisodeName(ep).isNotBlank() -> cleanEpisodeName(ep)
                                 ep.rating > 0 -> "★ " + String.format("%.1f", ep.rating)
                                 else -> ""
