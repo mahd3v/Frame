@@ -122,9 +122,24 @@ private fun discoverParams(intent: SmartIntent, isTv: Boolean): String {
     return sb.toString()
 }
 
-/** اجرای کامل جستجوی هوشمند؛ در شبکهٔ خراب لیست خالی برمی‌گردد، نه کرش. */
-fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartIntent, List<SmartResult>> {
-    var intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
+/** اجرای کامل جستجوی هوشمند؛ بدون VPN از دامنه فریم می‌گذرد و کلید هوش
+ *  مصنوعی کاربر فقط روی گوشی برای فهم درخواست استفاده می‌شود. */
+fun runSmartSearch(ctx: android.content.Context, tmdbKey: String, aiKey: String,
+                   query: String): Pair<SmartIntent, List<SmartResult>> {
+    val intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
+    if (Api.iranMode) {
+        val viaDomain = SmartGateway.smartSearch(ctx, intent)
+        if (viaDomain.isNotEmpty()) return intent to viaDomain
+    }
+    val direct = runSmartSearchDirect(tmdbKey, intent)
+    if (direct.second.isNotEmpty()) return direct
+    val viaDomain = SmartGateway.smartSearch(ctx, intent)
+    return if (viaDomain.isNotEmpty()) intent to viaDomain else direct
+}
+
+private fun runSmartSearchDirect(tmdbKey: String, intent0: SmartIntent):
+        Pair<SmartIntent, List<SmartResult>> {
+    var intent = intent0
     val picks = mutableListOf<Pair<Movie, String>>()
 
     if (intent.similarTo.isNotBlank()) {
@@ -205,7 +220,7 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
         val myGen = ++gen
         scope.launch {
             val (intent, found) = withContext(Dispatchers.IO) {
-                runCatching { runSmartSearch(Prefs.tmdbKey(ctx), Prefs.aiKey(ctx), q) }
+                runCatching { runSmartSearch(ctx, Prefs.tmdbKey(ctx), Prefs.aiKey(ctx), q) }
                     .getOrDefault(parseSmartIntent(q) to emptyList())
             }
             if (myGen != gen) return@launch
@@ -423,6 +438,19 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             return@LaunchedEffect
         }
         val intents = if (taste.isEmpty) emptyList() else tasteIntents(taste)
+        val excludeKeys = (favorites + continueList.map { it.movie })
+            .map { "${it.isTv}:${it.id}" }.toSet()
+        if (Api.iranMode) {
+            val viaDomain = withContext(Dispatchers.IO) {
+                runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
+                    .getOrDefault(emptyList())
+            }
+            if (!isActive) return@LaunchedEffect
+            if (viaDomain.isNotEmpty()) {
+                picks = viaDomain; loading = false
+                return@LaunchedEffect
+            }
+        }
         val found = withContext(Dispatchers.IO) {
             try {
                 coroutineScope {
@@ -455,10 +483,19 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             catch (e: Exception) { emptyList() }
         }
         if (!isActive) return@LaunchedEffect
-        val exclude = (favorites + continueList.map { it.movie })
-            .map { "${it.isTv}:${it.id}" }.toSet()
+        if (found.isEmpty()) {
+            val viaDomain = withContext(Dispatchers.IO) {
+                runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
+                    .getOrDefault(emptyList())
+            }
+            if (!isActive) return@LaunchedEffect
+            if (viaDomain.isNotEmpty()) {
+                picks = viaDomain; loading = false
+                return@LaunchedEffect
+            }
+        }
         val deduped = dedupeRecommendations(found, keyOf = { "${it.isTv}:${it.id}" },
-            excludeKeys = exclude, limit = 30)
+            excludeKeys = excludeKeys, limit = 30)
         picks = deduped.sortedWith(
             compareByDescending<SmartPick<Movie>> { pick ->
                 val best = intents.maxOfOrNull { smartRelevance(pick.item, it, pick.votes) }

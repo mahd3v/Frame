@@ -2752,6 +2752,29 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (detailFresh && episodes.isNotEmpty()) { loading = false; return@LaunchedEffect }
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
+                // بدون VPN جزئیات و قسمت‌ها از دامنه فریم می‌آیند تا صفحه
+                // عنوان کامل باشد؛ کاتالوگ دوم فقط پشتیبان است.
+                if (Api.iranMode && movie0.id.startsWith("tmdb")) {
+                    val viaDomain = SmartGateway.detail(ctx, movie, season)
+                    if (viaDomain != null) {
+                        movie = viaDomain.movie
+                        if (viaDomain.seasons.isNotEmpty()) seasons = viaDomain.seasons
+                        if (season !in seasons) season = seasons.firstOrNull() ?: 1
+                        var eps = viaDomain.episodes
+                        if (eps.isEmpty() || season != viaDomain.episodes.firstOrNull()?.season) {
+                            eps = SmartGateway.detail(ctx, viaDomain.movie, season)
+                                ?.episodes ?: eps
+                        }
+                        if (eps.isNotEmpty()) {
+                            episodes = eps
+                            FrameCache.saveDetail(ctx, viaDomain.movie, seasons)
+                            FrameCache.saveEpisodes(ctx, viaDomain.movie, season, eps)
+                        }
+                        loading = false
+                        if (episodes.isEmpty()) epLoading = false
+                        return@withContext
+                    }
+                }
                 // حالت بدون فیلترشکن یا عنوان کاتالوگ منبع دوم: فصل/قسمت از همان منبع
                 if (Api.iranMode || movie0.id.startsWith("cc")) {
                     val ss = CCloud.seriesSeasons(movie)
@@ -2819,6 +2842,9 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     // حتی اگر تازه باشد، نام اصلی از TMDB گرفته شود.
                     if (detailFresh && cachedDetail != null &&
                         cachedDetail.first.originalTitle.isNotBlank()) cachedDetail.first
+                    else if (Api.iranMode && movie0.id.startsWith("tmdb"))
+                        SmartGateway.detail(ctx, cachedDetail?.first ?: movie0)?.movie
+                            ?: cachedDetail?.first ?: movie0
                     else Api.tmdbDetail(key, cachedDetail?.first ?: movie0)
                 }
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
@@ -2870,7 +2896,12 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         scope.launch {
             try {
                 val fresh = withContext(Dispatchers.IO) {
-                    if (Api.iranMode || movie.id.startsWith("cc")) CCloud.seriesEpisodes(movie, s)
+                    if (Api.iranMode && movie.id.startsWith("tmdb"))
+                        SmartGateway.detail(ctx, movie, s)?.episodes
+                            ?.ifEmpty { CCloud.seriesEpisodes(movie, s) }
+                            ?: CCloud.seriesEpisodes(movie, s)
+                    else if (Api.iranMode || movie.id.startsWith("cc"))
+                        CCloud.seriesEpisodes(movie, s)
                     else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
                         .ifEmpty { CCloud.seriesEpisodes(movie, s) }
                 }

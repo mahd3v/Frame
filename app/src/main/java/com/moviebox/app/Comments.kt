@@ -261,9 +261,15 @@ fun RelatedSection(movie: Movie, open: (Movie) -> Unit) {
         loading = true
         related = try {
             withContext(Dispatchers.IO) {
-                // قانون محمد: فقط بدون فیلترشکن از کاتالوگ دوم؛ با فیلترشکن از TMDB خودمان.
-                if (Api.iranMode) CCloud.relatedTitles(movie)
-                else Api.relatedTitles(Prefs.tmdbKey(ctx), movie)
+                // عناوین مرتبط با منطق خودمان؛ بدون VPN از دامنه فریم می‌آید
+                // و فقط اگر دامنه جواب نداد، کاتالوگ دوم پشتیبان است.
+                if (Api.iranMode) {
+                    SmartGateway.related(ctx, movie)
+                        .ifEmpty { CCloud.relatedTitles(movie) }
+                } else {
+                    Api.relatedTitles(Prefs.tmdbKey(ctx), movie)
+                        .ifEmpty { SmartGateway.related(ctx, movie) }
+                }
             }.distinctBy { it.id }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { emptyList() }
