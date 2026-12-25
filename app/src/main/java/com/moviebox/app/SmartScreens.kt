@@ -409,6 +409,7 @@ private fun tasteDiscoverParams(intent: SmartIntent, isTv: Boolean): String {
  */
 @Composable
 fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
+                         watchlist: List<Movie>,
                          continueList: List<ContinueEntry>) {
     val ctx = LocalContext.current
     // هوک‌ها قبل از هر return مشروط‌اند تا روشن/خاموش شدن AI در همان
@@ -418,8 +419,10 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     val taste = Prefs.taste(ctx)
     var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    val seedKey = (favorites.map { it.id } + continueList.map { it.movie.id }).joinToString(",") +
-        "|" + taste.toString() + "|" + aiOn
+    var reloadTick by remember { mutableIntStateOf(0) }
+    val seedKey = (favorites.map { it.id } + watchlist.map { it.id } +
+        continueList.map { it.movie.id }).joinToString(",") +
+        "|" + taste.toString() + "|" + aiOn + "|" + reloadTick
 
     LaunchedEffect(seedKey) {
         if (!aiOn) {
@@ -428,6 +431,7 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
         }
         loading = true
         val seeds = (favorites.map { it to "چون «${it.title}» رو دوست داشتی" } +
+            watchlist.map { it to "چون «${it.title}» توی لیست تماشاته" } +
             continueList.map { it.movie to "چون «${it.movie.title}» رو می‌بینی" })
             .distinctBy { "${it.first.isTv}:${it.first.id}" }
             .filter { it.first.id.startsWith("tmdb") }
@@ -438,18 +442,18 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             return@LaunchedEffect
         }
         val intents = if (taste.isEmpty) emptyList() else tasteIntents(taste)
-        val excludeKeys = (favorites + continueList.map { it.movie })
+        val excludeKeys = (favorites + watchlist + continueList.map { it.movie })
             .map { "${it.isTv}:${it.id}" }.toSet()
-        if (Api.iranMode) {
-            val viaDomain = withContext(Dispatchers.IO) {
-                runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
-                    .getOrDefault(emptyList())
-            }
-            if (!isActive) return@LaunchedEffect
-            if (viaDomain.isNotEmpty()) {
-                picks = viaDomain; loading = false
-                return@LaunchedEffect
-            }
+        // اول همیشه مسیر دامنه فریم؛ روی اینترنت ایران بدون VPN هم همین
+        // انتخاب‌های ذخیره‌شده پیشنهاد می‌سازند و به سنجش VPN وابسته نیست.
+        val viaDomainFirst = withContext(Dispatchers.IO) {
+            runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
+                .getOrDefault(emptyList())
+        }
+        if (!isActive) return@LaunchedEffect
+        if (viaDomainFirst.isNotEmpty()) {
+            picks = viaDomainFirst; loading = false
+            return@LaunchedEffect
         }
         val found = withContext(Dispatchers.IO) {
             try {
@@ -519,8 +523,16 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             Text(when {
                 loading -> "دارم بر اساس سلیقه‌ات می‌گردم…"
                 picks.isNotEmpty() -> "بر اساس سلیقه خودت"
-                else -> "سلیقه‌ات را در تنظیمات > سلیقه و هوش مصنوعی مشخص کن"
+                taste.isEmpty -> "سلیقه‌ات را در تنظیمات > سلیقه و هوش مصنوعی مشخص کن"
+                else -> "پیشنهادها نیامد؛ اینترنت را بررسی کن و دوباره تلاش کن"
             }, color = Silver, fontFamily = Vazir, fontSize = 11.sp)
+        }
+        if (!loading && picks.isEmpty() && !taste.isEmpty) {
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { reloadTick++ }) {
+                Text("تلاش دوباره", color = Red, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
         }
     }
     if (picks.isEmpty()) return

@@ -459,9 +459,20 @@ fun App() {
         }
     }
 
-    // آنبوردینگ اولین اجرا قبل از اسپلش؛ flag جدید است پس برای نصب فعلی محمد هم یک بار می‌آید.
-    var showOnboarding by remember { mutableStateOf(!Prefs.onboardingDone(ctx)) }
-    if (showOnboarding) { OnboardingScreen { showOnboarding = false }; return }
+    // شروع برنامه: نصب تازه معرفی + پرسشنامه؛ کاربر قدیمی بدون سلیقه یا با
+    // هوش مصنوعی خاموش فقط پرسشنامه چندصفحه‌ای را یک بار می‌بیند. اگر سلیقه
+    // دارد و هوش مصنوعی روشن است، تکرار نمی‌شود و از تنظیمات ویرایش می‌کند.
+    val questionnaireOnly = remember { Prefs.onboardingDone(ctx) }
+    var showOnboarding by remember {
+        mutableStateOf(Prefs.shouldShowTasteQuestionnaire(ctx))
+    }
+    if (showOnboarding) {
+        OnboardingScreen(questionnaireOnly = questionnaireOnly) {
+            showOnboarding = false
+            homeRefresh++
+        }
+        return
+    }
     var showSplash by remember { mutableStateOf(true) }
     // صفحه لودینگ: وضعیت اتصال سنجیده می‌شود؛ TMDB باز نشد یعنی حالت بدون فیلترشکن
     LaunchedEffect(Unit) {
@@ -1007,7 +1018,8 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     var reloading by remember { mutableStateOf(false) }
     var reloadTick by remember { mutableStateOf(0) }
     val continueList = remember(refresh) { Library.continueList(ctx) }
-    var favorites by remember(refresh) { mutableStateOf(Library.favorites(ctx)) }
+    var watchlist by remember(refresh) { mutableStateOf(Library.watchlist(ctx)) }
+    val heartFavorites = remember(refresh) { Library.heartFavorites(ctx) }
     var lastFetchAttempt by remember { mutableStateOf(0L) }
     var lastFetchIranMode by remember { mutableStateOf<Boolean?>(null) }
     // تغییر حالت فیلترشکن روی خانه: فقط وقتی حالت عوض شده تازه‌سازی شود،
@@ -1189,11 +1201,11 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             }
         }
-        if (favorites.isNotEmpty()) item {
-            RowTitle("علاقه‌مندی‌های من") { seeAll(RowSpec("علاقه‌مندی‌های من"), favorites, emptyList()) }
+        if (watchlist.isNotEmpty()) item {
+            RowTitle("لیست تماشای من") { seeAll(RowSpec("لیست تماشای من"), watchlist, emptyList()) }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp)) {
-                items(favorites) { m -> MovieCard(m) { open(m) } }
+                items(watchlist) { m -> MovieCard(m) { open(m) } }
             }
         }
         if (hero != null) item {
@@ -1223,21 +1235,21 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                             Icon(Icons.Filled.PlayArrow, null, tint = Color.Black)
                             Text("پخش", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
-                        var heroFav by remember(hero.id, favorites) {
-                            mutableStateOf(Library.isFavorite(ctx, hero))
+                        var heroWatch by remember(hero.id, watchlist) {
+                            mutableStateOf(Library.isWatchlisted(ctx, hero))
                         }
                         Button(onClick = {
-                            heroFav = Library.toggleFavorite(ctx, hero)
-                            favorites = Library.favorites(ctx)
+                            heroWatch = Library.toggleWatchlist(ctx, hero)
+                            watchlist = Library.watchlist(ctx)
                             Toast.makeText(ctx,
-                                if (heroFav) "به لیست من اضافه شد" else "از لیست من حذف شد",
+                                if (heroWatch) "به لیست تماشا اضافه شد" else "از لیست تماشا حذف شد",
                                 Toast.LENGTH_SHORT).show()
                         }, shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (heroFav) Red else Color(0xCC333333))) {
+                                containerColor = if (heroWatch) Red else Color(0xCC333333))) {
                             Icon(Icons.Filled.Bookmark, null,
                                 tint = Color.White)
-                            Text("لیست من", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                            Text("لیست تماشا", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1246,7 +1258,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
         // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
         item {
-            AiRecommendationsRow(open, favorites, continueList)
+            AiRecommendationsRow(open, heartFavorites, watchlist, continueList)
         }
         // چیدمان ثابت ردیف‌ها؛ انیمه همیشه هست و اگر خالی باشد
         // عنوانش با دکمه تلاش دوباره می‌ماند و بی‌صدا حذف نمی‌شود.
@@ -2219,7 +2231,7 @@ fun DetailActionBox(label: String, icon: androidx.compose.ui.graphics.vector.Ima
     }
 }
 
-/** زنگوله اعلان هوشمند بالای صفحه جزئیات، کنار اشتراک‌گذاری و لیست من.
+/** زنگوله اعلان هوشمند بالای صفحه جزئیات، کنار قلب، روبان و اشتراک‌گذاری.
  *  وقتی قانون اعلان این عنوان روشن است، زنگوله قرمز و نقطه‌دار دیده می‌شود. */
 @Composable
 fun SmartNotifyBell(movie: Movie, onClick: () -> Unit) {
@@ -2420,9 +2432,17 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         cachedSources?.none { it.isDirect } != false &&
             movie0.torrents.none { it.isDirect }) }
     var msg by remember { mutableStateOf<String?>(null) }
-    var isFav by remember { mutableStateOf(Library.isFavorite(ctx, movie0)) }
-    fun toggleFav() {
-        isFav = Library.toggleFavorite(ctx, movie)
+    var isHeartFavorite by remember {
+        mutableStateOf(Library.isHeartFavorite(ctx, movie0))
+    }
+    var isWatchlisted by remember {
+        mutableStateOf(Library.isWatchlisted(ctx, movie0))
+    }
+    fun toggleHeartFavorite() {
+        isHeartFavorite = Library.toggleHeartFavorite(ctx, movie)
+    }
+    fun toggleWatchlist() {
+        isWatchlisted = Library.toggleWatchlist(ctx, movie)
     }
     // امتیاز کاربران: هر دستگاه یک رأی، رأی دوباره یعنی برداشتن رأی
     var voteCount by remember { mutableStateOf<Int?>(null) }
@@ -3004,7 +3024,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
-                // بالا سمت چپ روی بک‌دراپ: روبان و اشتراک‌گذاری سفید، بدون دایره
+                // چهار دکمه هم‌اندازه بالای بک‌دراپ، بدون دایره:
+                // از چپ به راست زنگوله، قلب، روبان لیست تماشا و اشتراک‌گذاری.
                 Row(Modifier.align(Alignment.TopEnd).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(48.dp).clickable { shareTitle() },
@@ -3012,10 +3033,16 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                         Icon(Icons.Filled.IosShare, "اشتراک‌گذاری", tint = Color.White,
                             modifier = Modifier.size(29.dp))
                     }
-                    Box(Modifier.size(48.dp).clickable { toggleFav() },
+                    Box(Modifier.size(48.dp).clickable { toggleWatchlist() },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Bookmark, "لیست تماشا",
+                            tint = if (isWatchlisted) Red else Color.White,
+                            modifier = Modifier.size(29.dp))
+                    }
+                    Box(Modifier.size(48.dp).clickable { toggleHeartFavorite() },
                         contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Favorite, "علاقه‌مندی",
-                            tint = if (isFav) Red else Color.White,
+                            tint = if (isHeartFavorite) Red else Color.White,
                             modifier = Modifier.size(29.dp))
                     }
                     SmartNotifyBell(movie) {

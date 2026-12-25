@@ -79,12 +79,58 @@ object Prefs {
         genres = csv(c, "taste_genres"), types = csv(c, "taste_types"),
         languages = csv(c, "taste_languages"), moods = csv(c, "taste_moods"),
         freshness = get(c, "taste_freshness"))
+
+    /**
+     * پرسشنامه سلیقه در شروع برنامه فقط وقتی لازم است می‌آید:
+     * نصب تازه، یا کاربر قدیمی که هوش مصنوعی‌اش خاموش/سلیقه‌اش خالی است و
+     * هنوز نسخه چندصفحه‌ای پرسشنامه را ندیده. اگر سلیقه دارد و هوش مصنوعی
+     * روشن است، هر بار تکرار نمی‌شود و ویرایش از تنظیمات انجام می‌شود.
+     */
+    fun shouldShowTasteQuestionnaire(c: Context): Boolean {
+        if (aiEnabled(c) && !taste(c).isEmpty) return false
+        if (get(c, "taste_questionnaire_v2_done") == "1") return false
+        return true
+    }
+
+    private fun putTaste(editor: android.content.SharedPreferences.Editor,
+                         t: TasteProfile) {
+        editor.putString("taste_genres", t.genres.joinToString(","))
+            .putString("taste_types", t.types.joinToString(","))
+            .putString("taste_languages", t.languages.joinToString(","))
+            .putString("taste_moods", t.moods.joinToString(","))
+            .putString("taste_freshness", t.freshness)
+    }
+
+    /** ذخیره قطعی سلیقه؛ انتخاب‌ها با بسته‌شدن برنامه از دست نمی‌روند. */
     fun saveTaste(c: Context, t: TasteProfile) {
-        set(c, "taste_genres", t.genres.joinToString(","))
-        set(c, "taste_types", t.types.joinToString(","))
-        set(c, "taste_languages", t.languages.joinToString(","))
-        set(c, "taste_moods", t.moods.joinToString(","))
-        set(c, "taste_freshness", t.freshness)
+        runCatching {
+            val editor = c.getSharedPreferences("moviebox", 0).edit()
+            putTaste(editor, t)
+            editor.commit()
+        }
+    }
+
+    fun setAiEnabled(c: Context, enabled: Boolean) {
+        runCatching {
+            c.getSharedPreferences("moviebox", 0).edit()
+                .putString("ai_enabled", if (enabled) "1" else "0").commit()
+        }
+    }
+
+    /**
+     * پایان پرسشنامه را یکجا و قطعی ذخیره می‌کند. در ردکردن، سلیقه و
+     * وضعیت قبلی هوش مصنوعی دست نمی‌خورند؛ فقط دیده‌شدن پرسشنامه ثبت می‌شود.
+     */
+    fun completeTasteQuestionnaire(c: Context, aiOn: Boolean?,
+                                   t: TasteProfile? = null) {
+        runCatching {
+            val editor = c.getSharedPreferences("moviebox", 0).edit()
+                .putString("onboarding_done", "1")
+                .putString("taste_questionnaire_v2_done", "1")
+            if (aiOn != null) editor.putString("ai_enabled", if (aiOn) "1" else "0")
+            if (t != null) putTaste(editor, t)
+            editor.commit()
+        }
     }
     fun onWifi(c: Context): Boolean = runCatching {
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager

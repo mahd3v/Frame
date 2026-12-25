@@ -57,17 +57,12 @@ object SharedLists {
         }
 
     fun favoritesItems(c: Context): JSONArray = JSONArray().apply {
-        Library.favorites(c).forEach { put(itemJson(it)) }
+        Library.heartFavorites(c).forEach { put(itemJson(it)) }
     }
 
     fun watchItems(c: Context): JSONArray = JSONArray().apply {
-        Library.continueList(c)
-            .distinctBy { it.movie.id to it.movie.isTv }
-            .forEach { e ->
-                val progress = if (e.durationMs > 0)
-                    (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f
-                put(itemJson(e.movie, e.epLabel, progress))
-            }
+        // لیست تماشا همان فهرست روبان است، نه مشاهده‌ها/ادامه تماشا.
+        Library.watchlist(c).forEach { put(itemJson(it)) }
     }
 
     private fun post(payload: JSONObject): JSONObject {

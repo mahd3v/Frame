@@ -578,7 +578,7 @@ object Account {
     private fun push(c: Context, retried: Boolean): String? {
         if (!isLoggedIn(c)) return null
         val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", JSONObject()
-            .put("favorites", Library.favoritesJson(c))
+            .put("favorites", Library.watchlistJson(c))
             .put("continue_watching", Library.continueJson(c)), auth = true)
         if (!r.ok) return errorOf(r)
         if ((r.arr?.length() ?: 0) == 0) { // پروفایل نبوده؛ بساز و یک بار دوباره بفرست
@@ -963,11 +963,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             SettingsRow(Icons.Filled.Edit, "ویرایش اسم نمایشی",
-                "علاقه‌مندی‌ها: ${Library.favorites(ctx).size}  •  ادامه تماشا: ${Library.continueList(ctx).size}",
+                "لیست تماشا: ${Library.watchlist(ctx).size}  •  علاقه‌مندی‌ها: ${Library.heartFavorites(ctx).size}  •  مشاهده‌ها: ${Library.continueList(ctx).size}",
                 onClick = { showEditName = true })
             Spacer(Modifier.height(10.dp))
             SettingsRow(Icons.Filled.Sync, "همگام‌سازی حساب",
-                if (busy) "در حال انجام…" else "علاقه‌مندی و ادامه تماشا روی سرور ذخیره می‌شود",
+                if (busy) "در حال انجام…" else "لیست تماشا و مشاهده‌ها روی سرور ذخیره می‌شود",
                 onClick = {
                     if (!busy) { busy = true; msg = null
                         scope.launch {

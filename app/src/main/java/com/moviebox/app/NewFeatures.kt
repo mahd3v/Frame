@@ -539,9 +539,10 @@ private fun loadCalendarViaFrame(date: LocalDate): CalendarLoadResult? {
 private fun loadCalendar(ctx: android.content.Context,
                          date: LocalDate): CalendarLoadResult {
     val tehran = ZoneId.of("Asia/Tehran")
-    val favorites = Library.favorites(ctx)
+    val userList = (Library.watchlist(ctx) + Library.heartFavorites(ctx))
+        .distinctBy { it.id to it.isTv }
     val rules = FavNotify.smartRules(ctx)
-    fun inList(imdb: String, title: String): Boolean = favorites.any { fav ->
+    fun inList(imdb: String, title: String): Boolean = userList.any { fav ->
         (imdb.isNotBlank() && fav.imdb.equals(imdb, true)) ||
             Titles.normAliases(fav).contains(Titles.norm(title))
     }
@@ -998,7 +999,7 @@ fun CalendarScreen(openDetail: (Movie, Int, Int) -> Unit,
                         color = FeatureMuted, fontFamily = Vazir, fontSize = 13.sp)
                     if (entry.inList) {
                         Spacer(Modifier.height(5.dp))
-                        Text("در لیست من", color = Color(0xFFFF6B74),
+                        Text("در لیست تماشا/علاقه‌مندی", color = Color(0xFFFF6B74),
                             fontFamily = Vazir, fontWeight = FontWeight.Bold,
                             fontSize = 12.sp)
                     }
@@ -1850,7 +1851,7 @@ fun SmartNotificationScreen(movie: Movie, seasonHint: Int = 0,
     var minQuality by remember { mutableIntStateOf(existing?.minQuality ?: 1080) }
     var nextInfo by remember { mutableStateOf<String>("") }
     var saving by remember { mutableStateOf(false) }
-    val inList = remember(movie.id, movie.imdb) { Library.isFavorite(ctx, movie) }
+    val inList = remember(movie.id, movie.imdb) { Library.isWatchlisted(ctx, movie) }
 
     LaunchedEffect(movie.id) {
         if (movie.isTv) {
@@ -1936,7 +1937,7 @@ fun SmartNotificationScreen(movie: Movie, seasonHint: Int = 0,
                         Spacer(Modifier.height(7.dp))
                         Box(Modifier.clip(RoundedCornerShape(50)).background(Red)
                             .padding(horizontal = 14.dp, vertical = 5.dp)) {
-                            Text("در لیست من", color = Color.White,
+                            Text("در لیست تماشا", color = Color.White,
                                 fontFamily = Vazir, fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp)
                         }

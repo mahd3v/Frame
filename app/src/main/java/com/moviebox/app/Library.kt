@@ -73,7 +73,7 @@ data class DownloadEntry(
     )
 }
 
-/** علاقه‌مندی‌ها، ادامه تماشا و دانلودها — ذخیره در SharedPreferences */
+/** لیست تماشا، علاقه‌مندی قلبی، ادامه تماشا و دانلودها — ذخیره در SharedPreferences */
 object Library {
     private fun prefs(c: Context) = c.getSharedPreferences("moviebox", 0)
 
@@ -83,7 +83,7 @@ object Library {
         put("poster", m.poster); put("backdrop", m.backdrop); put("overview", m.overview)
         put("genres", JSONArray(m.genres)); put("imdb", m.imdb); put("runtime", m.runtime)
         put("isTv", m.isTv); put("trailer", m.trailer)
-        // نام اصلی برای پیدا کردن منبع لازم است و قبلاً در علاقه‌مندی/ادامه تماشا گم می‌شد
+        // نام اصلی برای پیدا کردن منبع لازم است و قبلاً در لیست‌ها/ادامه تماشا گم می‌شد
         put("popularity", if (m.popularity.isFinite()) m.popularity else 0.0)
         put("originalTitle", m.originalTitle)
         put("englishTitle", m.englishTitle)
@@ -121,14 +121,18 @@ object Library {
     private fun writeArr(c: Context, key: String, arr: JSONArray) =
         prefs(c).edit().putString(key, arr.toString()).apply()
 
-    /** مهاجرت بعد از آپدیت: علاقه‌مندی/ادامه تماشا حذف نمی‌شوند، ولی
+    /** مهاجرت بعد از آپدیت: هیچ لیستی حذف یا جابه‌جا نمی‌شود، ولی
      *  عنوان‌هایی که در نسخه قدیمی بدون اسم اورجینال/انگلیسی ذخیره شده‌اند
-     *  از باندل داخلی کامل و بازنویسی می‌شوند تا لینک/بازیگرانشان بیاید. */
+     *  از باندل داخلی کامل و در همان لیست خودشان بازنویسی می‌شوند. */
     @Synchronized
     fun migrateTitles(c: Context) {
-        val favs = favorites(c)
-        if (favs.isNotEmpty())
-            writeArr(c, "favorites", JSONArray().apply { favs.forEach { put(movieJson(it)) } })
+        val watch = watchlist(c)
+        if (watch.isNotEmpty())
+            writeArr(c, WATCHLIST_KEY, JSONArray().apply { watch.forEach { put(movieJson(it)) } })
+        val hearts = heartFavorites(c)
+        if (hearts.isNotEmpty())
+            writeArr(c, HEART_FAVORITES_KEY,
+                JSONArray().apply { hearts.forEach { put(movieJson(it)) } })
         val cont = continueList(c)
         if (cont.isNotEmpty()) writeArr(c, "continue", JSONArray().apply {
             cont.forEach { x ->
@@ -142,28 +146,50 @@ object Library {
         })
     }
 
-    // ---------- علاقه‌مندی‌ها ----------
-    @Synchronized
-    fun favorites(c: Context): List<Movie> {
-        val a = readArr(c, "favorites")
+    // ---------- لیست تماشا و علاقه‌مندی قلبی ----------
+    // کلید قدیمی "favorites" از اول همان لیست روبان/تماشا بوده است؛ برای
+    // اینکه هیچ داده‌ای جابه‌جا نشود، همان کلید سر جایش می‌ماند و فقط
+    // اسم درستش در کد و رابط «لیست تماشا» است. قلب کلید جدا دارد.
+    private const val WATCHLIST_KEY = "favorites"
+    private const val HEART_FAVORITES_KEY = "heart_favorites"
+
+    private fun movieList(c: Context, key: String): List<Movie> {
+        val a = readArr(c, key)
         return (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::movieFrom) }
             .filter { it.id.isNotBlank() }
             .distinctBy { it.id to it.isTv }
     }
-    @Synchronized
-    fun isFavorite(c: Context, m: Movie) =
-        favorites(c).any { it.id == m.id && it.isTv == m.isTv }
-    /** علاقه‌مندی برای همه است و محلی ذخیره می‌شود؛ ورود فقط برای همگام‌سازی است. */
-    @Synchronized
-    fun toggleFavorite(c: Context, m: Movie): Boolean {
+    private fun toggleMovieList(c: Context, key: String, m: Movie): Boolean {
         if (m.id.isBlank()) return false
-        val cur = favorites(c).toMutableList()
+        val cur = movieList(c, key).toMutableList()
         val exists = cur.any { it.id == m.id && it.isTv == m.isTv }
         if (exists) cur.removeAll { it.id == m.id && it.isTv == m.isTv } else cur.add(0, m)
-        writeArr(c, "favorites", JSONArray().apply { cur.forEach { put(movieJson(it)) } })
-        Account.syncSoon(c)
+        writeArr(c, key, JSONArray().apply { cur.forEach { put(movieJson(it)) } })
         return !exists
     }
+
+    @Synchronized
+    fun watchlist(c: Context): List<Movie> = movieList(c, WATCHLIST_KEY)
+    @Synchronized
+    fun isWatchlisted(c: Context, m: Movie) =
+        watchlist(c).any { it.id == m.id && it.isTv == m.isTv }
+    /** روبان فقط لیست تماشای قبلی را اضافه/حذف می‌کند و با حساب همگام می‌شود. */
+    @Synchronized
+    fun toggleWatchlist(c: Context, m: Movie): Boolean {
+        val added = toggleMovieList(c, WATCHLIST_KEY, m)
+        if (m.id.isNotBlank()) Account.syncSoon(c)
+        return added
+    }
+
+    @Synchronized
+    fun heartFavorites(c: Context): List<Movie> = movieList(c, HEART_FAVORITES_KEY)
+    @Synchronized
+    fun isHeartFavorite(c: Context, m: Movie) =
+        heartFavorites(c).any { it.id == m.id && it.isTv == m.isTv }
+    /** قلب فقط علاقه‌مندی جداگانه است و به لیست تماشا دست نمی‌زند. */
+    @Synchronized
+    fun toggleHeartFavorite(c: Context, m: Movie): Boolean =
+        toggleMovieList(c, HEART_FAVORITES_KEY, m)
 
     // ---------- ادامه تماشا ----------
     @Synchronized
@@ -236,21 +262,22 @@ object Library {
     }
 
     // ---------- همگام‌سازی با سرور حساب کاربری ----------
+    // فیلد سرور از قدیم favorites نام دارد، ولی محتوایش همان لیست تماشاست.
     @Synchronized
-    fun favoritesJson(c: Context): JSONArray = readArr(c, "favorites")
+    fun watchlistJson(c: Context): JSONArray = readArr(c, WATCHLIST_KEY)
     @Synchronized
     fun continueJson(c: Context): JSONArray = readArr(c, "continue")
 
-    /** داده سرور با محلی ادغام می‌شود: علاقه‌مندی‌ها اجتماع، ادامه تماشا با موقعیت جلوتر. */
+    /** داده سرور با محلی ادغام می‌شود: لیست تماشا اجتماع، ادامه تماشا با موقعیت جلوتر. */
     @Synchronized
     fun mergeFromServer(c: Context, favs: JSONArray, cont: JSONArray) {
-        val curFavs = favorites(c).toMutableList()
+        val curWatch = watchlist(c).toMutableList()
         for (i in 0 until favs.length()) {
             val m = favs.optJSONObject(i)?.let(::movieFrom) ?: continue
             if (m.id.isBlank()) continue
-            if (curFavs.none { it.id == m.id && it.isTv == m.isTv }) curFavs.add(m)
+            if (curWatch.none { it.id == m.id && it.isTv == m.isTv }) curWatch.add(m)
         }
-        writeArr(c, "favorites", JSONArray().apply { curFavs.forEach { put(movieJson(it)) } })
+        writeArr(c, WATCHLIST_KEY, JSONArray().apply { curWatch.forEach { put(movieJson(it)) } })
 
         val curCont = continueList(c).toMutableList()
         for (i in 0 until cont.length()) {

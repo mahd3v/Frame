@@ -463,7 +463,7 @@ private fun ShareListBar(kind: String, listTitle: String, itemCount: Int) {
     }
 }
 
-/** صفحه کتابخانه، با تب‌های لیست دانلود، مشاهده‌ها و علاقه‌مندی‌ها. */
+/** صفحه کتابخانه: دانلود، لیست تماشا، علاقه‌مندی، پیگیری و مشاهده‌ها جدا از هم. */
 @Composable
 fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit,
@@ -472,7 +472,8 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
     var tab by remember { mutableIntStateOf(0) }
     var list by remember { mutableStateOf(Library.downloads(ctx)) }
     var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
-    var favorites by remember { mutableStateOf(Library.favorites(ctx)) }
+    var watchlist by remember { mutableStateOf(Library.watchlist(ctx)) }
+    var heartFavorites by remember { mutableStateOf(Library.heartFavorites(ctx)) }
     var tracking by remember {
         mutableStateOf(FavNotify.smartRules(ctx).filter { it.anyEnabled })
     }
@@ -488,7 +489,8 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
         while (true) {
             list = Library.downloads(ctx)
             continueList = Library.continueList(ctx)
-            favorites = Library.favorites(ctx)
+            watchlist = Library.watchlist(ctx)
+            heartFavorites = Library.heartFavorites(ctx)
             tracking = FavNotify.smartRules(ctx).filter { it.anyEnabled }
             if (loops % 3 == 0) {
                 storage = withContext(Dispatchers.IO) {
@@ -501,13 +503,13 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
     }
 
     // کارت فصل کامل برای آخرین سریالِ در حال تماشا/علاقه‌مندی/دانلود
-    val candidate = remember(continueList, favorites, list) {
+    val candidate = remember(continueList, watchlist, list) {
         val fromContinue = continueList.firstOrNull { it.movie.isTv }
         when {
             fromContinue != null -> fromContinue.movie to
                 fromContinue.season.coerceAtLeast(1)
-            favorites.any { it.isTv } ->
-                favorites.first { it.isTv } to 1
+            watchlist.any { it.isTv } ->
+                watchlist.first { it.isTv } to 1
             list.any { it.isTv && it.movieId.isNotBlank() } -> {
                 val e = list.first { it.isTv && it.movieId.isNotBlank() }
                 e.movieSnapshot() to e.season.coerceAtLeast(1)
@@ -563,7 +565,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                 Column(Modifier.weight(1f)) {
                     Text("کتابخانه", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 30.sp)
-                    Text("دانلودها، مشاهده‌ها، علاقه‌مندی‌ها و پیگیری من",
+                    Text("دانلودها، لیست تماشا، علاقه‌مندی‌ها، پیگیری من و مشاهده‌ها",
                         color = Silver, fontFamily = Vazir, fontSize = 14.sp)
                 }
                 Text("FRAME", color = Red, fontFamily = Vazir,
@@ -575,21 +577,31 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     .background(Card).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf("لیست دانلود", "مشاهده‌ها", "علاقه‌مندی‌ها", "پیگیری من")
-                    .forEachIndexed { i, label ->
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
-                                .background(if (tab == i) Red else Color.Transparent)
-                                .clickable { tab = i }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(label,
-                                color = if (tab == i) Color.White else Silver,
-                                fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp, maxLines = 1)
-                        }
+                listOf(
+                    "لیست دانلود" to Icons.Filled.Download,
+                    "لیست تماشا" to Icons.Filled.Bookmark,
+                    "علاقه‌مندی‌ها" to Icons.Filled.Favorite,
+                    "پیگیری من" to Icons.Filled.Notifications,
+                    "مشاهده‌ها" to Icons.Filled.History,
+                ).forEachIndexed { i, (label, icon) ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                            .background(if (tab == i) Red else Color.Transparent)
+                            .clickable { tab = i }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(icon, label,
+                            tint = if (tab == i) Color.White else Silver,
+                            modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.height(3.dp))
+                        Text(label,
+                            color = if (tab == i) Color.White else Silver,
+                            fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                     }
+                }
             }
         }
         when (tab) {
@@ -704,8 +716,92 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                 }
             }
             1 -> Column(Modifier.fillMaxSize()) {
-                ShareListBar(SharedLists.KIND_WATCH, "لیست تماشا",
-                    continueList.distinctBy { it.movie.id to it.movie.isTv }.size)
+                ShareListBar(SharedLists.KIND_WATCH, "لیست تماشا", watchlist.size)
+                if (watchlist.isEmpty()) Box(Modifier.weight(1f)) {
+                    DownloadsEmptyState(
+                        Icons.Filled.Bookmark, "لیست تماشایت خالی است",
+                        "روی روبان بالای صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+                } else LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(watchlist.distinctBy { it.id + it.isTv },
+                        key = { it.id + it.isTv }) { m ->
+                        Box {
+                            MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
+                            IconButton(onClick = {
+                                Library.toggleWatchlist(ctx, m)
+                                watchlist = Library.watchlist(ctx)
+                            }, modifier = Modifier.align(Alignment.TopStart)) {
+                                Icon(Icons.Filled.Bookmark,
+                                    "حذف از لیست تماشا", tint = Red)
+                            }
+                        }
+                    }
+                }
+            }
+            2 -> Column(Modifier.fillMaxSize()) {
+                ShareListBar(SharedLists.KIND_FAVORITES, "لیست علاقه‌مندی‌ها",
+                    heartFavorites.size)
+                if (heartFavorites.isEmpty()) Box(Modifier.weight(1f)) {
+                    DownloadsEmptyState(
+                        Icons.Filled.Favorite, "هنوز علاقه‌مندی نداری",
+                        "روی قلب بالای صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
+                } else LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(heartFavorites.distinctBy { it.id + it.isTv },
+                        key = { it.id + it.isTv }) { m ->
+                        Box {
+                            MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
+                            IconButton(onClick = {
+                                Library.toggleHeartFavorite(ctx, m)
+                                heartFavorites = Library.heartFavorites(ctx)
+                            }, modifier = Modifier.align(Alignment.TopStart)) {
+                                Icon(Icons.Filled.Favorite,
+                                    "حذف از علاقه‌مندی‌ها", tint = Red)
+                            }
+                        }
+                    }
+                }
+            }
+            3 -> if (tracking.isEmpty()) DownloadsEmptyState(
+                    Icons.Filled.Notifications, "هنوز چیزی را پیگیری نمی‌کنی",
+                    "روی زنگوله بالای صفحه هر فیلم و سریال بزن تا از قسمت جدید و کیفیت بهترش باخبر شوی و اینجا بیاید.")
+                else LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(tracking, key = { it.key }) { rule ->
+                        Box {
+                            MovieCard(rule.movie, Modifier.fillMaxWidth()) {
+                                open(rule.movie)
+                            }
+                            Box(
+                                Modifier.align(Alignment.TopStart).padding(4.dp)
+                                    .size(34.dp).clip(CircleShape)
+                                    .background(Color(0xCC000000))
+                                    .clickable { openSmart(rule.movie) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Notifications,
+                                    "تنظیمات پیگیری", tint = Red,
+                                    modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                }
+            else -> Column(Modifier.fillMaxSize()) {
                 if (continueList.isEmpty()) Box(Modifier.weight(1f)) {
                     DownloadsEmptyState(
                         Icons.Filled.History, "هنوز چیزی تماشا نکردی",
@@ -758,65 +854,6 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                 }
             }
             }
-            2 -> Column(Modifier.fillMaxSize()) {
-                ShareListBar(SharedLists.KIND_FAVORITES, "لیست علاقه‌مندی‌ها",
-                    favorites.size)
-                if (favorites.isEmpty()) Box(Modifier.weight(1f)) {
-                    DownloadsEmptyState(
-                        Icons.Filled.Favorite, "هنوز چیزی را ذخیره نکرده‌ای",
-                        "روی قلب علاقه‌مندی در صفحه هر فیلم و سریال بزن تا اینجا بیاید.")
-                }
-                else LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    gridItems(favorites.distinctBy { it.id + it.isTv },
-                        key = { it.id + it.isTv }) { m ->
-                        Box {
-                            MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
-                            IconButton(onClick = {
-                                Library.toggleFavorite(ctx, m)
-                                favorites = Library.favorites(ctx)
-                            }, modifier = Modifier.align(Alignment.TopStart)) {
-                                Icon(Icons.Filled.Favorite,
-                                    "حذف از علاقه‌مندی‌ها", tint = Red)
-                            }
-                        }
-                    }
-                }
-            }
-            else -> if (tracking.isEmpty()) DownloadsEmptyState(
-                    Icons.Filled.Notifications, "هنوز چیزی را پیگیری نمی‌کنی",
-                    "روی زنگوله بالای صفحه هر فیلم و سریال بزن تا از قسمت جدید و کیفیت بهترش باخبر شوی و اینجا بیاید.")
-                else LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    gridItems(tracking, key = { it.key }) { rule ->
-                        Box {
-                            MovieCard(rule.movie, Modifier.fillMaxWidth()) {
-                                open(rule.movie)
-                            }
-                            Box(
-                                Modifier.align(Alignment.TopStart).padding(4.dp)
-                                    .size(34.dp).clip(CircleShape)
-                                    .background(Color(0xCC000000))
-                                    .clickable { openSmart(rule.movie) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.Notifications,
-                                    "تنظیمات پیگیری", tint = Red,
-                                    modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
-                }
         }
     }
 }
