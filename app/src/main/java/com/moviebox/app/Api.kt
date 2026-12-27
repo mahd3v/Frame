@@ -214,15 +214,47 @@ object Api {
      *  دایره حرف اول اسم بیاید. اگر خطی نبود خالی برمی‌گردد. */
     fun parseCastFromDescription(raw: String): List<CastMember> {
         val text = raw.replace("\r\n", "\n").replace("\r", "\n")
-        val line = text.lineSequence().map { it.trim() }.firstOrNull {
-            Regex("^(ستارگان|بازیگران|هنرپیشگان)\\s*[:：]").containsMatchIn(it)
-        } ?: return emptyList()
-        val namesPart = line.substringAfter(':').substringAfter('：').trim()
+        // بعضی توضیح‌ها برچسب بازیگران را وسط همان خط کارگردان می‌آورند
+        // («کارگردان: X ستارگان: A، B»)؛ جستجو فقط ابتدای خط آن‌ها را گم می‌کرد.
+        val label = Regex(
+            "(?i)(?:^|\\s)(ستارگان|بازیگران|هنرپیشگان|بازیگر|cast|stars|starring)\\s*[:：]")
+        val namesPart = text.lineSequence().map { it.trim() }
+            .firstNotNullOfOrNull { line ->
+                label.find(line)?.let { line.substring(it.range.last + 1).trim() }
+            } ?: return emptyList()
         return namesPart.split(Regex("[,،;؛|/]"))
             .map { it.trim().trim('.', ' ').replace(Regex("\\s+"), " ") }
             .filter { it.length in 2..60 && it.any { c -> c.isLetter() } }
             .distinct().take(12)
             .map { CastMember(it, "") }
+    }
+
+    /**
+     * بازیگران عنوان کاتالوگ از دامنه فریم: تطبیق دقیق اسم/سال/نوع و
+     * اسم انگلیسی + عکس. این مسیر فقط بازیگران است، نه جستجو یا پیشنهاد
+     * هوش مصنوعی؛ اگر تطبیق قطعی نباشد خالی می‌ماند تا اسم اشتباه نیاید.
+     */
+    fun castViaFrame(key: String, movie: Movie): List<CastMember> {
+        if (key.isBlank()) return emptyList()
+        fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
+        val tmdbId = movie.id.removePrefix("tmdb").takeIf {
+            movie.id.startsWith("tmdb") && it.isNotBlank() && it.all(Char::isDigit)
+        }.orEmpty()
+        val url = "https://frameapp.cv/api/cast?id=${enc(tmdbId)}" +
+            "&imdb=${enc(movie.imdb)}&title=${enc(movie.title)}" +
+            "&originalTitle=${enc(movie.originalTitle)}" +
+            "&englishTitle=${enc(movie.englishTitle)}&year=${movie.year}" +
+            "&isTv=${if (movie.isTv) 1 else 0}"
+        val body = get(url, mapOf("x-frame-tmdb-key" to key),
+            callTimeoutSec = 20) ?: return emptyList()
+        val arr = runCatching { JSONObject(body).optJSONArray("cast") }
+            .getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val name = item.optString("name").trim()
+            if (name.isBlank()) null
+            else CastMember(name, item.optString("photo").trim())
+        }.distinctBy { it.name.lowercase() }.take(12)
     }
 
     fun magnet(hash: String, name: String): String {
