@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
@@ -191,20 +192,35 @@ data class PlayReq(
 
 /** مشخصات ردیف خانه برای صفحه «مشاهده همه»؛ خالی بودن هر دو مسیر یعنی ردیف محلی (ادامه تماشا/علاقه‌مندی) */
 data class RowSpec(val title: String, val tmdbPath: String = "", val isTv: Boolean = false,
-                   val ytsSort: String = "", val tmdbQuery: String = "")
+                   val ytsSort: String = "", val tmdbQuery: String = "",
+                   val catalogType: String = "", val catalogSort: String = "")
 
 val HOME_ROW_SPECS = mapOf(
     "ترند فیلم هفته" to RowSpec("ترند فیلم هفته", "trending/movie/week"),
     "ترند سریال هفته" to RowSpec("ترند سریال هفته", "trending/tv/week", isTv = true),
     ANIME_ROW_TITLE to RowSpec(ANIME_ROW_TITLE, "discover/tv", isTv = true, tmdbQuery = ANIME_QUERY),
-    "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular"),
-    "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true),
+    // عنوان محبوب‌ترین در هر دو حالت خانه هست؛ مشخصات کاتالوگ هم کنار TMDB
+    // می‌ماند تا صفحه‌بندی دقیقاً از همان منبعی ادامه پیدا کند که ردیف آمده.
+    "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular",
+        catalogType = "movie", catalogSort = "imdb"),
+    "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true,
+        catalogType = "serie", catalogSort = "imdb"),
     "بهترین امتیاز فیلم‌ها" to RowSpec("بهترین امتیاز فیلم‌ها", "movie/top_rated"),
     "بهترین امتیاز سریال‌ها" to RowSpec("بهترین امتیاز سریال‌ها", "tv/top_rated", isTv = true),
     "پردانلودترین‌ها" to RowSpec("پردانلودترین‌ها", ytsSort = "download_count"),
     "بهترین امتیازها" to RowSpec("بهترین امتیازها", ytsSort = "rating"),
     "محبوب‌ترین‌ها" to RowSpec("محبوب‌ترین‌ها", ytsSort = "like_count"),
     "تازه‌ترین‌ها" to RowSpec("تازه‌ترین‌ها", ytsSort = "date_added"),
+    // ردیف‌های خانه بدون فیلترشکن؛ قبلاً مشخصات صفحه‌بندی نداشتند و
+    // «مشاهده همه» فقط همان صفحه اول را نشان می‌داد.
+    "جدیدترین فیلم‌ها" to RowSpec("جدیدترین فیلم‌ها",
+        catalogType = "movie", catalogSort = "created"),
+    "جدیدترین سریال‌ها" to RowSpec("جدیدترین سریال‌ها", isTv = true,
+        catalogType = "serie", catalogSort = "created"),
+    "تازه‌ترین فیلم‌ها" to RowSpec("تازه‌ترین فیلم‌ها",
+        catalogType = "movie", catalogSort = "year"),
+    "تازه‌ترین سریال‌ها" to RowSpec("تازه‌ترین سریال‌ها", isTv = true,
+        catalogType = "serie", catalogSort = "year"),
 )
 
 sealed class Screen {
@@ -246,9 +262,21 @@ fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
         mutableStateOf(candidates.firstNotNullOfOrNull { ImageCache.peek(it) })
     }
     LaunchedEffect(candidates) {
-        if (bmp == null) {
-            for (candidate in candidates) {
-                bmp = withContext(Dispatchers.IO) { ImageCache.load(ctx, candidate) }
+        if (bmp == null && candidates.isNotEmpty()) {
+            // قاب جایگزین نباید دائمی شود: روی اینترنت کند، همان تصویر
+            // باکیفیت با فاصله دوباره تلاش می‌شود تا پوستر واقعی برسد.
+            val retryDelaysMs = longArrayOf(0L, 2_000L, 5_000L, 10_000L,
+                20_000L, 30_000L, 45_000L, 60_000L)
+            for (waitMs in retryDelaysMs) {
+                if (waitMs > 0L) delay(waitMs)
+                bmp = candidates.firstNotNullOfOrNull { ImageCache.peek(it) }
+                if (bmp != null) break
+                for (candidate in candidates) {
+                    bmp = withContext(Dispatchers.IO) {
+                        ImageCache.load(ctx, candidate)
+                    }
+                    if (bmp != null) break
+                }
                 if (bmp != null) break
             }
         }
@@ -258,7 +286,7 @@ fun NetImage(url: String, modifier: Modifier, fallbackText: String = "",
         contentScale = ContentScale.Crop, alignment = alignment)
     else Box(
         modifier.background(
-            androidx.compose.ui.graphics.Brush.verticalGradient(
+            Brush.verticalGradient(
                 listOf(Color(0xFF3A1116), Color(0xFF17171B)))),
         contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -277,31 +305,6 @@ fun App() {
     remember { FrameCache.clearIfUpdated(appCtx); true }
     val ctx = LocalContext.current
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    var smartReturn by remember { mutableStateOf<Screen>(Screen.Home) }
-    // پشته برگشت جزئیات: مبدأ دقیق هر عنوان نگه داشته می‌شود؛ تقویم و
-    // باکس‌آفیس به همان بخش برمی‌گردند و عنوان مرتبط هم یک‌به‌یک عقب می‌رود.
-    var detailBackStack by remember { mutableStateOf<List<Screen>>(emptyList()) }
-    var homeRefresh by remember { mutableStateOf(0) }
-    val calendarUiState = remember { CalendarUiState() }
-    val boxOfficeUiState = remember { BoxOfficeUiState() }
-    fun openDetail(movie: Movie, season: Int = 0, episode: Int = 0) {
-        detailBackStack = pushDetailOrigin(detailBackStack, screen)
-        screen = Screen.Detail(movie, season, episode)
-    }
-    fun backFromDetail() {
-        val (previous, remaining) = popDetailOrigin(detailBackStack)
-        detailBackStack = remaining
-        if (previous == null || previous is Screen.Home) {
-            homeRefresh++
-            screen = Screen.Home
-        } else {
-            screen = previous
-        }
-    }
-    fun openSmart(movie: Movie, season: Int = 0, episode: Int = 0) {
-        smartReturn = screen
-        screen = Screen.SmartNotification(movie, season, episode)
-    }
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -336,7 +339,32 @@ fun App() {
         }
     }
     var updateMsg by remember { mutableStateOf<String?>(null) }
+    var homeRefresh by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    var smartReturn by remember { mutableStateOf<Screen>(Screen.Home) }
+    // پشته برگشت جزئیات: مبدأ دقیق هر عنوان نگه داشته می‌شود؛ تقویم و
+    // باکس‌آفیس به همان بخش برمی‌گردند و عنوان مرتبط هم یک‌به‌یک عقب می‌رود.
+    var detailBackStack by remember { mutableStateOf<List<Screen>>(emptyList()) }
+    val calendarUiState = remember { CalendarUiState() }
+    val boxOfficeUiState = remember { BoxOfficeUiState() }
+    fun openDetail(movie: Movie, season: Int = 0, episode: Int = 0) {
+        detailBackStack = pushDetailOrigin(detailBackStack, screen)
+        screen = Screen.Detail(movie, season, episode)
+    }
+    fun backFromDetail() {
+        val (previous, remaining) = popDetailOrigin(detailBackStack)
+        detailBackStack = remaining
+        if (previous == null || previous is Screen.Home) {
+            homeRefresh++
+            screen = Screen.Home
+        } else {
+            screen = previous
+        }
+    }
+    fun openSmart(movie: Movie, season: Int = 0, episode: Int = 0) {
+        smartReturn = screen
+        screen = Screen.SmartNotification(movie, season, episode)
+    }
 
     var updateRunning by remember { mutableStateOf(false) }
     // پاپ‌آپ به‌روزرسانی مثل بقیه اپ‌های محمد: نسخه جدید با دکمه دانلود/بعداً
@@ -424,14 +452,14 @@ fun App() {
 
     // قسمت بعدی خودکار: منبع قسمت بعد را پیدا و پخش کن
     var playNextRunning by remember { mutableStateOf(false) }
-    fun playNextEpisode(req: PlayReq) {
+    fun playEpisodeAt(req: PlayReq, candidates: List<Pair<Int, Int>>,
+                      loadingMsg: String, failMsg: String) {
         if (playNextRunning) return
         playNextRunning = true
         val show = req.movie
         scope.launch {
             try {
-                Toast.makeText(ctx, "در حال پیدا کردن قسمت بعدی…", Toast.LENGTH_LONG).show()
-                val candidates = listOf(req.season to req.episode + 1, req.season + 1 to 1)
+                Toast.makeText(ctx, loadingMsg, Toast.LENGTH_LONG).show()
                 for ((s, e) in candidates) {
                     val sources = try {
                         withContext(Dispatchers.IO) {
@@ -452,16 +480,18 @@ fun App() {
                     }
                 }
                 if (screen is Screen.Player) {
-                    Toast.makeText(ctx, "قسمت بعدی پیدا نشد", Toast.LENGTH_LONG).show()
-                    screen = Screen.Detail(show)
+                    Toast.makeText(ctx, failMsg, Toast.LENGTH_LONG).show()
+                    screen = Screen.Detail(show, req.season, req.episode)
                 }
             } finally { playNextRunning = false }
         }
     }
+    fun playNextEpisode(req: PlayReq) =
+        playEpisodeAt(req, listOf(req.season to req.episode + 1, req.season + 1 to 1),
+            "در حال پیدا کردن قسمت بعدی…", "قسمت بعدی پیدا نشد")
 
     // شروع برنامه: نصب تازه معرفی + پرسشنامه؛ کاربر قدیمی بدون سلیقه یا با
-    // هوش مصنوعی خاموش فقط پرسشنامه چندصفحه‌ای را یک بار می‌بیند. اگر سلیقه
-    // دارد و هوش مصنوعی روشن است، تکرار نمی‌شود و از تنظیمات ویرایش می‌کند.
+    // هوش مصنوعی خاموش فقط پرسشنامه چندصفحه‌ای را یک بار می‌بیند.
     val questionnaireOnly = remember { Prefs.onboardingDone(ctx) }
     var showOnboarding by remember {
         mutableStateOf(Prefs.shouldShowTasteQuestionnaire(ctx))
@@ -535,22 +565,44 @@ fun App() {
                     Text("v${rel.version}", color = Color(0xFFFF3B47), fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text("بهبود کیفیت پخش، رفع اشکال‌ها و تجربه‌ای روان‌تر از فریم را تجربه کنید." +
-                    if (rel.size > 0) " حجم دانلود: ${rel.size / 1048576} مگابایت." else "",
-                    color = Color(0xFFB9B9C0), fontFamily = Vazir, fontSize = 14.sp,
-                    textAlign = TextAlign.Center)
+                if (rel.size > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("حجم دانلود: ${rel.size / 1048576} مگابایت",
+                        color = Color(0xFFB9B9C0), fontFamily = Vazir, fontSize = 13.sp,
+                        textAlign = TextAlign.Center)
+                }
                 Spacer(Modifier.height(16.dp))
-                listOf(Icons.Filled.AutoAwesome to "پخش پایدارتر و روان‌تر",
-                    Icons.Filled.BugReport to "رفع اشکال‌های جزئی",
-                    Icons.Filled.Bolt to "عملکرد بهتر و سرعت بیشتر").forEach { (icon, label) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(icon, null, tint = Color(0xFFFF3B47), modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(label, color = Color(0xFFE6E6EA), fontFamily = Vazir, fontSize = 14.sp)
+                // لاگ کوتاه تغییرات همین نسخه از متن ریلیز؛ اگر متنی نبود، متن عمومی
+                val changeLines = rel.notes.lineSequence()
+                    .map { it.trim() }.filter { it.isNotBlank() }.toList()
+                if (changeLines.isNotEmpty()) {
+                    Text("تغییرات این نسخه", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                    Spacer(Modifier.height(4.dp))
+                    changeLines.forEach { line ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFFFF3B47),
+                                modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Text(line, color = Color(0xFFE6E6EA), fontFamily = Vazir,
+                                fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        }
+                        HorizontalDivider(color = Color(0xFF232329))
                     }
-                    HorizontalDivider(color = Color(0xFF232329))
+                } else {
+                    listOf(Icons.Filled.AutoAwesome to "پخش پایدارتر و روان‌تر",
+                        Icons.Filled.BugReport to "رفع اشکال‌های جزئی",
+                        Icons.Filled.Bolt to "عملکرد بهتر و سرعت بیشتر").forEach { (icon, label) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, null, tint = Color(0xFFFF3B47), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(label, color = Color(0xFFE6E6EA), fontFamily = Vazir, fontSize = 14.sp)
+                        }
+                        HorizontalDivider(color = Color(0xFF232329))
+                    }
                 }
                 if (updatePct >= 0) {
                     Spacer(Modifier.height(14.dp))
@@ -591,19 +643,17 @@ fun App() {
                 }
             })
     }
-    // برگشت از تب‌های جستجو/کتابخانه/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
+    // برگشت از تب‌های جستجو/دانلودها/فریم من اول به خانه می‌رود؛ روی خانه رفتار پیش‌فرض
     // سیستم (خروج از اپ) است و برگشت جزئیات/پلیر مثل قبل می‌ماند.
     BackHandler(enabled = screen is Screen.Search || screen is Screen.Downloads ||
         screen is Screen.Settings || screen is Screen.Detail || screen is Screen.SmartSearch ||
         screen is Screen.Notifications || screen is Screen.Calendar ||
         screen is Screen.BoxOffice || screen is Screen.SmartNotification) {
-        when {
-            screen is Screen.SmartNotification -> screen = smartReturn
-            screen is Screen.Detail -> backFromDetail()
-            else -> {
-                detailBackStack = emptyList()
-                homeRefresh++; screen = Screen.Home
-            }
+        if (screen is Screen.SmartNotification) screen = smartReturn
+        else if (screen is Screen.Detail) backFromDetail()
+        else {
+            detailBackStack = emptyList()
+            homeRefresh++; screen = Screen.Home
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -709,6 +759,10 @@ fun App() {
                     onEnded = {
                         if (s.req.movie.isTv && s.req.season > 0) playNextEpisode(s.req)
                         else { homeRefresh++; screen = Screen.Home }
+                    },
+                    onSelectEpisode = { season, episode ->
+                        playEpisodeAt(s.req, listOf(season to episode),
+                            "در حال پیدا کردن قسمت $episode…", "این قسمت پیدا نشد")
                     }) }
             }
         }
@@ -915,50 +969,87 @@ fun RowTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     }
 }
 
-/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی TMDB/YTS */
+/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی همه منابع خانه */
 @Composable
 fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: (Movie) -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
-    var movies by remember(spec) { mutableStateOf(initial.distinctBy { it.id }) }
-    var page by remember(spec) { mutableStateOf(1) }
+    fun movieKey(m: Movie) = "${m.isTv}:${m.id}"
+    // منبع ادامه صفحه‌بندی از خود ردیف معلوم است: شناسه‌های cc یعنی کاتالوگ
+    // بدون فیلترشکن، حتی اگر عنوانش با ردیف TMDB یکی باشد (محبوب‌ترین‌ها).
+    val useCatalog = spec.catalogSort.isNotBlank() &&
+        (initial.any { it.id.startsWith("cc") } || Api.iranMode ||
+            (spec.tmdbPath.isBlank() && spec.ytsSort.isBlank()))
+    var movies by remember(spec) { mutableStateOf(initial.distinctBy(::movieKey)) }
+    // صفحه اول کاتالوگ صفر است؛ TMDB/YTS از یک شروع می‌شوند.
+    var page by remember(spec) { mutableStateOf(if (useCatalog) 0 else 1) }
     var totalPages by remember(spec) { mutableStateOf(Int.MAX_VALUE) }
     var loadingMore by remember(spec) { mutableStateOf(false) }
     var loadFailed by remember(spec) { mutableStateOf(false) }
-    val paged = spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
+    var endReached by remember(spec) { mutableStateOf(false) }
+    var lastFetchedKeys by remember(spec) {
+        mutableStateOf(initial.map(::movieKey).toSet()) }
+    val paged = useCatalog || spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
     fun loadNext() {
-        if (!paged || loadingMore || page >= totalPages) return
+        if (!paged || loadingMore || endReached || page >= totalPages) return
         loadingMore = true; loadFailed = false
         scope.launch {
             try {
                 val next = page + 1
+                // total صفر یعنی تعداد کل معلوم نیست، نه اینکه همین صفحه آخر است.
                 val (more, total) = withContext(Dispatchers.IO) {
-                    if (spec.tmdbPath.isNotBlank())
-                        Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, next, spec.tmdbQuery)
-                    else Api.ytsRowPage(spec.ytsSort, next)
+                    when {
+                        useCatalog -> {
+                            val result = CCloud.catalogRowPage(
+                                spec.catalogType, spec.catalogSort, next, spec.isTv)
+                            // null خطای شبکه است؛ لیست خالی پایان واقعی کاتالوگ.
+                            if (result == null) null to 0 else result to 0
+                        }
+                        spec.tmdbPath.isNotBlank() ->
+                            Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath,
+                                spec.isTv, next, spec.tmdbQuery)
+                        else -> Api.ytsRowPage(spec.ytsSort, next)
+                    }
                 }
-                if (more.isEmpty()) { loadFailed = true; if (total > 0) totalPages = total }
-                else {
-                    val seen = movies.map { it.id }.toHashSet()
-                    movies = movies + more.filter { it.id !in seen }
-                    page = next; totalPages = if (total > 0) total else next
+                if (more == null) {
+                    loadFailed = true
+                } else if (more.isEmpty()) {
+                    if (useCatalog || (total > 0 && next >= total)) endReached = true
+                    else loadFailed = true
+                    if (total > 0) totalPages = total
+                } else {
+                    val fetchedKeys = more.map(::movieKey).toSet()
+                    val seen = movies.map(::movieKey).toHashSet()
+                    val fresh = more.filter { seen.add(movieKey(it)) }
+                    if (fresh.isNotEmpty()) movies = movies + fresh
+                    // اگر منبع همان صفحه قبلی را تکرار کرد، بی‌نهایت درخواست نده؛
+                    // ولی صفحه‌ای که فقط چند تکراری دارد هنوز می‌تواند بعدی داشته باشد.
+                    if (fresh.isEmpty() && fetchedKeys == lastFetchedKeys) endReached = true
+                    lastFetchedKeys = fetchedKeys
+                    page = next
+                    if (total > 0) totalPages = total
+                    if (page >= totalPages) endReached = true
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { loadFailed = true }
             finally { loadingMore = false }
         }
     }
-    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود
+    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود. تغییر صفحه و
+    // پایان لود هم اثر را دوباره اجرا می‌کند تا صفحه کوتاه/پر از تکراری،
+    // اسکرول بی‌نهایت را همان‌جا متوقف نکند.
     val nearEnd by remember {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             movies.isNotEmpty() && last >= movies.size - 6
         }
     }
-    LaunchedEffect(nearEnd, movies.size) { if (nearEnd) loadNext() }
+    LaunchedEffect(nearEnd, movies.size, page, loadingMore, loadFailed, endReached) {
+        if (nearEnd && !loadingMore && !loadFailed && !endReached) loadNext()
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
@@ -982,10 +1073,10 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            gridItems(movies, key = { it.id }) { m ->
+            gridItems(movies, key = { movieKey(it) }) { m ->
                 MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
             }
-            if (paged && page < totalPages) item {
+            if (paged && !endReached && page < totalPages) item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) CircularProgressIndicator(color = Red, modifier = Modifier.size(28.dp))
                     else if (loadFailed) Text("صفحه بعد نیامد؛ برای تلاش دوباره بزن",
@@ -1003,7 +1094,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                openNotifications: () -> Unit, openSmartSearch: () -> Unit,
                resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
-    // اول کش حافظه/دیسک: برگشت از جستجو/کتابخانه یا باز کردن دوباره اپ فوری است؛
+    // اول کش حافظه/دیسک: برگشت از جستجو/دانلودها یا باز کردن دوباره اپ فوری است؛
     // اسپینر فقط وقتی می‌آید که هیچ کشی نباشد (اولین اجرا).
     val cached = remember { FrameCache.loadHome(ctx) }
     // کش هم اول روی چیدمان ثابت نشانده می‌شود؛ اگر کش قدیمی انیمه نداشته باشد،
@@ -1022,7 +1113,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     val heartFavorites = remember(refresh) { Library.heartFavorites(ctx) }
     var lastFetchAttempt by remember { mutableStateOf(0L) }
     var lastFetchIranMode by remember { mutableStateOf<Boolean?>(null) }
-    var homeFallbackShown by remember { mutableStateOf(false) }
     // تغییر حالت فیلترشکن روی خانه: فقط وقتی حالت عوض شده تازه‌سازی شود،
     // وگرنه هر برگشت به خانه شبکه را دوباره صدا می‌زند و لود جاری را می‌کشد.
     LaunchedEffect(refresh) {
@@ -1046,7 +1136,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         lastFetchAttempt = System.currentTimeMillis()
         lastFetchIranMode = Api.iranMode
-        homeFallbackShown = false
         if (reloadTick > 0) reloading = true
         // ردیف‌های فعلی روی صفحه مبنای حفظ‌اند؛ تازه‌سازی خالی هیچ بخشی را پاک نمی‌کند.
         val previousRows = rows.ifEmpty { cached?.rows ?: emptyList() }
@@ -1111,7 +1200,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     rows = merged
                     FrameCache.saveHome(ctx, merged.filter { it.second.isNotEmpty() },
                         "tmdb")
-                } else if (rows.isEmpty() && !homeFallbackShown) {
+                } else if (rows.isEmpty()) {
                     // هیچ داده‌ای نیامد؛ بخش ثابت انیمه با دکمه تلاش دوباره می‌ماند.
                     rows = mergeFixedHomeRows(emptyList(), previousRows)
                 }
@@ -1122,25 +1211,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         finally {
             loading = false
             reloading = false
-        }
-    }
-    // اگر بخش‌های خانه تا دو دقیقه از مسیر اصلی/دامنه نیامدند، خانه خالی
-    // نمی‌ماند: کاتالوگ دوم با همان پاک‌سازی خودمان (حذف غیرسینمایی‌ها و
-    // خلاصه/بازیگران تمیز در parseItem) تغذیه می‌شود، نه متن خام منبع.
-    LaunchedEffect(reloadTick) {
-        delay(120_000)
-        if (rows.any { it.second.isNotEmpty() }) return@LaunchedEffect
-        val fallback = withContext(Dispatchers.IO) {
-            runCatching { CCloud.catalogHome() }.getOrDefault(emptyList())
-        }.map { (title, movies) ->
-            title to movies.filterNot { CCloud.isJunk(it) }
-        }.filter { it.second.isNotEmpty() }
-        if (fallback.isNotEmpty() && rows.none { it.second.isNotEmpty() }) {
-            homeFallbackShown = true
-            rows = fallback
-            loading = false
-            reloading = false
-            FrameCache.saveHome(ctx, fallback, "iran")
         }
     }
     if (loading) {
@@ -1176,16 +1246,11 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     letterSpacing = 1.sp)
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(4.dp)).background(Red)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)) {
-                        Text("BETA", color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 8.sp)
-                    }
                     Text("خانه", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 19.sp)
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = openSmartSearch) {
+                if (Prefs.aiFeaturesActive(ctx)) IconButton(onClick = openSmartSearch) {
                     Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
                 }
                 Box(Modifier.clickable { openNotifications() }) {
@@ -1278,7 +1343,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
         // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
-        item {
+        if (Prefs.aiFeaturesActive(ctx)) item {
             AiRecommendationsRow(open, heartFavorites, watchlist, continueList)
         }
         // چیدمان ثابت ردیف‌ها؛ انیمه همیشه هست و اگر خالی باشد
@@ -1502,7 +1567,15 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
             val out = mutableListOf<Movie>()
             // اول TMDB (مرتب‌شده با ربط و محبوبیت)، بعد کاتالوگ فارسی و YTS که در TMDB نیستند
             for (m in tmdb + catalog + yts) if (seen.add(keyOf(m))) out += m
-            out
+            // پیش‌بینی جلوتر: عنوان‌هایی که با متن تایپ‌شده شروع می‌شوند اول می‌آیند
+            val needle = query.lowercase()
+            out.sortedWith(compareByDescending<Movie> { m ->
+                listOf(m.title, m.originalTitle, m.englishTitle).any {
+                    it.lowercase().startsWith(needle) }
+            }.thenByDescending { m ->
+                listOf(m.title, m.originalTitle, m.englishTitle).any {
+                    it.lowercase().contains(needle) }
+            }.thenByDescending { it.popularity })
         }
     }
     fun applyAdvanced() {
@@ -1567,9 +1640,12 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 }
                 // جستجوی تازه/پاک‌کردن وسط راه: نتیجه قدیمی نباید برگردد
                 if (gen != runGen) return@launch
-                val seen = results.map { "${it.isTv}:${it.id}" }.toMutableSet()
-                results = results + page.movies.filter { seen.add("${it.isTv}:${it.id}") }
-                advPage = next; advTotalPages = page.totalPages
+                if (page.movies.isNotEmpty()) {
+                    val seen = results.map { "${it.isTv}:${it.id}" }.toMutableSet()
+                    results = results + page.movies.filter { seen.add("${it.isTv}:${it.id}") }
+                    advPage = next
+                    if (page.totalPages > 0) advTotalPages = page.totalPages
+                }
                 rememberSearch()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { /* دکمه نمایش بیشتر برای تلاش دوباره می‌ماند */ }
@@ -1610,6 +1686,14 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
         if (spoken.isNotBlank()) {
             q = spoken; FrameCache.searchQuery = spoken
             searchText(spoken)
+        }
+    }
+    // جست‌وجوی پیش‌بینی: از سه حرف به بعد، هنگام تایپ نتایج جلوتر می‌آیند
+    LaunchedEffect(q) {
+        val query = q.trim()
+        if (query.length >= 3) {
+            delay(350)
+            if (q.trim() == query) searchText(query)
         }
     }
     val rememberedSearchState = rememberLazyListState()
@@ -1663,6 +1747,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 Text("جستجوی پیشرفته", color = Color.Black, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
+            if (Prefs.aiFeaturesActive(ctx)) {
             Spacer(Modifier.height(10.dp))
             Button(onClick = openSmartSearch,
                 Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(50),
@@ -1672,6 +1757,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text("جستجوی هوشمند با هوش مصنوعی", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
             }
             if (advanced) {
                 Spacer(Modifier.height(8.dp))
@@ -1760,7 +1846,7 @@ fun SourceRow(src: Source, playOnly: Boolean,
         .clickable { onAction() }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            // کیفیت + برچسب نوع واقعی فایل (دوربینی/HDTC/WEB-DL/…) + حجم؛
+            // کیفیت + برچسب نوع واقعی فایل (دوربینی/WEB-DL/…) + حجم؛
             // نام خام فایل نشان داده نمی‌شود و اگر نوع معلوم نباشد برچسبی نیست.
             // هر دو باکس پخش آنلاین و دانلود از همین ردیف استفاده می‌کنند.
             val qParts = src.quality.split(" • ").map { it.trim() }.filter { it.isNotBlank() }
@@ -1778,13 +1864,13 @@ fun SourceRow(src: Source, playOnly: Boolean,
                             fontWeight = FontWeight.Bold)
                     if (enc.isNotBlank()) {
                         val (chipBg, chipFg) = when {
-                            Api.isWarningEncode(src) ->
+                            Api.isWarningEncodeLabel(enc) ->
                                 Color(0xFF3A2A10) to Color(0xFFFFB84D)
                             enc in setOf("WEB-DL", "WEBRip", "WEB", "WEBHD", "VODRip", "VOD",
                                 "AMZN", "NF", "DSNP", "HMAX", "ATVP", "PCOK", "PMTP",
                                 "CRAV", "HULU", "iTunes", "VUDU", "ALL4", "MY5") ->
                                 Color(0xFF123524) to Color(0xFF5FE08A)
-                            enc in setOf("BluRay", "REMUX") ->
+                            enc == "BluRay" || enc == "REMUX" ->
                                 Color(0xFF12283F) to Color(0xFF6FB7FF)
                             else -> Color(0xFF2A2D33) to Color(0xFFC9CDD6)
                         }
@@ -2272,6 +2358,7 @@ fun SmartNotifyBell(movie: Movie, onClick: () -> Unit) {
     }
 }
 
+
 fun faSize(bytes: Long): String {
     if (bytes <= 0) return "نامشخص"
     val text = when {
@@ -2549,8 +2636,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         val shortId = if (movie.id.startsWith("tmdb") && numeric.isNotEmpty() &&
             numeric.all { it.isDigit() })
             (if (movie.isTv) "s" else "m") + numeric else movie.id
-        // لینک کوتاه و تمیز اشتراک؛ عنوان و سال در متن می‌مانند، نه داخل نشانی.
-        // صفحه واسط برنامه را باز می‌کند یا به دانلود می‌رود.
+        // لینک اینترنتی قابل کلیک؛ صفحه واسط برنامه را باز می‌کند یا به دانلود می‌رود
         val webLink = "https://frameapp.cv/t/" +
             java.net.URLEncoder.encode(shortId, "UTF-8")
         val shareText = buildString {
@@ -2558,7 +2644,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (movie.year > 0) append(" (${movie.year})")
             append("\n")
             if (movie.rating > 0) append("امتیاز: " + String.format("%.1f", movie.rating) + "/10\n")
-            append("تماشا در فریم: ").append(webLink).append("\n")
+            append(webLink).append("\n\n")
             append("برای دریافت اپ فریم از لینک زیر استفاده نمایید:\n")
             append("https://frameapp.cv/download.html")
         }
@@ -2781,37 +2867,19 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             if (detailFresh && episodes.isNotEmpty()) { loading = false; return@LaunchedEffect }
             withContext(Dispatchers.IO) {
                 val key = Prefs.tmdbKey(ctx)
-                // بدون VPN جزئیات و قسمت‌ها از دامنه فریم می‌آیند تا صفحه
-                // عنوان کامل باشد؛ کاتالوگ دوم فقط پشتیبان است.
-                if (Api.iranMode && movie0.id.startsWith("tmdb")) {
-                    val viaDomain = SmartGateway.detail(ctx, movie, season)
-                    if (viaDomain != null) {
-                        movie = viaDomain.movie
-                        if (viaDomain.seasons.isNotEmpty()) seasons = viaDomain.seasons
-                        if (season !in seasons) season = seasons.firstOrNull() ?: 1
-                        var eps = viaDomain.episodes
-                        if (eps.isEmpty() || season != viaDomain.episodes.firstOrNull()?.season) {
-                            eps = SmartGateway.detail(ctx, viaDomain.movie, season)
-                                ?.episodes ?: eps
-                        }
-                        if (eps.isNotEmpty()) {
-                            episodes = eps
-                            FrameCache.saveDetail(ctx, viaDomain.movie, seasons)
-                            FrameCache.saveEpisodes(ctx, viaDomain.movie, season, eps)
-                        }
-                        loading = false
-                        if (episodes.isEmpty()) epLoading = false
-                        return@withContext
-                    }
-                }
                 // حالت بدون فیلترشکن یا عنوان کاتالوگ منبع دوم: فصل/قسمت از همان منبع
                 if (Api.iranMode || movie0.id.startsWith("cc")) {
                     val ss = CCloud.seriesSeasons(movie)
                     if (ss.isNotEmpty()) {
                         seasons = ss
                         if (season !in ss) season = ss.first()
-                        val eps = CCloud.seriesEpisodes(movie, season)
-                        if (eps.isNotEmpty()) episodes = eps
+                        val eps = Api.episodeRuntimesViaFrame(
+                            Prefs.tmdbKey(ctx), movie, season,
+                            CCloud.seriesEpisodes(movie, season))
+                        if (eps.isNotEmpty()) {
+                            episodes = eps
+                            FrameCache.saveEpisodes(ctx, movie, season, eps)
+                        }
                         loading = false
                         if (episodes.isEmpty()) epLoading = false
                         return@withContext
@@ -2837,7 +2905,8 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     if (css.isNotEmpty()) {
                         seasons = css
                         if (season !in css) season = css.first()
-                        eps = CCloud.seriesEpisodes(full, season)
+                        eps = Api.episodeRuntimesViaFrame(
+                        key, full, season, CCloud.seriesEpisodes(full, season))
                     }
                 }
                 if (eps.isNotEmpty()) {
@@ -2871,9 +2940,6 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                     // حتی اگر تازه باشد، نام اصلی از TMDB گرفته شود.
                     if (detailFresh && cachedDetail != null &&
                         cachedDetail.first.originalTitle.isNotBlank()) cachedDetail.first
-                    else if (Api.iranMode && movie0.id.startsWith("tmdb"))
-                        SmartGateway.detail(ctx, cachedDetail?.first ?: movie0)?.movie
-                            ?: cachedDetail?.first ?: movie0
                     else Api.tmdbDetail(key, cachedDetail?.first ?: movie0)
                 }
                 val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
@@ -2925,14 +2991,14 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
         scope.launch {
             try {
                 val fresh = withContext(Dispatchers.IO) {
-                    if (Api.iranMode && movie.id.startsWith("tmdb"))
-                        SmartGateway.detail(ctx, movie, s)?.episodes
-                            ?.ifEmpty { CCloud.seriesEpisodes(movie, s) }
-                            ?: CCloud.seriesEpisodes(movie, s)
-                    else if (Api.iranMode || movie.id.startsWith("cc"))
-                        CCloud.seriesEpisodes(movie, s)
-                    else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
-                        .ifEmpty { CCloud.seriesEpisodes(movie, s) }
+                    if (Api.iranMode || movie.id.startsWith("cc")) {
+                        Api.episodeRuntimesViaFrame(Prefs.tmdbKey(ctx), movie, s,
+                            CCloud.seriesEpisodes(movie, s))
+                    } else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), movie, s)
+                        .ifEmpty {
+                            Api.episodeRuntimesViaFrame(Prefs.tmdbKey(ctx), movie, s,
+                                CCloud.seriesEpisodes(movie, s))
+                        }
                 }
                 if (fresh.isNotEmpty() && season == s) {
                     episodes = fresh
@@ -3043,8 +3109,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                 IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                     Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
                 }
-                // چهار دکمه هم‌اندازه بالای بک‌دراپ، بدون دایره:
-                // از چپ به راست زنگوله، قلب، روبان لیست تماشا و اشتراک‌گذاری.
+                // چهار دکمه هم‌اندازه بالای بک‌دراپ، بدون دایره: زنگوله، قلب، روبان و اشتراک‌گذاری
                 Row(Modifier.align(Alignment.TopEnd).padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.size(48.dp).clickable { shareTitle() },
@@ -3283,8 +3348,11 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             Text("قسمت ${faDigits(ep.number)}",
                                 color = Color.White, fontFamily = Vazir,
                                 fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
+                            // فقط مدت واقعی همین قسمت؛ مدت کلی سریال زیر همه
+                            // قسمت‌ها تکرار نمی‌شود و اگر مدت دقیق نبود، خط
+                            // مدت حذف می‌شود و نام/امتیاز قسمت می‌آید.
                             val sub = when {
-                                movie.runtime > 0 -> "${faDigits(movie.runtime)} دقیقه"
+                                ep.runtimeMin > 0 -> "${faDigits(ep.runtimeMin)} دقیقه"
                                 cleanEpisodeName(ep).isNotBlank() -> cleanEpisodeName(ep)
                                 ep.rating > 0 -> "★ " + String.format("%.1f", ep.rating)
                                 else -> ""
@@ -3350,6 +3418,8 @@ fun DownloadsEmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, t
     }
 }
 
+/** تب دانلودها به سبک دیجی‌مووی با رنگ قرمز/مشکی فریم:
+ *  لیست دانلود / مشاهده‌ها (ادامه تماشا) / علاقه‌مندی‌ها (مخصوص کاربر واردشده) */
 @Composable
 fun NotificationsScreen(onBack: () -> Unit, requireLogin: () -> Unit, open: (Movie) -> Unit) {
     val ctx = LocalContext.current

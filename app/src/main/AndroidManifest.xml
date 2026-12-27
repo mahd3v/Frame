@@ -25,6 +25,8 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="frame" android:host="t" />
                 <data android:scheme="frame" android:host="title" />
+                <data android:scheme="frame" android:host="open" />
+                <data android:scheme="frame" android:host="home" />
             </intent-filter>
         </activity>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"

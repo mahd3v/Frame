@@ -132,7 +132,7 @@ private fun qualityRank(q: String): Int = when {
 
 private fun sourceKey(s: Source?) = s?.url?.ifBlank { s.magnet } ?: ""
 
-enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
+enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED, EPISODES }
 
 /**
  * پلیر داخلی فریم نسخه ۲٫۹ — کنترل‌های سفارشی تمام‌صفحه به سبک نتفلیکس/MX:
@@ -142,14 +142,16 @@ enum class Sheet { NONE, QUALITY, SUBTITLE, AUDIO, SPEED }
  * سقوط خودکار به منبع/کیفیت پایین‌تر اگر پخش بیش از ۱۵ ثانیه گیر کند.
  */
 @Composable
-fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
+fun PlayerScreen(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit,
+                 onSelectEpisode: (Int, Int) -> Unit = { _, _ -> }) {
     // قسمت بعدی با req تازه در همان جای ترکیب می‌آید؛ بدون key وضعیت قسمت قبلی
     // (منبع، فایل، زیرنویس، موقعیت) می‌ماند و همان قسمت قبلی ادامه پیدا می‌کرد
-    key(req) { PlayerScreenContent(req, onBack, onEnded) }
+    key(req) { PlayerScreenContent(req, onBack, onEnded, onSelectEpisode) }
 }
 
 @Composable
-private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit) {
+private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () -> Unit,
+                                onSelectEpisode: (Int, Int) -> Unit) {
     val ctx = LocalContext.current
     val activity = remember { ctx.findActivity() }
     val scope = rememberCoroutineScope()
@@ -234,6 +236,56 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
     var manualError by remember { mutableStateOf("") }
     var osMsg by remember { mutableStateOf<String?>(null) }
     var downloadingKey by remember { mutableStateOf<String?>(null) }
+
+    // کشوی فصل و قسمت (طرح ۶): انتخاب فصل و قسمت از داخل پلیر
+    var epList by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    var epListLoading by remember { mutableStateOf(false) }
+    var epSeason by remember { mutableIntStateOf(req.season) }
+    var seasonList by remember { mutableStateOf<List<Int>>(listOf(req.season)) }
+    val epCache = remember { mutableMapOf<Int, List<Episode>>() }
+
+    fun loadEpisodesOf(season: Int) {
+        epSeason = season
+        epCache[season]?.let { epList = it; return }
+        epList = emptyList()
+        epListLoading = true
+        scope.launch {
+            val eps = withContext(Dispatchers.IO) {
+                runCatching {
+                    FrameCache.loadEpisodes(ctx, req.movie, season)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: if (Api.iranMode || req.movie.id.startsWith("cc"))
+                            CCloud.seriesEpisodes(req.movie, season)
+                        else Api.tmdbEpisodes(Prefs.tmdbKey(ctx), req.movie, season)
+                            .ifEmpty { CCloud.seriesEpisodes(req.movie, season) }
+                }.getOrDefault(emptyList())
+            }
+            val clean = eps.distinctBy { it.number }.sortedBy { it.number }
+            epCache[season] = clean
+            if (epSeason == season) epList = clean
+            epListLoading = false
+        }
+    }
+
+    fun openEpisodes() {
+        sheet = Sheet.EPISODES
+        if (seasonList.size <= 1) {
+            scope.launch {
+                val seasons = withContext(Dispatchers.IO) {
+                    runCatching {
+                        FrameCache.loadDetail(ctx, req.movie)?.second
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: if (Api.iranMode || req.movie.id.startsWith("cc"))
+                                CCloud.seriesSeasons(req.movie)
+                            else Api.tmdbTvDetail(Prefs.tmdbKey(ctx), req.movie).second
+                    }.getOrDefault(emptyList())
+                }
+                if (seasons.isNotEmpty())
+                    seasonList = (seasons + req.season).distinct().sorted()
+            }
+        }
+        loadEpisodesOf(req.season)
+    }
 
     // آمار تورنت
     var tProgress by remember { mutableFloatStateOf(0f) }
@@ -774,7 +826,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
         showControls()
     }
-    fun seekBy(deltaMs: Long) {
+    fun seekBy(deltaMs: Long, revealControls: Boolean = true) {
         val pl = playerRef ?: return
         val dur = pl.duration.coerceAtLeast(0)
         val target = if (dur > 0) (pl.currentPosition + deltaMs).coerceIn(0, dur)
@@ -782,7 +834,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         pl.seekTo(target)
         position = target
         seekFlash = Triple(deltaMs > 0, (deltaMs / 1000).toInt(), System.nanoTime())
-        showControls()
+        if (revealControls) showControls()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -860,9 +912,8 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             val downAt = down.uptimeMillis
                             val start = down.position
                             var dragging = false
-                            // مبدأ ژست در لحظه شروع درگ قفل می‌شود؛ مقدار از فاصله کلی
-                            // دست حساب می‌شود، نه جمع افزایش‌های کوچک هر رویداد، تا حرکت
-                            // ریز دقیق و بدون پرش/گیجی باشد.
+                            var horizontalDrag = false
+                            var horizontalSecs = 0
                             var dragStartY = start.y
                             var dragStartValue = 0f
                             var up = false
@@ -875,28 +926,39 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                 val totalDy = change.position.y - start.y
                                 val totalDx = change.position.x - start.x
                                 if (!dragging &&
+                                    kotlin.math.abs(totalDx) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f) {
+                                    dragging = true
+                                    horizontalDrag = true
+                                }
+                                if (!dragging &&
                                     kotlin.math.abs(totalDy) > viewConfiguration.touchSlop &&
-                                    // حرکت باید آشکارا عمودی باشد تا با لمس/دابل‌تپ قاطی نشود
                                     kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.35f &&
                                     (start.x < size.width * 0.18f || start.x > size.width * 0.82f)) {
                                     dragging = true
                                     dragStartY = change.position.y
                                     dragStartValue = if (start.x < size.width / 2) {
-                                        val b = activity?.window?.attributes?.screenBrightness ?: -1f
-                                        if (b < 0f) 0.5f else b
+                                        val attrs = activity?.window?.attributes
+                                        if (attrs == null || attrs.screenBrightness < 0) 0.5f
+                                        else attrs.screenBrightness
                                     } else {
                                         val am = ctx.getSystemService(Context.AUDIO_SERVICE)
                                             as AudioManager
-                                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                            .coerceAtLeast(1)
+                                        val max = am.getStreamMaxVolume(
+                                            AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                         am.getStreamVolume(AudioManager.STREAM_MUSIC)
                                             .toFloat() / max
                                     }
                                 }
-                                if (dragging) {
+                                if (dragging && horizontalDrag) {
                                     change.consume()
-                                    // یک ارتفاع کامل صفحه = کل بازه؛ حساسیت کمتر از قبل
-                                    // (1.4) تا حرکت کوچک، تغییر کوچک و قابل‌کنترل بدهد.
+                                    val fracX = kotlin.math.abs(totalDx) / size.width
+                                    val secs = (10 + fracX * 170).toInt()
+                                    horizontalSecs = if (totalDx > 0) secs else -secs
+                                    seekFlash = Triple(horizontalSecs > 0, horizontalSecs,
+                                        System.nanoTime())
+                                } else if (dragging) {
+                                    change.consume()
                                     val frac = -(change.position.y - dragStartY) / size.height
                                     if (start.x < size.width / 2) {
                                         val win = activity?.window
@@ -913,8 +975,6 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                                             .coerceAtLeast(1)
                                         val next = (dragStartValue + frac).coerceIn(0f, 1f)
-                                        // گردکردن به نزدیک‌ترین پله صدا؛ برش قبلی حرکت ریز
-                                        // را می‌خورد و بعد ناگهان یک پله می‌پرید.
                                         am.setStreamVolume(AudioManager.STREAM_MUSIC,
                                             kotlin.math.round(next * max).toInt(), 0)
                                         gestureHint = false to next
@@ -922,22 +982,30 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                     showControls()
                                 }
                             }
-                            if (!up || dragging) continue
+                            if (!up) continue
+                            if (dragging) {
+                                if (horizontalDrag && horizontalSecs != 0)
+                                    seekBy(horizontalSecs * 1000L, revealControls = false)
+                                continue
+                            }
                             val now = System.currentTimeMillis()
                             if (upAt - downAt > 600) continue // نگه‌داشتن طولانی لمس حساب نمی‌شود
                             if (now - lastTapAt < 320) {
                                 // لمس دوم: دابل‌تپ جلو/عقب؛ کنترل‌ها حتماً دیده شوند
                                 pendingHide?.cancel(); pendingHide = null
                                 lastTapAt = 0L
-                                if (start.x > size.width / 2) seekBy(10_000)
-                                else seekBy(-10_000)
-                                showControls()
+                                if (start.x > size.width / 2)
+                                    seekBy(10_000, revealControls = false)
+                                else seekBy(-10_000, revealControls = false)
                             } else {
                                 lastTapAt = now
                                 if (!controlsNow) {
-                                    // نمایش فوری با همان یک لمس
-                                    pendingHide?.cancel(); pendingHide = null
-                                    showControls()
+                                    // نمایش بعد از پنجره دابل‌تپ؛ دابل‌تپ کنترل‌ها را نمایان نمی‌کند
+                                    pendingHide?.cancel()
+                                    pendingHide = scope.launch {
+                                        delay(330)
+                                        showControls()
+                                    }
                                 } else {
                                     // مخفی‌کردن بعد از پنجره دابل‌تپ؛ لمس دوم لغوش می‌کند
                                     pendingHide?.cancel()
@@ -971,23 +1039,29 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
             }
             }
         }
-        // نشانگر روشنایی/صدا
+        // نشانگر روشنایی/صدا: عمودی؛ روشنایی سمت چپ، صدا سمت راست
         gestureHint?.let { (isBrightness, value) ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 18.dp, vertical = 10.dp)) {
-                    Icon(if (isBrightness) Icons.Filled.BrightnessHigh else Icons.Filled.VolumeUp,
-                        null, tint = Color.White)
-                    Spacer(Modifier.width(10.dp))
-                    Box(Modifier.width(140.dp).height(7.dp).clip(RoundedCornerShape(4.dp))
-                        .background(Color.White.copy(alpha = 0.3f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(value.coerceIn(0f, 1f))
-                            .background(Silver))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.fillMaxSize(), contentAlignment =
+                    if (isBrightness) Alignment.CenterStart else Alignment.CenterEnd) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 18.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 10.dp, vertical = 14.dp)) {
+                        Icon(if (isBrightness) Icons.Filled.BrightnessHigh
+                             else Icons.Filled.VolumeUp, null, tint = Color.White)
+                        Spacer(Modifier.height(10.dp))
+                        Box(Modifier.width(7.dp).height(140.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.3f))) {
+                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .fillMaxHeight(value.coerceIn(0f, 1f)).background(Silver))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text("${(value * 100).toInt()}٪", color = Color.White,
+                            fontFamily = Vazir, fontSize = 12.sp)
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Text("${(value * 100).toInt()}٪", color = Color.White, fontFamily = Vazir)
                 }
             }
         }
@@ -1176,7 +1250,6 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                 }
                                 // ردیف دکمه‌های پایین
                                 Row(Modifier.fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1234,6 +1307,21 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                         Spacer(Modifier.width(8.dp))
                                         Text("دانلود: ${(tProgress * 100).toInt()}٪ • ${Api.humanSize(tRate)}/s",
                                             color = Silver, fontFamily = Vazir, fontSize = 12.sp)
+                                    }
+                                    // گوشه گوشه سمت چپ پایین پلیر: فاصله خالی دکمه را به لبه چپ می‌چسباند
+                                    Spacer(Modifier.weight(1f))
+                                    if (req.movie.isTv && req.season > 0) {
+                                        Row(Modifier.clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                            .clickable { openEpisodes() }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.PlaylistPlay, "قسمت‌ها",
+                                                tint = Color.White, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("قسمت‌ها", color = Color.White, fontFamily = Vazir,
+                                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -1323,7 +1411,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
 
         // پنل‌های انتخاب (کیفیت/صدا/سرعت)
-        if (sheet != Sheet.NONE && sheet != Sheet.SUBTITLE && player != null && !locked) {
+        if (sheet != Sheet.NONE && sheet != Sheet.SUBTITLE && sheet != Sheet.EPISODES && player != null && !locked) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
                 .clickable { sheet = Sheet.NONE })
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -1390,9 +1478,80 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             }
                         }
                     }
+                    Sheet.EPISODES -> {}
                     Sheet.NONE -> {}
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+        }
+        // کشوی فصل و قسمت (طرح ۶) — پنل سمت چپ پلیر
+        if (sheet == Sheet.EPISODES && player != null && !locked) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+                .clickable { sheet = Sheet.NONE })
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+              Box(Modifier.fillMaxSize()) {
+                Column(Modifier.align(Alignment.CenterStart)
+                    .padding(start = 14.dp, top = 14.dp, bottom = 14.dp)
+                    .width(340.dp).fillMaxHeight(0.92f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xF2141519)).padding(14.dp)) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        SheetTitle("فصل و قسمت")
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            seasonList.forEach { sn ->
+                                val sel = sn == epSeason
+                                Box(Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (sel) Red else Color(0xFF26282E))
+                                    .clickable { if (!sel) loadEpisodesOf(sn) }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text("فصل $sn", color = Color.White, fontFamily = Vazir,
+                                        fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (epListLoading) Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = Red, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("در حال گرفتن لیست قسمت‌ها…", color = Silver, fontFamily = Vazir)
+                        } else if (epList.isEmpty()) {
+                            Text("لیست قسمت‌ها پیدا نشد.", color = Color.Gray, fontFamily = Vazir)
+                        } else {
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                epList.forEach { ep ->
+                                    val isCurrent = epSeason == req.season && ep.number == req.episode
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .background(if (isCurrent) Color(0xFF3A0D12) else Color.Transparent)
+                                        .clickable {
+                                            if (!isCurrent) {
+                                                sheet = Sheet.NONE
+                                                savePosition()
+                                                onSelectEpisode(epSeason, ep.number)
+                                            }
+                                        }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text("قسمت ${ep.number}", color = Color.White,
+                                            fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                                        cleanEpisodeName(ep).takeIf { it.isNotBlank() }?.let {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(it, color = Silver, fontFamily = Vazir,
+                                                fontSize = 12.sp, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f))
+                                        }
+                                        if (isCurrent) {
+                                            Spacer(Modifier.weight(1f))
+                                            Text("در حال پخش", color = Red, fontFamily = Vazir,
+                                                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+              }
             }
         }
     }
@@ -1404,7 +1563,7 @@ private fun TopBar(req: PlayReq, source: Source?, onBack: () -> Unit,
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.Filled.ArrowBack, "برگشت", tint = Color.White)
+            Icon(Icons.Filled.ArrowForward, "برگشت", tint = Color.White)
         }
         Column(Modifier.weight(1f)) {
             Text(req.movie.title + if (req.epLabel.isNotBlank()) " • ${req.epLabel}" else "",

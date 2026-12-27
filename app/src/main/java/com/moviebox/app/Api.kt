@@ -73,13 +73,29 @@ object Prefs {
     // ---------- آنبوردینگ و سلیقه هوش مصنوعی ----------
     fun onboardingDone(c: Context) = get(c, "onboarding_done") == "1"
     fun aiEnabled(c: Context) = get(c, "ai_enabled") == "1"
+    // بخش‌های هوش مصنوعی (جست‌وجوی هوشمند + پیشنهادها) پیش‌فرض برداشته شده‌اند؛
+    // فقط با کلید تنظیمات و بعد از یک بار باز و بسته شدن برنامه فعال می‌شوند.
+    @Volatile private var aiVpnActiveCache: Boolean? = null
+    fun aiVpnPending(c: Context) = get(c, "ai_vpn_enabled") == "1"
+    fun setAiVpnPending(c: Context, enabled: Boolean) {
+        runCatching {
+            c.getSharedPreferences("moviebox", 0).edit()
+                .putString("ai_vpn_enabled", if (enabled) "1" else "0").commit()
+        }
+    }
+    /** وضعیت فعال در همین اجرای برنامه؛ تغییر کلید تا اجرای بعدی اعمال نمی‌شود. */
+    fun aiFeaturesActive(c: Context): Boolean {
+        aiVpnActiveCache?.let { return it }
+        val v = aiVpnPending(c)
+        aiVpnActiveCache = v
+        return v
+    }
     private fun csv(c: Context, k: String) =
         get(c, k).split(",").map { it.trim() }.filter { it.isNotBlank() }
     fun taste(c: Context) = TasteProfile(
         genres = csv(c, "taste_genres"), types = csv(c, "taste_types"),
         languages = csv(c, "taste_languages"), moods = csv(c, "taste_moods"),
         freshness = get(c, "taste_freshness"))
-
     /**
      * پرسشنامه سلیقه در شروع برنامه فقط وقتی لازم است می‌آید:
      * نصب تازه، یا کاربر قدیمی که هوش مصنوعی‌اش خاموش/سلیقه‌اش خالی است و
@@ -87,6 +103,7 @@ object Prefs {
      * روشن است، هر بار تکرار نمی‌شود و ویرایش از تنظیمات انجام می‌شود.
      */
     fun shouldShowTasteQuestionnaire(c: Context): Boolean {
+        if (!aiFeaturesActive(c)) return false
         if (aiEnabled(c) && !taste(c).isEmpty) return false
         if (get(c, "taste_questionnaire_v2_done") == "1") return false
         return true
@@ -132,6 +149,7 @@ object Prefs {
             editor.commit()
         }
     }
+
     fun onWifi(c: Context): Boolean = runCatching {
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
@@ -332,6 +350,7 @@ object Api {
                 quality = t.optString("quality"), size = t.optString("size"),
                 seeds = t.optInt("seeds"), peers = t.optInt("peers"),
                 magnet = magnet(hash, m.optString("title_long")), provider = "YTS",
+                encode = encodeLabel(t.optString("type")),
             )
         }
         val genres = mutableListOf<String>()
@@ -578,6 +597,7 @@ object Api {
                 seeds = t.optString("seeders").toIntOrNull() ?: 0,
                 peers = t.optString("leechers").toIntOrNull() ?: 0,
                 magnet = magnet(hash, name), provider = "Apibay",
+                encode = encodeLabel(name),
             )
         }
         return out.sortedByDescending { it.seeds }.take(25)
@@ -1007,8 +1027,45 @@ object Api {
                 Episode(season, e.optInt("episode_number"), e.optString("name"),
                     e.optString("overview"),
                     e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-                    e.finiteDouble("vote_average"))
+                    e.finiteDouble("vote_average"),
+                    runtimeMin = e.optInt("runtime").takeIf { it in 1..600 } ?: 0)
             }
+        }
+    }
+
+    /**
+     * مدت دقیق قسمت‌ها از دامنه فریم؛ برای حالت بدون VPN و عنوان‌های کاتالوگ
+     * دوم. اگر تطبیق سریال قطعی نباشد یا مدت قسمتی ثبت نشده باشد، صفر می‌ماند
+     * تا UI هیچ عدد ساختگی نشان ندهد.
+     */
+    fun episodeRuntimesViaFrame(key: String, show: Movie, season: Int,
+                                 episodes: List<Episode>): List<Episode> {
+        if (key.isBlank() || episodes.isEmpty()) return episodes
+        if (episodes.all { it.runtimeMin > 0 }) return episodes
+        fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
+        val url = "https://frameapp.cv/api/episode-runtimes?season=$season" +
+            "&title=${enc(show.title)}&originalTitle=${enc(show.originalTitle)}" +
+            "&englishTitle=${enc(show.englishTitle)}&imdb=${enc(show.imdb)}" +
+            "&year=${show.year}"
+        val body = get(url, mapOf("x-frame-tmdb-key" to key), callTimeoutSec = 20) ?: return episodes
+        val arr = runCatching { JSONObject(body).optJSONArray("episodes") }
+            .getOrNull() ?: return episodes
+        val byNumber = (0 until arr.length()).mapNotNull { i ->
+            arr.optJSONObject(i)?.let { e ->
+                val number = e.optInt("number")
+                val runtime = e.optInt("runtimeMin").takeIf { it in 1..600 } ?: 0
+                if (number > 0) number to Triple(runtime, e.optString("name"),
+                    e.finiteDouble("rating")) else null
+            }
+        }.toMap()
+        if (byNumber.isEmpty()) return episodes
+        return episodes.map { ep ->
+            val found = byNumber[ep.number] ?: return@map ep
+            ep.copy(
+                runtimeMin = if (ep.runtimeMin > 0) ep.runtimeMin else found.first,
+                name = ep.name.ifBlank { found.second },
+                rating = if (ep.rating > 0) ep.rating else found.third,
+            )
         }
     }
     /** پیشنهادها و مشابه‌های TMDB برای یک عنوان (جستجوی هوشمند و ردیف پیشنهاد) */
@@ -1110,7 +1167,8 @@ object Api {
         return Episode(season, e.optInt("episode_number"), e.optString("name"),
             e.optString("overview"),
             e.optString("still_path").let { if (it.isBlank()) "" else "https://image.tmdb.org/t/p/w500$it" },
-            e.finiteDouble("vote_average"))
+            e.finiteDouble("vote_average"),
+            runtimeMin = e.optInt("runtime").takeIf { it in 1..600 } ?: 0)
     }
 
     /**
@@ -1283,7 +1341,8 @@ object Api {
                 val quality = qualityFrom(name) ?: "SD"
                 out += Source(name, quality, humanSize(t.optLong("size_bytes")),
                     t.optInt("seeds"), t.optInt("peers"),
-                    magnetUrl.ifBlank { magnet(hash, name) }, "EZTV")
+                    magnetUrl.ifBlank { magnet(hash, name) }, "EZTV",
+                    encode = encodeLabel(name))
             }
             if (out.isNotEmpty()) break
         }
@@ -1319,39 +1378,7 @@ object Api {
         return null
     }
 
-    /** عدد کیفیت منبع (۷۲۰/۱۰۸۰/۲۱۶۰…)؛ نامعلوم یعنی صفر، بدون حدس. */
-    fun qualityNumber(src: Source): Int =
-        qualityFrom(src.quality, src.name, src.url)
-            ?.removeSuffix("p")?.toIntOrNull() ?: 0
-
-    /** حجم متنی منبع به بایت؛ نامعلوم یعنی صفر. */
-    fun parseSizeBytes(size: String): Long =
-        sizeBytes(size).takeIf { it != Long.MAX_VALUE } ?: 0L
-
-    private val warningEncodes = setOf(
-        "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
-        "WORKPRINT", "R5", "PreDVD", "WEBCap")
-
-    fun isWarningEncode(src: Source): Boolean {
-        val label = src.encodeLabel
-        return label in warningEncodes ||
-            Regex("""^V[2-9]$""").matches(label) ||
-            warningEncodes.any { Regex("""^${Regex.escape(it)} V[2-9]$""").matches(label) }
-    }
-
-    /**
-     * برچسب ذخیره‌شده در کش قدیمی نباید نسخه پرده‌ای تازه (V2 تا V9) را پنهان کند؛
-     * اگر نام/لینک فعلی V6 دارد و کش فقط HDTC است، نتیجه «HDTC V6» می‌شود.
-     */
-    fun mergeEncodeLabel(stored: String, vararg texts: String): String {
-        val fresh = encodeLabel(*texts)
-        if (stored.isBlank()) return fresh
-        if (fresh.isBlank()) return stored
-        val cam = Regex("""(?<![A-Za-z0-9])(V[2-9])(?![A-Za-z0-9])""")
-            .find(fresh)?.groupValues?.get(1) ?: return stored
-        if (stored.contains(cam)) return stored
-        return if (stored in warningEncodes) "$stored $cam" else fresh
-    }
+    fun isWarningEncode(src: Source): Boolean = isWarningEncodeLabel(src.encodeLabel)
 
     /** کیفیت خوب یعنی حداقل کیفیت خواسته‌شده و بدون نسخه دوربینی/TS/TC/SCR. */
     fun isGoodQuality(src: Source, minQuality: Int): Boolean =
@@ -1383,6 +1410,40 @@ object Api {
      * فقط وقتی هیچ نشانه منبعی در نام نیست. مرز واژه در همه الگوها هست تا نام‌های
      * گمراه‌کننده مثل Website یا Campfire برچسب اشتباه نگیرند.
      */
+    /** عدد کیفیت منبع (۷۲۰/۱۰۸۰/۲۱۶۰…)؛ نامعلوم یعنی صفر، بدون حدس. */
+    fun qualityNumber(src: Source): Int =
+        qualityFrom(src.quality, src.name, src.url)
+            ?.removeSuffix("p")?.toIntOrNull() ?: 0
+
+    /** حجم متنی منبع به بایت؛ نامعلوم یعنی صفر. */
+    fun parseSizeBytes(size: String): Long =
+        sizeBytes(size).takeIf { it != Long.MAX_VALUE } ?: 0L
+
+    private val warningEncodes = setOf(
+        "HD Camera", "CAM", "HDTS", "TS", "HDTC", "TC", "SCR",
+        "WORKPRINT", "R5", "PreDVD", "WEBCap")
+
+    fun isWarningEncodeLabel(label: String): Boolean =
+        label in warningEncodes ||
+            Regex("""^V[2-9]$""").matches(label) ||
+            warningEncodes.any {
+                Regex("""^${Regex.escape(it)} V[2-9]$""").matches(label)
+            }
+
+    /**
+     * برچسب ذخیره‌شده در کش قدیمی نباید نسخه پرده‌ای تازه (V2 تا V9) را پنهان کند؛
+     * اگر نام/لینک فعلی V6 دارد و کش فقط HDTC است، نتیجه «HDTC V6» می‌شود.
+     */
+    fun mergeEncodeLabel(stored: String, vararg texts: String): String {
+        val fresh = encodeLabel(*texts)
+        if (stored.isBlank()) return fresh
+        if (fresh.isBlank()) return stored
+        val cam = Regex("""(?<![A-Za-z0-9])(V[2-9])(?![A-Za-z0-9])""")
+            .find(fresh)?.groupValues?.get(1) ?: return stored
+        if (stored.contains(cam)) return stored
+        return if (stored in warningEncodes) "$stored $cam" else fresh
+    }
+
     fun encodeLabel(vararg texts: String): String {
         val patterns = listOf(
             // هشدار: ضبط از پرده/سینما و نسخه‌های پیش‌نمایش
@@ -1653,7 +1714,8 @@ object Api {
     }
 
     // ---------- به‌روزرسانی از گیت‌هاب ----------
-    data class Release(val version: String, val url: String, val size: Long, val assetName: String)
+    data class Release(val version: String, val url: String, val size: Long, val assetName: String,
+                       val notes: String = "")
 
     /** نرمال‌سازی تگ: v2.2 / V2.2 / v.2.2 / 2.2.0 -> 2.2 */
     fun normalizeVersion(tag: String): String =
@@ -1675,6 +1737,26 @@ object Api {
         return 0
     }
 
+    /**
+     * لاگ کوتاه تغییرات از متن ریلیز گیت‌هاب برای پاپ‌آپ آپدیت:
+     * مارک‌داون تمیز می‌شود و فقط چند خط اول می‌ماند تا پاپ‌آپ شلوغ نشود.
+     * هر نسخه‌ای که ریلیزش متن داشته باشد، خودکار همین‌جا نشان داده می‌شود.
+     */
+    fun cleanReleaseNotes(raw: String): String =
+        raw.lineSequence()
+            .map { line ->
+                line.trim()
+                    .replace(Regex("""^#{1,6}\s*"""), "")
+                    .replace(Regex("""^[-*•]\s*"""), "")
+                    .replace(Regex("""\[([^]]+)]\([^)]*\)"""), "$1")
+                    .replace("**", "").replace("__", "").replace("`", "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .take(6)
+            .joinToString("\n")
+            .take(600)
+
     fun latestRelease(repo: String): Release? {
         // بدون کش: پاسخ قدیمی گیت‌هاب/پروکسی نباید نسخه قبلی را برگرداند
         val s = get("https://api.github.com/repos/$repo/releases/latest?ts=${System.currentTimeMillis()}",
@@ -1690,7 +1772,8 @@ object Api {
             if (!name.endsWith(".apk", true)) continue
             if (a.optString("state") != "uploaded") continue
             if (!a.optString("browser_download_url").startsWith("https://")) continue
-            val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name)
+            val rel = Release(tag, a.optString("browser_download_url"), a.optLong("size"), name,
+                cleanReleaseNotes(j.optString("body")))
             // Frame-vX.Y.apk بر بقیه مقدم است؛ بین هم‌نوع‌ها بزرگ‌ترین فایل
             if (best == null || (name.startsWith("Frame-", true) && !best!!.assetName.startsWith("Frame-", true)) ||
                 (name.startsWith("Frame-", true) == best!!.assetName.startsWith("Frame-", true) && rel.size > best!!.size)) best = rel

@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,24 +122,9 @@ private fun discoverParams(intent: SmartIntent, isTv: Boolean): String {
     return sb.toString()
 }
 
-/** اجرای کامل جستجوی هوشمند؛ بدون VPN از دامنه فریم می‌گذرد و کلید هوش
- *  مصنوعی کاربر فقط روی گوشی برای فهم درخواست استفاده می‌شود. */
-fun runSmartSearch(ctx: android.content.Context, tmdbKey: String, aiKey: String,
-                   query: String): Pair<SmartIntent, List<SmartResult>> {
-    val intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
-    if (Api.iranMode) {
-        val viaDomain = SmartGateway.smartSearch(ctx, intent)
-        if (viaDomain.isNotEmpty()) return intent to viaDomain
-    }
-    val direct = runSmartSearchDirect(tmdbKey, intent)
-    if (direct.second.isNotEmpty()) return direct
-    val viaDomain = SmartGateway.smartSearch(ctx, intent)
-    return if (viaDomain.isNotEmpty()) intent to viaDomain else direct
-}
-
-private fun runSmartSearchDirect(tmdbKey: String, intent0: SmartIntent):
-        Pair<SmartIntent, List<SmartResult>> {
-    var intent = intent0
+/** اجرای کامل جستجوی هوشمند؛ در شبکهٔ خراب لیست خالی برمی‌گردد، نه کرش. */
+fun runSmartSearch(tmdbKey: String, aiKey: String, query: String): Pair<SmartIntent, List<SmartResult>> {
+    var intent = enhanceIntentWithAi(aiKey, query, parseSmartIntent(query))
     val picks = mutableListOf<Pair<Movie, String>>()
 
     if (intent.similarTo.isNotBlank()) {
@@ -221,7 +205,7 @@ fun SmartSearchScreen(open: (Movie) -> Unit, onBack: () -> Unit) {
         val myGen = ++gen
         scope.launch {
             val (intent, found) = withContext(Dispatchers.IO) {
-                runCatching { runSmartSearch(ctx, Prefs.tmdbKey(ctx), Prefs.aiKey(ctx), q) }
+                runCatching { runSmartSearch(Prefs.tmdbKey(ctx), Prefs.aiKey(ctx), q) }
                     .getOrDefault(parseSmartIntent(q) to emptyList())
             }
             if (myGen != gen) return@launch
@@ -408,62 +392,6 @@ private fun tasteDiscoverParams(intent: SmartIntent, isTv: Boolean): String {
  * دیگر fallback ترند هفته نیست: اگر هوش مصنوعی خاموش است ردیف نمی‌آید و اگر
  * سلیقه و بذری نیست، صادقانه گفته می‌شود سلیقه را مشخص کن.
  */
-
-/**
- * پشتیبان ردیف پیشنهاد خانه بعد از دو دقیقه: کاتالوگ دوم با همان
- * پاک‌سازی خودمان (حذف آیتم غیرسینمایی، خلاصه تمیز و بازیگران جدا از متن)
- * خوانده می‌شود؛ متن خام و شلخته منبع مستقیم نشان داده نمی‌شود.
- */
-private fun cleanedCatalogFallbackPicks(
-    taste: TasteProfile,
-    excludedTitles: Set<String>,
-): List<SmartPick<Movie>> {
-    val wantedGenres = tasteGenres(taste).toSet()
-    val wantedTypes = taste.types.toSet()
-    val candidates = CCloud.catalogHome()
-        .flatMap { it.second }
-        .filter { it.poster.isNotBlank() && !CCloud.isJunk(it) }
-        .filter { movie ->
-            listOf(movie.title, movie.originalTitle, movie.englishTitle)
-                .map { it.trim().lowercase() }
-                .none { it.isNotBlank() && it in excludedTitles }
-        }
-        .distinctBy { "${it.isTv}:${it.id}" }
-    fun typeMatches(movie: Movie): Boolean = when {
-        wantedTypes.isEmpty() -> true
-        "انیمه" in wantedTypes && wantedTypes.size == 1 ->
-            movie.isTv && "انیمیشن" in movie.genres
-        "فیلم" in wantedTypes && "سریال" !in wantedTypes && "انیمه" !in wantedTypes ->
-            !movie.isTv
-        "سریال" in wantedTypes && "فیلم" !in wantedTypes -> movie.isTv
-        else -> true
-    }
-    fun score(movie: Movie): Double {
-        var value = movie.rating * 10.0
-        if (typeMatches(movie)) value += 30.0
-        value += movie.genres.count { it in wantedGenres } * 25.0
-        if (taste.freshness == "new" && movie.year >= 2023) value += 12.0
-        if (taste.freshness == "classic" && movie.year in 1..2000) value += 12.0
-        return value
-    }
-    val ranked = candidates.sortedWith(
-        compareByDescending<Movie> { score(it) }
-            .thenByDescending { it.year }
-            .thenByDescending { it.rating })
-    val matched = ranked.filter { movie ->
-        typeMatches(movie) &&
-            (wantedGenres.isEmpty() || movie.genres.any { it in wantedGenres })
-    }
-    val chosen = (matched + ranked).distinctBy { "${it.isTv}:${it.id}" }.take(18)
-    return chosen.map { movie ->
-        val shared = movie.genres.filter { it in wantedGenres }
-        val reason = if (shared.isNotEmpty())
-            "چون ${shared.take(2).joinToString(" و ")} دوست داری"
-        else "بر اساس سلیقه‌ات"
-        SmartPick(movie, reason, 1)
-    }
-}
-
 @Composable
 fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
                          watchlist: List<Movie>,
@@ -477,7 +405,6 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var reloadTick by remember { mutableIntStateOf(0) }
-    var fallbackShown by remember { mutableStateOf(false) }
     val seedKey = (favorites.map { it.id } + watchlist.map { it.id } +
         continueList.map { it.movie.id }).joinToString(",") +
         "|" + taste.toString() + "|" + aiOn + "|" + reloadTick
@@ -488,7 +415,6 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             return@LaunchedEffect
         }
         loading = true
-        fallbackShown = false
         val seeds = (favorites.map { it to "چون «${it.title}» رو دوست داشتی" } +
             watchlist.map { it to "چون «${it.title}» توی لیست تماشاته" } +
             continueList.map { it.movie to "چون «${it.movie.title}» رو می‌بینی" })
@@ -501,20 +427,6 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             return@LaunchedEffect
         }
         val intents = if (taste.isEmpty) emptyList() else tasteIntents(taste)
-        val excludeKeys = (favorites + watchlist + continueList.map { it.movie })
-            .map { "${it.isTv}:${it.id}" }.toSet()
-        // اول همیشه مسیر دامنه فریم؛ روی اینترنت ایران بدون VPN هم همین
-        // انتخاب‌های ذخیره‌شده پیشنهاد می‌سازند و به سنجش VPN وابسته نیست.
-        val viaDomainFirst = withContext(Dispatchers.IO) {
-            runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
-                .getOrDefault(emptyList())
-        }
-        if (!isActive) return@LaunchedEffect
-        if (viaDomainFirst.isNotEmpty()) {
-            if (!fallbackShown) picks = viaDomainFirst
-            loading = false
-            return@LaunchedEffect
-        }
         val found = withContext(Dispatchers.IO) {
             try {
                 coroutineScope {
@@ -547,21 +459,11 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             catch (e: Exception) { emptyList() }
         }
         if (!isActive) return@LaunchedEffect
-        if (found.isEmpty()) {
-            val viaDomain = withContext(Dispatchers.IO) {
-                runCatching { SmartGateway.tastePicks(ctx, taste, seeds, excludeKeys) }
-                    .getOrDefault(emptyList())
-            }
-            if (!isActive) return@LaunchedEffect
-            if (viaDomain.isNotEmpty()) {
-                if (!fallbackShown) picks = viaDomain
-                loading = false
-                return@LaunchedEffect
-            }
-        }
+        val exclude = (favorites + watchlist + continueList.map { it.movie })
+            .map { "${it.isTv}:${it.id}" }.toSet()
         val deduped = dedupeRecommendations(found, keyOf = { "${it.isTv}:${it.id}" },
-            excludeKeys = excludeKeys, limit = 30)
-        if (!fallbackShown) picks = deduped.sortedWith(
+            excludeKeys = exclude, limit = 30)
+        picks = deduped.sortedWith(
             compareByDescending<SmartPick<Movie>> { pick ->
                 val best = intents.maxOfOrNull { smartRelevance(pick.item, it, pick.votes) }
                     ?: (pick.votes * 10.0 +
@@ -570,34 +472,6 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
             }.thenByDescending {
                 if (it.item.popularity.isFinite()) it.item.popularity else 0.0
             }).take(18)
-        // خالی ماندن مسیر اصلی پایان کار نیست؛ تا پایان مهلت دو دقیقه‌ای
-        // وضعیت بارگذاری می‌ماند و بعد کاتالوگ دومِ پاک‌سازی‌شده تغذیه می‌شود.
-        if (picks.isNotEmpty() || fallbackShown) loading = false
-    }
-
-    LaunchedEffect(seedKey) {
-        if (!aiOn) return@LaunchedEffect
-        val hasTasteOrSeeds = !taste.isEmpty ||
-            favorites.isNotEmpty() || watchlist.isNotEmpty() ||
-            continueList.isNotEmpty()
-        if (!hasTasteOrSeeds) return@LaunchedEffect
-        delay(120_000)
-        if (!isActive || picks.isNotEmpty()) return@LaunchedEffect
-        val excludedTitles = (favorites + watchlist +
-            continueList.map { it.movie })
-            .flatMap { listOf(it.title, it.originalTitle, it.englishTitle) }
-            .map { it.trim().lowercase() }
-            .filter { it.isNotBlank() }
-            .toSet()
-        val fallback = withContext(Dispatchers.IO) {
-            runCatching { cleanedCatalogFallbackPicks(taste, excludedTitles) }
-                .getOrDefault(emptyList())
-        }
-        if (!isActive || picks.isNotEmpty()) return@LaunchedEffect
-        if (fallback.isNotEmpty()) {
-            fallbackShown = true
-            picks = fallback
-        }
         loading = false
     }
 

@@ -7,6 +7,8 @@ import org.json.JSONObject
 data class Episode(
     val season: Int, val number: Int, val name: String,
     val overview: String, val still: String, val rating: Double,
+    // مدت واقعی همین قسمت؛ صفر یعنی داده معتبر نداریم و UI خط مدت را حذف می‌کند.
+    val runtimeMin: Int = 0,
 )
 
 data class ContinueEntry(

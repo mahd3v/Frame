@@ -77,6 +77,12 @@ object Account {
     fun username(c: Context) = Prefs.get(c, "account_username")
     fun name(c: Context) = Prefs.get(c, "account_name")
     fun avatar(c: Context) = Prefs.get(c, "account_avatar")
+    fun email(c: Context): String {
+        val saved = Prefs.get(c, "account_email").trim().lowercase()
+        if (saved.isNotBlank() && !saved.endsWith("@frame.app")) return saved
+        val recovery = Prefs.get(c, "recovery_email").trim().lowercase()
+        return if (recovery.endsWith("@frame.app")) "" else recovery
+    }
 
     private fun str(o: JSONObject?, k: String): String =
         if (o == null || o.isNull(k)) "" else o.optString(k)
@@ -89,6 +95,7 @@ object Account {
         val user = obj.optJSONObject("user")
         if (user != null) {
             str(user, "id").ifBlank { null }?.let { Prefs.set(c, "account_uid", it) }
+            str(user, "email").ifBlank { null }?.let { Prefs.set(c, "account_email", it.lowercase()) }
             val meta = user.optJSONObject("user_metadata")
             str(meta, "username").ifBlank { null }?.let { Prefs.set(c, "account_username", it) }
             str(meta, "display_name").ifBlank { null }?.let { Prefs.set(c, "account_name", it) }
@@ -101,7 +108,7 @@ object Account {
     }
     private fun clearSession(c: Context) {
         listOf("account_token", "account_refresh", "account_uid",
-            "account_username", "account_name", "account_avatar")
+            "account_username", "account_name", "account_avatar", "account_email")
             .forEach { Prefs.set(c, it, "") }
     }
 
@@ -370,7 +377,9 @@ object Account {
         return when {
             "invalid login credentials" in low -> "نام کاربری یا رمز عبور اشتباه است"
             "already registered" in low || "already exists" in low ->
-                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
+                "این ایمیل قبلاً ثبت شده؛ وارد شو یا ایمیل دیگری بده"
+            "database error" in low ->
+                "این نام کاربری یا ایمیل قبلاً گرفته شده؛ دیگری انتخاب کن"
             "email not confirmed" in low ->
                 "تأیید ایمیل در Supabase روشن است؛ در داشبورد Authentication > Providers > Email گزینه Confirm email را خاموش کن"
             "duplicate" in low || "unique" in low || "profiles_username" in low ->
@@ -437,17 +446,21 @@ object Account {
         return null
     }
 
-    fun register(c: Context, usernameRaw: String, password: String, name: String): String? {
+    fun register(c: Context, usernameRaw: String, emailRaw: String,
+                 password: String, name: String): String? {
         val username = normalizeUsername(usernameRaw)
         validate(username, password)?.let { return it }
+        val email = emailRaw.trim().lowercase()
+        if (!email.contains("@") || !email.substringAfter("@").contains(".") ||
+            email.endsWith("@frame.app")) return "ایمیل واقعی را درست وارد کن"
         if (!isConfigured(c)) return errorOf(Resp(0, ""))
         // چک یکتا بودن نام کاربری قبل از ساخت حساب (اگر تابع SQL باشد)
         val avail = request(c, "POST", "/rest/v1/rpc/username_available",
             JSONObject().put("p_username", username))
         if (avail.ok && avail.text.trim() == "false")
             return "این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن"
-        val r = request(c, "POST", "/auth/v1/signup", JSONObject()
-            .put("email", "$username@frame.app").put("password", password)
+        val r = request(c, "POST", "/auth/v1/signup?redirect_to=frame%3A%2F%2Femail-confirmed", JSONObject()
+            .put("email", email).put("password", password)
             .put("data", JSONObject().put("username", username)
                 .put("display_name", name.trim().ifBlank { username })))
         if (!r.ok || r.obj == null) return errorOf(r)
@@ -455,11 +468,11 @@ object Account {
         if (str(obj, "access_token").isBlank()) {
             val identities = obj.optJSONObject("user")?.optJSONArray("identities")
             return if (identities != null && identities.length() == 0)
-                "این نام کاربری قبلاً ثبت شده؛ وارد شو یا نام دیگری انتخاب کن"
-            else "حساب ساخته شد ولی نشست نیامد؛ تأیید ایمیل را در Supabase خاموش کن و وارد شو"
+                "این ایمیل قبلاً ثبت شده؛ وارد شو یا ایمیل دیگری بده"
+            else "حساب ساخته شد؛ ایمیلت را برای تأیید چک کن و بعد وارد شو"
         }
         saveSession(c, obj)
-        Prefs.set(c, "recovery_email", "")
+        Prefs.set(c, "recovery_email", email)
         ensureProfile(c, username, name.trim())?.let { clearSession(c); return it }
         return null
     }
@@ -490,6 +503,11 @@ object Account {
         }
         val username = normalizeUsername(usernameRaw)
         if (!usernameRe.matches(username)) return "نام کاربری را درست وارد کن"
+        // حساب‌های تازه با ایمیل واقعی ساخته می‌شوند؛ ایمیل از روی نام کاربری و رمز پیدا می‌شود
+        val rpc = request(c, "POST", "/rest/v1/rpc/login_email_for_username",
+            JSONObject().put("p_username", username).put("p_password", password))
+        val found = if (rpc.ok) rpc.text.trim().trim('"') else ""
+        if (found.contains("@")) return loginWithEmail(c, found, password, username)
         val err = loginWithEmail(c, "$username@frame.app", password, username)
         if (err == "نام کاربری یا رمز عبور اشتباه است") {
             val recovery = Prefs.get(c, "recovery_email").trim().lowercase()
@@ -508,6 +526,21 @@ object Account {
             ?: return ensureProfile(c, username(c), name(c))
         saveProfile(c, row)
         return null
+    }
+
+    /** اطلاعات حساب را از سرور تازه می‌کند؛ ایمیل و نام کاربری فقط خواندنی‌اند. */
+    fun refreshAccountInfo(c: Context): String? {
+        if (!isLoggedIn(c)) return "اول وارد حسابت شو"
+        val r = request(c, "GET", "/auth/v1/user", auth = true)
+        if (!r.ok) return errorOf(r)
+        val user = r.obj ?: return "اطلاعات حساب از سرور نیامد"
+        str(user, "email").ifBlank { null }?.let {
+            Prefs.set(c, "account_email", it.lowercase())
+            if (!it.endsWith("@frame.app")) Prefs.set(c, "recovery_email", it.lowercase())
+        }
+        val meta = user.optJSONObject("user_metadata")
+        str(meta, "username").ifBlank { null }?.let { Prefs.set(c, "account_username", it) }
+        return refreshProfile(c)
     }
 
     private fun patchProfile(c: Context, body: JSONObject, retried: Boolean = false): String? {
@@ -530,6 +563,18 @@ object Account {
     fun uploadAvatar(c: Context, dataUrl: String): String? =
         if (dataUrl.isBlank()) "عکس خوانده نشد"
         else patchProfile(c, JSONObject().put("avatar", dataUrl))
+
+    /** فرم اطلاعات حساب: اسم نمایشی و عکس قابل ویرایش‌اند؛ ایمیل و نام کاربری نه. */
+    fun updateAccountInfo(c: Context, name: String, avatarDataUrl: String?,
+                          removeAvatar: Boolean): String? {
+        if (name.isBlank()) return "اسم نمایشی خالی نمی‌شود"
+        val body = JSONObject().put("display_name", name.trim().take(60))
+        when {
+            removeAvatar -> body.put("avatar", "")
+            !avatarDataUrl.isNullOrBlank() -> body.put("avatar", avatarDataUrl)
+        }
+        return patchProfile(c, body)
+    }
 
     // ---------- همگام‌سازی ----------
     private val syncLock = Any()
@@ -672,8 +717,10 @@ object Account {
 
 @Composable
 private fun AccountField(value: String, onChange: (String) -> Unit, label: String,
-                         password: Boolean = false, ltr: Boolean = false) {
+                         password: Boolean = false, ltr: Boolean = false,
+                         enabled: Boolean = true) {
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+        enabled = enabled,
         // نام کاربری/ایمیل/کد تلویزیون لاتین‌اند؛ در چیدمان راست‌به‌چپ ترتیبشان به هم می‌ریخت
         textStyle = androidx.compose.ui.text.TextStyle(
             textDirection = if (ltr) androidx.compose.ui.text.style.TextDirection.Ltr
@@ -688,7 +735,9 @@ private fun AccountField(value: String, onChange: (String) -> Unit, label: Strin
             focusedTextColor = Color.White, unfocusedTextColor = Color.White,
             focusedLabelColor = Red, unfocusedLabelColor = Silver,
             focusedBorderColor = Red, unfocusedBorderColor = Color(0xFF3A3C44),
-            focusedContainerColor = Card, unfocusedContainerColor = Card))
+            focusedContainerColor = Card, unfocusedContainerColor = Card,
+            disabledTextColor = Silver, disabledLabelColor = Color(0xFF777780),
+            disabledBorderColor = Color(0xFF2B2D35), disabledContainerColor = Card))
 }
 
 
@@ -783,10 +832,9 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var regEmail by remember { mutableStateOf("") }
     var showForgot by remember { mutableStateOf(false) }
     var forgotEmail by remember { mutableStateOf("") }
-    var recoveryEmail by remember { mutableStateOf("") }
-    var showRecoveryEmail by remember { mutableStateOf(false) }
     var resetToken by remember { mutableStateOf(Prefs.get(ctx, "pending_reset_token")) }
     // برگشت از لینک تأیید ایمیل: نتیجه داخل اپ نشان داده می‌شود
     LaunchedEffect(Unit) {
@@ -796,13 +844,18 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var newPassword by remember { mutableStateOf("") }
     var profileName by remember { mutableStateOf(Account.name(ctx)) }
     var avatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
+    var showAccountInfo by remember { mutableStateOf(false) }
+    var accountEmail by remember { mutableStateOf(Account.email(ctx)) }
+    var editAvatarBmp by remember { mutableStateOf(Account.avatarBitmap(ctx)) }
+    var pendingAvatarData by remember { mutableStateOf<String?>(null) }
+    var removeAvatar by remember { mutableStateOf(false) }
 
     fun runAuth() {
         if (busy) return
         busy = true; msg = null
         scope.launch {
             val err = withContext(Dispatchers.IO) {
-                if (registerMode) Account.register(ctx, username, password, displayName)
+                if (registerMode) Account.register(ctx, username, regEmail, password, displayName)
                 else Account.login(ctx, username, password)
             }
             if (err != null) { msg = err; busy = false; return@launch }
@@ -830,11 +883,51 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
         }
     }
 
+    val accountPhotoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true; msg = null
+        scope.launch {
+            val data = withContext(Dispatchers.IO) { Account.avatarDataUrl(ctx, uri) }
+            if (data == null) msg = "عکس خوانده نشد"
+            else {
+                pendingAvatarData = data
+                removeAvatar = false
+                editAvatarBmp = runCatching {
+                    val bytes = android.util.Base64.decode(
+                        data.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+            }
+            busy = false
+        }
+    }
+
+    fun openAccountInfo() {
+        profileName = Account.name(ctx)
+        accountEmail = Account.email(ctx)
+        editAvatarBmp = Account.avatarBitmap(ctx)
+        pendingAvatarData = null
+        removeAvatar = false
+        showAccountInfo = true
+        scope.launch {
+            val err = withContext(Dispatchers.IO) { Account.refreshAccountInfo(ctx) }
+            if (err == null) {
+                profileName = Account.name(ctx)
+                accountEmail = Account.email(ctx)
+                if (pendingAvatarData == null && !removeAvatar)
+                    editAvatarBmp = Account.avatarBitmap(ctx)
+                avatarBmp = Account.avatarBitmap(ctx)
+            }
+        }
+    }
+
     var defQuality by remember { mutableStateOf(Prefs.defaultQuality(ctx)) }
     var defSub by remember { mutableStateOf(Prefs.defaultSubtitle(ctx)) }
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
     var torrentOn by remember { mutableStateOf(Prefs.torrentEnabled(ctx)) }
     var notifFav by remember { mutableStateOf(FavNotify.enabled(ctx)) }
+    var aiVpnOn by remember { mutableStateOf(Prefs.aiVpnPending(ctx)) }
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
     var cacheMb by remember { mutableStateOf(FrameCache.cacheSize(ctx) / 1048576) }
@@ -843,7 +936,6 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var showQualityDialog by remember { mutableStateOf(false) }
     var showSubDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var showEditName by remember { mutableStateOf(false) }
     var showTvPair by remember { mutableStateOf(false) }
     var showAiKey by remember { mutableStateOf(false) }
     var showTaste by remember { mutableStateOf(false) }
@@ -909,7 +1001,12 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 AccountField(displayName, { displayName = it }, "اسم نمایشی")
                 Spacer(Modifier.height(10.dp))
             }
-            AccountField(username, { username = it }, "نام کاربری (انگلیسی)", ltr = true)
+            AccountField(username, { username = it },
+                if (registerMode) "نام کاربری (انگلیسی)" else "نام کاربری یا ایمیل", ltr = true)
+            if (registerMode) {
+                Spacer(Modifier.height(10.dp))
+                AccountField(regEmail, { regEmail = it }, "ایمیل", ltr = true)
+            }
             Spacer(Modifier.height(10.dp))
             AccountField(password, { password = it }, "رمز عبور", password = true)
             Spacer(Modifier.height(12.dp))
@@ -953,21 +1050,18 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 }
                 Box(Modifier.clip(RoundedCornerShape(8.dp)).background(IconTileBg)
                     .border(1.dp, Color(0xFF6E1A22), RoundedCornerShape(8.dp))
+                    .clickable { openAccountInfo() }
                     .padding(horizontal = 9.dp, vertical = 4.dp)) {
                     Text("حساب من", color = Color(0xFFFF3B47), fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
                 Spacer(Modifier.width(7.dp))
                 Icon(Icons.Filled.ChevronLeft, null, tint = Color(0xFF8E8E96),
-                    modifier = Modifier.size(22.dp))
+                    modifier = Modifier.size(22.dp).clickable { openAccountInfo() })
             }
             Spacer(Modifier.height(10.dp))
-            SettingsRow(Icons.Filled.Edit, "ویرایش اسم نمایشی",
-                "لیست تماشا: ${Library.watchlist(ctx).size}  •  علاقه‌مندی‌ها: ${Library.heartFavorites(ctx).size}  •  مشاهده‌ها: ${Library.continueList(ctx).size}",
-                onClick = { showEditName = true })
-            Spacer(Modifier.height(10.dp))
             SettingsRow(Icons.Filled.Sync, "همگام‌سازی حساب",
-                if (busy) "در حال انجام…" else "لیست تماشا و مشاهده‌ها روی سرور ذخیره می‌شود",
+                if (busy) "در حال انجام…" else "علاقه‌مندی و ادامه تماشا روی سرور ذخیره می‌شود",
                 onClick = {
                     if (!busy) { busy = true; msg = null
                         scope.launch {
@@ -1037,6 +1131,21 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             })
 
         SettingsSection("هوش مصنوعی")
+        SettingsRow(Icons.Filled.AutoAwesome, "فعال‌سازی بخش‌های هوش مصنوعی",
+            "جست‌وجوی هوشمند و پیشنهادهای هوش مصنوعی؛ این بخش مستلزم استفاده از VPN می‌باشد و بعد از یک بار باز و بسته شدن برنامه اعمال می‌شود",
+            trailing = {
+                Switch(checked = aiVpnOn, onCheckedChange = {
+                    aiVpnOn = it
+                    Prefs.setAiVpnPending(ctx, it)
+                    Prefs.setAiEnabled(ctx, it)
+                    msg = if (it) "برنامه را یک بار ببند و دوباره باز کن تا بخش‌های هوش مصنوعی فعال شوند"
+                          else "برنامه را یک بار ببند و دوباره باز کن تا بخش‌های هوش مصنوعی برداشته شوند"
+                }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                    checkedTrackColor = Red, uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
+            })
+        if (Prefs.aiFeaturesActive(ctx)) {
+        Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Favorite, "سلیقه و هوش مصنوعی",
             if (Prefs.aiEnabled(ctx))
                 "روشن است؛ پیشنهادهای خانه بر اساس سلیقه‌ات چیده می‌شود"
@@ -1052,6 +1161,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             value = if (Prefs.aiKey(ctx).isBlank()) "ندارد" else "فعال",
             valueRed = Prefs.aiKey(ctx).isNotBlank(),
             onClick = { aiKeyInput = Prefs.aiKey(ctx); showAiKey = true })
+        }
 
         SettingsSection("حافظه")
         SettingsRow(Icons.Filled.Download, "پاک کردن کش",
@@ -1065,11 +1175,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه بتا ${BuildConfig.VERSION_NAME}",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ${BuildConfig.VERSION_NAME}",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
-            "در نسخه بتا خاموش است",
+            "آخرین نسخه پایدار فریم",
             trailing = {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(Red))
                 Spacer(Modifier.width(7.dp))
@@ -1079,9 +1189,6 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = checkUpdate)
 
         if (loggedIn) {
-            Spacer(Modifier.height(10.dp))
-            SettingsRow(Icons.Filled.Email, "ایمیل بازیابی رمز",
-                "برای وقتی رمزت را فراموش کردی", onClick = { showRecoveryEmail = true })
             Spacer(Modifier.height(10.dp))
             SettingsRow(Icons.Filled.Logout, "خروج از حساب", "از حساب کاربری خارج می‌شوی",
                 onClick = {
@@ -1168,27 +1275,77 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             })
     }
 
-    if (showEditName) {
-        AlertDialog(onDismissRequest = { showEditName = false },
+    if (showAccountInfo) {
+        AlertDialog(onDismissRequest = { if (!busy) showAccountInfo = false },
             containerColor = Color(0xFF141418), shape = RoundedCornerShape(20.dp),
-            title = { Text("اسم نمایشی", color = Color.White, fontFamily = Vazir,
+            title = { Text("اطلاعات حساب", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold) },
-            text = { AccountField(profileName, { profileName = it }, "اسم نمایشی") },
-            confirmButton = {
-                Button(onClick = {
-                    showEditName = false
-                    if (!busy) { busy = true; msg = null
-                        scope.launch {
-                            msg = withContext(Dispatchers.IO) { Account.updateName(ctx, profileName) }
-                                ?: "اسم ذخیره شد"
-                            busy = false
-                        } }
-                }, colors = ButtonDefaults.buttonColors(containerColor = Red),
-                    shape = RoundedCornerShape(12.dp)) {
-                    Text("ذخیره", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(72.dp).clip(CircleShape)
+                            .background(Brush.radialGradient(
+                                listOf(Color(0xFFFF2B35), Color(0xFF7A0D13)))),
+                            contentAlignment = Alignment.Center) {
+                            val b = editAvatarBmp
+                            if (b != null && !removeAvatar) Image(b.asImageBitmap(), "عکس پروفایل",
+                                Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            else Text("F", color = Color.White, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold, fontSize = 34.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            TextButton(onClick = { if (!busy) accountPhotoPicker.launch("image/*") }) {
+                                Text("تغییر عکس", color = Color(0xFFFF3B47), fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                            if (editAvatarBmp != null && !removeAvatar) TextButton(onClick = {
+                                removeAvatar = true; pendingAvatarData = null
+                            }) {
+                                Text("حذف عکس", color = Silver, fontFamily = Vazir)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    AccountField(profileName, { profileName = it }, "اسم نمایشی")
+                    Spacer(Modifier.height(10.dp))
+                    AccountField(Account.username(ctx), {}, "نام کاربری",
+                        ltr = true, enabled = false)
+                    Spacer(Modifier.height(10.dp))
+                    AccountField(accountEmail.ifBlank { "ایمیل واقعی ثبت نشده" }, {}, "ایمیل",
+                        ltr = true, enabled = false)
+                    Spacer(Modifier.height(12.dp))
+                    Text("لیست تماشا: ${Library.watchlist(ctx).size}  •  علاقه‌مندی‌ها: ${Library.heartFavorites(ctx).size}  •  مشاهده‌ها: ${Library.continueList(ctx).size}",
+                        color = Silver, fontFamily = Vazir, fontSize = 13.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text("نام کاربری و ایمیل قابل تغییر نیستند.",
+                        color = Color(0xFF8E8E96), fontFamily = Vazir, fontSize = 12.sp)
                 }
             },
-            dismissButton = { TextButton(onClick = { showEditName = false }) {
+            confirmButton = {
+                Button(onClick = {
+                    if (!busy) { busy = true; msg = null
+                        scope.launch {
+                            val err = withContext(Dispatchers.IO) {
+                                Account.updateAccountInfo(ctx, profileName,
+                                    pendingAvatarData, removeAvatar)
+                            }
+                            busy = false
+                            if (err == null) {
+                                showAccountInfo = false
+                                profileName = Account.name(ctx)
+                                avatarBmp = Account.avatarBitmap(ctx)
+                                msg = "اطلاعات حساب ذخیره شد"
+                            } else msg = err
+                        } }
+                }, enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = Red),
+                    shape = RoundedCornerShape(12.dp)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
+                    else Text("ذخیره", color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { if (!busy) showAccountInfo = false }) {
                 Text("انصراف", color = Silver, fontFamily = Vazir) } })
     }
     if (showAboutDialog) {
@@ -1273,7 +1430,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             shape = RoundedCornerShape(20.dp),
             title = { Text("بازیابی رمز", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
             text = { Column {
-                Text("ایمیل واقعی حسابت را وارد کن تا لینک بازیابی برایت ارسال شود. اگر قبلاً ایمیل بازیابی ثبت نکرده‌ای، اول وارد حساب شو و از تنظیمات ایمیلت را اضافه کن.",
+                Text("ایمیلی را که با آن ثبت‌نام کردی وارد کن تا لینک بازیابی برایت ارسال شود.",
                     color = Silver, fontFamily = Vazir)
                 Spacer(Modifier.height(10.dp))
                 AccountField(forgotEmail, { forgotEmail = it }, "ایمیل", ltr = true)
@@ -1313,27 +1470,5 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                 Prefs.set(ctx, "pending_reset_token", ""); resetToken = ""
             }) { Text("انصراف", color = Silver, fontFamily = Vazir) } })
     }
-    if (showRecoveryEmail) {
-        AlertDialog(onDismissRequest = { showRecoveryEmail = false }, containerColor = Color(0xFF141418),
-            shape = RoundedCornerShape(20.dp),
-            title = { Text("ایمیل بازیابی رمز", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) },
-            text = { Column {
-                Text("ایمیل واقعی‌ات را ثبت کن تا اگر رمزت را فراموش کردی، لینک بازیابی به همان ایمیل برود. ممکن است ایمیل تأیید هم برایت بیاید.",
-                    color = Silver, fontFamily = Vazir)
-                Spacer(Modifier.height(10.dp))
-                AccountField(recoveryEmail, { recoveryEmail = it }, "ایمیل", ltr = true)
-            } },
-            confirmButton = { Button(onClick = {
-                if (busy) return@Button
-                busy = true
-                scope.launch {
-                    val err = withContext(Dispatchers.IO) { Account.setRecoveryEmail(ctx, recoveryEmail) }
-                    busy = false; showRecoveryEmail = false
-                    msg = err ?: "ایمیل تأیید برایت ارسال شد؛ روی لینک Confirm بزن تا به فریم برگردی و ایمیلت تأیید شود"
-                }
-            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) {
-                Text("ثبت ایمیل", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold) } },
-            dismissButton = { TextButton(onClick = { showRecoveryEmail = false }) {
-                Text("انصراف", color = Silver, fontFamily = Vazir) } })
-    }
+
 }

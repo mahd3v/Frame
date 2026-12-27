@@ -395,70 +395,65 @@ private fun ShareListBar(kind: String, listTitle: String, itemCount: Int) {
         )
     }
 
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(18.dp)).background(DlCard)
-            .border(1.dp, DlBorder, RoundedCornerShape(18.dp)).padding(14.dp),
+    var showActions by remember { mutableStateOf(false) }
+    if (showActions && shareState != null) {
+        AlertDialog(
+            onDismissRequest = { showActions = false },
+            title = { Text("اشتراک $listTitle", fontFamily = Vazir,
+                fontWeight = FontWeight.Bold) },
+            text = { Text("لینک اشتراک فعال است؛ هر کسی لینک را داشته باشد لیست را می‌بیند.",
+                fontFamily = Vazir, lineHeight = 24.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showActions = false
+                    shareState?.let { sendLink(it.url) }
+                }) {
+                    Text("ارسال لینک", fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, color = Red)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showActions = false; publish(false) }) {
+                        Text("به‌روزرسانی", fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = {
+                        showActions = false; confirmRevoke = true
+                    }) {
+                        Text("لغو اشتراک", fontFamily = Vazir,
+                            fontWeight = FontWeight.Bold, color = Red)
+                    }
+                }
+            },
+        )
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.IosShare, null, tint = Red, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(if (shareState == null) "اشتراک‌گذاری $listTitle"
-                     else "لینک اشتراک $listTitle فعال است",
-                    color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(if (shareState == null)
-                         "با لینک سایت فریم برای دیگران بفرست"
-                     else "هر کسی لینک را داشته باشد لیست را می‌بیند",
-                    color = Silver, fontFamily = Vazir, fontSize = 12.sp)
-            }
-            if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Red,
+        Text("${faDigits(itemCount)} عنوان", color = Silver, fontFamily = Vazir,
+            fontSize = 15.sp)
+        Spacer(Modifier.weight(1f))
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(20.dp), color = Red,
                 strokeWidth = 2.5.dp)
+            Spacer(Modifier.width(8.dp))
         }
-        Spacer(Modifier.height(10.dp))
-        if (shareState == null) {
-            Button(
-                onClick = { confirmPublish = true },
-                enabled = !busy && itemCount > 0,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
-                shape = RoundedCornerShape(13.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
-            ) {
-                Text("ساختن لینک و اشتراک‌گذاری", color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { shareState?.let { sendLink(it.url) } },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(13.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White),
-                ) {
-                    Text("ارسال لینک", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !busy && itemCount > 0) {
+                    if (shareState == null) confirmPublish = true
+                    else showActions = true
                 }
-                OutlinedButton(
-                    onClick = { publish(false) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(13.dp),
-                ) {
-                    Text("به‌روزرسانی", fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = { confirmRevoke = true },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(13.dp),
-                ) {
-                    Text("لغو اشتراک", fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                }
-            }
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("اشتراک", color = if (itemCount > 0) Color.White else Silver,
+                fontFamily = Vazir, fontSize = 15.sp)
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Filled.IosShare, "اشتراک‌گذاری لیست علاقه‌مندی‌ها",
+                tint = Red, modifier = Modifier.size(24.dp))
         }
     }
 }
@@ -575,31 +570,23 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     .background(Card).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf(
-                    "لیست دانلود" to Icons.Filled.Download,
-                    "لیست تماشا" to Icons.Filled.Bookmark,
-                    "علاقه‌مندی‌ها" to Icons.Filled.Favorite,
-                    "پیگیری من" to Icons.Filled.Notifications,
-                    "مشاهده‌ها" to Icons.Filled.History,
-                ).forEachIndexed { i, (label, icon) ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
-                            .background(if (tab == i) Red else Color.Transparent)
-                            .clickable { tab = i }
-                            .padding(vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Icon(icon, label,
-                            tint = if (tab == i) Color.White else Silver,
-                            modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.height(3.dp))
-                        Text(label,
-                            color = if (tab == i) Color.White else Silver,
-                            fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
+                listOf("دانلود", "تماشا", "علاقه‌مندی‌ها", "پیگیری", "مشاهده‌ها")
+                    .forEachIndexed { i, label ->
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
+                                .clickable { tab = i }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label,
+                                color = if (tab == i) Red else Silver,
+                                fontFamily = Vazir,
+                                fontWeight = if (tab == i) FontWeight.Bold
+                                    else FontWeight.Normal,
+                                fontSize = 13.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                }
             }
         }
         when (tab) {
