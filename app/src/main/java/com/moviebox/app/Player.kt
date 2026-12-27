@@ -912,7 +912,8 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             val downAt = down.uptimeMillis
                             val start = down.position
                             var dragging = false
-                            var lastY = start.y
+                            var dragStartY = start.y
+                            var dragStartValue = 0f
                             var up = false
                             var upAt = downAt
                             while (true) {
@@ -920,25 +921,35 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                 val change = event.changes.firstOrNull { it.id == down.id }
                                     ?: break
                                 if (change.changedToUp()) { up = true; upAt = change.uptimeMillis; break }
-                                val dy = change.position.y - lastY
                                 val totalDy = change.position.y - start.y
                                 val totalDx = change.position.x - start.x
                                 if (!dragging &&
                                     kotlin.math.abs(totalDy) > viewConfiguration.touchSlop &&
-                                    kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) &&
+                                    kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.35f &&
                                     (start.x < size.width * 0.18f || start.x > size.width * 0.82f)) {
                                     dragging = true
+                                    dragStartY = change.position.y
+                                    dragStartValue = if (start.x < size.width / 2) {
+                                        val attrs = activity?.window?.attributes
+                                        if (attrs == null || attrs.screenBrightness < 0) 0.5f
+                                        else attrs.screenBrightness
+                                    } else {
+                                        val am = ctx.getSystemService(Context.AUDIO_SERVICE)
+                                            as AudioManager
+                                        val max = am.getStreamMaxVolume(
+                                            AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            .toFloat() / max
+                                    }
                                 }
                                 if (dragging) {
                                     change.consume()
-                                    val frac = -dy / size.height * 1.4f
+                                    val frac = -(change.position.y - dragStartY) / size.height
                                     if (start.x < size.width / 2) {
                                         val win = activity?.window
                                         if (win != null) {
                                             val attrs = win.attributes
-                                            val cur = if (attrs.screenBrightness < 0) 0.5f
-                                                else attrs.screenBrightness
-                                            val next = (cur + frac).coerceIn(0.02f, 1f)
+                                            val next = (dragStartValue + frac).coerceIn(0.02f, 1f)
                                             attrs.screenBrightness = next
                                             win.attributes = attrs
                                             gestureHint = true to next
@@ -948,16 +959,13 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                             as AudioManager
                                         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                                             .coerceAtLeast(1)
-                                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                            .toFloat() / max
-                                        val next = (cur + frac).coerceIn(0f, 1f)
+                                        val next = (dragStartValue + frac).coerceIn(0f, 1f)
                                         am.setStreamVolume(AudioManager.STREAM_MUSIC,
-                                            (next * max).toInt(), 0)
+                                            kotlin.math.round(next * max).toInt(), 0)
                                         gestureHint = false to next
                                     }
                                     showControls()
                                 }
-                                lastY = change.position.y
                             }
                             if (!up || dragging) continue
                             val now = System.currentTimeMillis()
@@ -1021,7 +1029,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                         Icon(if (isBrightness) Icons.Filled.BrightnessHigh
                              else Icons.Filled.VolumeUp, null, tint = Color.White)
                         Spacer(Modifier.height(10.dp))
-                        Box(Modifier.width(5.dp).height(130.dp)
+                        Box(Modifier.width(7.dp).height(140.dp)
                             .clip(RoundedCornerShape(3.dp))
                             .background(Color.White.copy(alpha = 0.3f))) {
                             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()

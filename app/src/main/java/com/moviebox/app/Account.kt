@@ -623,7 +623,7 @@ object Account {
     private fun push(c: Context, retried: Boolean): String? {
         if (!isLoggedIn(c)) return null
         val r = request(c, "PATCH", "/rest/v1/profiles?id=eq.${uid(c)}", JSONObject()
-            .put("favorites", Library.favoritesJson(c))
+            .put("favorites", Library.watchlistJson(c))
             .put("continue_watching", Library.continueJson(c)), auth = true)
         if (!r.ok) return errorOf(r)
         if ((r.arr?.length() ?: 0) == 0) { // پروفایل نبوده؛ بساز و یک بار دوباره بفرست
@@ -1158,11 +1158,11 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             onClick = { confirmDeleteDownloads = true })
 
         SettingsSection("درباره و به‌روزرسانی")
-        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه بتا ${BuildConfig.VERSION_NAME}",
+        SettingsRow(Icons.Filled.Info, "درباره فریم", "نسخه ${BuildConfig.VERSION_NAME}",
             onClick = { showAboutDialog = true })
         Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Refresh, "بررسی به‌روزرسانی",
-            "در نسخه بتا خاموش است",
+            "آخرین نسخه پایدار فریم",
             trailing = {
                 Box(Modifier.size(9.dp).clip(CircleShape).background(Red))
                 Spacer(Modifier.width(7.dp))
@@ -1298,7 +1298,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
                     AccountField(accountEmail.ifBlank { "ایمیل واقعی ثبت نشده" }, {}, "ایمیل",
                         ltr = true, enabled = false)
                     Spacer(Modifier.height(12.dp))
-                    Text("علاقه‌مندی‌ها: ${Library.favorites(ctx).size}  •  ادامه تماشا: ${Library.continueList(ctx).size}",
+                    Text("لیست تماشا: ${Library.watchlist(ctx).size}  •  علاقه‌مندی‌ها: ${Library.heartFavorites(ctx).size}  •  مشاهده‌ها: ${Library.continueList(ctx).size}",
                         color = Silver, fontFamily = Vazir, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("نام کاربری و ایمیل قابل تغییر نیستند.",

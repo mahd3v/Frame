@@ -557,7 +557,7 @@ private fun loadCalendarViaFrame(date: LocalDate): CalendarLoadResult? {
 private fun loadCalendar(ctx: android.content.Context,
                          date: LocalDate): CalendarLoadResult {
     val tehran = ZoneId.of("Asia/Tehran")
-    val favorites = Library.favorites(ctx)
+    val favorites = (Library.watchlist(ctx) + Library.heartFavorites(ctx)).distinctBy { it.id to it.isTv }
     val rules = FavNotify.smartRules(ctx)
     fun inList(imdb: String, title: String): Boolean = favorites.any { fav ->
         (imdb.isNotBlank() && fav.imdb.equals(imdb, true)) ||

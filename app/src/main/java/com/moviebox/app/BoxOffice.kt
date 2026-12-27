@@ -1131,7 +1131,7 @@ fun SmartNotificationScreen(movie: Movie, seasonHint: Int = 0,
     var minQuality by remember { mutableIntStateOf(existing?.minQuality ?: 1080) }
     var nextInfo by remember { mutableStateOf<String>("") }
     var saving by remember { mutableStateOf(false) }
-    val inList = remember(movie.id, movie.imdb) { Library.isFavorite(ctx, movie) }
+    val inList = remember(movie.id, movie.imdb) { Library.isWatchlisted(ctx, movie) }
 
     LaunchedEffect(movie.id) {
         if (movie.isTv) {

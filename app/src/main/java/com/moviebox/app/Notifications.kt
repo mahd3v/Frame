@@ -506,7 +506,7 @@ object FavNotify {
         val key = Prefs.tmdbKey(c)
         val state = runCatching { JSONObject(prefs(c).getString("notif_state", "{}")) }
             .getOrDefault(JSONObject())
-        val favorites = Library.favorites(c)
+        val favorites = Library.heartFavorites(c)
         // خط مبنای اثرهایی که دیگر علاقه‌مندی نیستند نگه داشته نمی‌شود
         val favKeys = favorites.map { (if (it.isTv) "tv" else "movie") + it.id }.toSet()
         state.keys().asSequence().filter { it !in favKeys }.toList()
