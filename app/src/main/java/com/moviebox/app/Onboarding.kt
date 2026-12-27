@@ -101,8 +101,7 @@ fun OnboardingScreen(questionnaireOnly: Boolean = false, onDone: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Color.Black)
         .padding(horizontal = 22.dp, vertical = 18.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("FRAME", color = Red, fontWeight = FontWeight.Black,
-                fontSize = 24.sp, letterSpacing = 3.sp)
+            FrameLogo(size = 38.dp)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { finishSkip() }) {
                 Text("رد کردن", color = Silver, fontFamily = Vazir,

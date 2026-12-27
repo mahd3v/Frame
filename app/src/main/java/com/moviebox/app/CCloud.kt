@@ -512,11 +512,13 @@ object CCloud {
             else -> isTvHint ?: false
         }
         val genres = mutableListOf<String>()
+        val genreIds = mutableListOf<Int>()
         item.optJSONArray("genres")?.let { a ->
             for (i in 0 until a.length()) {
-                val g = a.optJSONObject(i)?.optString("title")
-                    ?: a.optString(i)
+                val obj = a.optJSONObject(i)
+                val g = obj?.optString("title") ?: a.optString(i)
                 g.trim().takeIf { it.isNotBlank() }?.let { genres += it }
+                obj?.optInt("id")?.takeIf { it > 0 }?.let { genreIds += it }
             }
         }
         if (isJunk(title, genres)) return null
@@ -538,7 +540,7 @@ object CCloud {
             overview = Api.cleanOverview(item.optString("description")), genres = genres,
             imdb = "", runtime = parseRuntime(item.optString("duration")),
             torrents = if (isTv) emptyList() else toSources(item.optJSONArray("sources"), title),
-            isTv = isTv, originalTitle = title,
+            isTv = isTv, originalTitle = title, genreIds = genreIds,
             cast = Api.parseCastFromDescription(item.optString("description")),
             englishTitle = title.takeIf { t ->
                 t.any { it.isLetter() } && t.none { it.code in 0x600..0x6FF }

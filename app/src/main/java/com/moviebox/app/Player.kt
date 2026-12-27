@@ -826,7 +826,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         }
         showControls()
     }
-    fun seekBy(deltaMs: Long) {
+    fun seekBy(deltaMs: Long, revealControls: Boolean = true) {
         val pl = playerRef ?: return
         val dur = pl.duration.coerceAtLeast(0)
         val target = if (dur > 0) (pl.currentPosition + deltaMs).coerceIn(0, dur)
@@ -834,7 +834,7 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
         pl.seekTo(target)
         position = target
         seekFlash = Triple(deltaMs > 0, (deltaMs / 1000).toInt(), System.nanoTime())
-        showControls()
+        if (revealControls) showControls()
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -912,6 +912,8 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                             val downAt = down.uptimeMillis
                             val start = down.position
                             var dragging = false
+                            var horizontalDrag = false
+                            var horizontalSecs = 0
                             var dragStartY = start.y
                             var dragStartValue = 0f
                             var up = false
@@ -923,6 +925,12 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                 if (change.changedToUp()) { up = true; upAt = change.uptimeMillis; break }
                                 val totalDy = change.position.y - start.y
                                 val totalDx = change.position.x - start.x
+                                if (!dragging &&
+                                    kotlin.math.abs(totalDx) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.35f) {
+                                    dragging = true
+                                    horizontalDrag = true
+                                }
                                 if (!dragging &&
                                     kotlin.math.abs(totalDy) > viewConfiguration.touchSlop &&
                                     kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.35f &&
@@ -942,7 +950,14 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                             .toFloat() / max
                                     }
                                 }
-                                if (dragging) {
+                                if (dragging && horizontalDrag) {
+                                    change.consume()
+                                    val fracX = kotlin.math.abs(totalDx) / size.width
+                                    val secs = (10 + fracX * 170).toInt()
+                                    horizontalSecs = if (totalDx > 0) secs else -secs
+                                    seekFlash = Triple(horizontalSecs > 0, horizontalSecs,
+                                        System.nanoTime())
+                                } else if (dragging) {
                                     change.consume()
                                     val frac = -(change.position.y - dragStartY) / size.height
                                     if (start.x < size.width / 2) {
@@ -967,22 +982,30 @@ private fun PlayerScreenContent(req: PlayReq, onBack: () -> Unit, onEnded: () ->
                                     showControls()
                                 }
                             }
-                            if (!up || dragging) continue
+                            if (!up) continue
+                            if (dragging) {
+                                if (horizontalDrag && horizontalSecs != 0)
+                                    seekBy(horizontalSecs * 1000L, revealControls = false)
+                                continue
+                            }
                             val now = System.currentTimeMillis()
                             if (upAt - downAt > 600) continue // نگه‌داشتن طولانی لمس حساب نمی‌شود
                             if (now - lastTapAt < 320) {
                                 // لمس دوم: دابل‌تپ جلو/عقب؛ کنترل‌ها حتماً دیده شوند
                                 pendingHide?.cancel(); pendingHide = null
                                 lastTapAt = 0L
-                                if (start.x > size.width / 2) seekBy(10_000)
-                                else seekBy(-10_000)
-                                showControls()
+                                if (start.x > size.width / 2)
+                                    seekBy(10_000, revealControls = false)
+                                else seekBy(-10_000, revealControls = false)
                             } else {
                                 lastTapAt = now
                                 if (!controlsNow) {
-                                    // نمایش فوری با همان یک لمس
-                                    pendingHide?.cancel(); pendingHide = null
-                                    showControls()
+                                    // نمایش بعد از پنجره دابل‌تپ؛ دابل‌تپ کنترل‌ها را نمایان نمی‌کند
+                                    pendingHide?.cancel()
+                                    pendingHide = scope.launch {
+                                        delay(330)
+                                        showControls()
+                                    }
                                 } else {
                                     // مخفی‌کردن بعد از پنجره دابل‌تپ؛ لمس دوم لغوش می‌کند
                                     pendingHide?.cancel()

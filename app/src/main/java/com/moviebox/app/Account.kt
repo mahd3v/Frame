@@ -927,6 +927,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
     var wifiOnly by remember { mutableStateOf(Prefs.wifiOnlyDownload(ctx)) }
     var torrentOn by remember { mutableStateOf(Prefs.torrentEnabled(ctx)) }
     var notifFav by remember { mutableStateOf(FavNotify.enabled(ctx)) }
+    var aiVpnOn by remember { mutableStateOf(Prefs.aiVpnPending(ctx)) }
     val notifPerm = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()) { }
     var cacheMb by remember { mutableStateOf(FrameCache.cacheSize(ctx) / 1048576) }
@@ -950,11 +951,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             Text("تنظیمات", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 25.sp)
             Spacer(Modifier.weight(1f))
-            Text("فریم", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 19.sp)
-            Spacer(Modifier.width(7.dp))
-            Text("F", color = Red, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 27.sp)
+            FrameLogo(size = 34.dp)
         }
         Spacer(Modifier.height(18.dp))
 
@@ -1130,6 +1127,21 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             })
 
         SettingsSection("هوش مصنوعی")
+        SettingsRow(Icons.Filled.AutoAwesome, "فعال‌سازی بخش‌های هوش مصنوعی",
+            "جست‌وجوی هوشمند و پیشنهادهای هوش مصنوعی؛ این بخش مستلزم استفاده از VPN می‌باشد و بعد از یک بار باز و بسته شدن برنامه اعمال می‌شود",
+            trailing = {
+                Switch(checked = aiVpnOn, onCheckedChange = {
+                    aiVpnOn = it
+                    Prefs.setAiVpnPending(ctx, it)
+                    Prefs.setAiEnabled(ctx, it)
+                    msg = if (it) "برنامه را یک بار ببند و دوباره باز کن تا بخش‌های هوش مصنوعی فعال شوند"
+                          else "برنامه را یک بار ببند و دوباره باز کن تا بخش‌های هوش مصنوعی برداشته شوند"
+                }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White,
+                    checkedTrackColor = Red, uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Color(0xFF3A3A42), uncheckedBorderColor = Color.Transparent))
+            })
+        if (Prefs.aiFeaturesActive(ctx)) {
+        Spacer(Modifier.height(10.dp))
         SettingsRow(Icons.Filled.Favorite, "سلیقه و هوش مصنوعی",
             if (Prefs.aiEnabled(ctx))
                 "روشن است؛ پیشنهادهای خانه بر اساس سلیقه‌ات چیده می‌شود"
@@ -1145,6 +1157,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             value = if (Prefs.aiKey(ctx).isBlank()) "ندارد" else "فعال",
             valueRed = Prefs.aiKey(ctx).isNotBlank(),
             onClick = { aiKeyInput = Prefs.aiKey(ctx); showAiKey = true })
+        }
 
         SettingsSection("حافظه")
         SettingsRow(Icons.Filled.Download, "پاک کردن کش",

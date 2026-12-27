@@ -223,10 +223,31 @@ val HOME_ROW_SPECS = mapOf(
         catalogType = "serie", catalogSort = "year"),
 )
 
+fun sectionUsesCatalog(spec: RowSpec, initial: List<Movie>): Boolean =
+    spec.catalogSort.isNotBlank() &&
+        (initial.any { it.id.startsWith("cc") } || Api.iranMode ||
+            (spec.tmdbPath.isBlank() && spec.ytsSort.isBlank()))
+
+fun sectionIsPaged(spec: RowSpec, useCatalog: Boolean): Boolean =
+    useCatalog || spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
+
+/** یک صفحه از همان منبع بخش؛ null در لیست یعنی خطای شبکه، خالی یعنی پایان واقعی. */
+fun fetchSectionPage(ctx: android.content.Context, spec: RowSpec,
+                     useCatalog: Boolean, page: Int): Pair<List<Movie>?, Int> = when {
+    useCatalog -> CCloud.catalogRowPage(
+        spec.catalogType, spec.catalogSort, page, spec.isTv) to 0
+    spec.tmdbPath.isNotBlank() -> Api.tmdbRowPage(
+        Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, page, spec.tmdbQuery)
+    spec.ytsSort.isNotBlank() -> Api.ytsRowPage(spec.ytsSort, page)
+    else -> emptyList<Movie>() to 0
+}
+
 sealed class Screen {
     object Home : Screen()
     data class SeeAll(val spec: RowSpec, val initial: List<Movie>,
-                      val continueEntries: List<ContinueEntry> = emptyList()) : Screen()
+                      val continueEntries: List<ContinueEntry> = emptyList(),
+                      val filter: SectionFilter = SectionFilter(),
+                      val nextPage: Int = 0) : Screen()
     object Search : Screen()
     object SmartSearch : Screen()
     object Calendar : Screen()
@@ -527,7 +548,7 @@ fun App() {
             withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { /* سنجش شبکه ناموفق نباید ورود را ببندد */ }
-        val wait = 1200 - (System.currentTimeMillis() - started)
+        val wait = 2000 - (System.currentTimeMillis() - started)
         if (wait > 0) delay(wait)
         showSplash = false
     }
@@ -677,7 +698,9 @@ fun App() {
             when (val s = screen) {
                 is Screen.Home -> HomeScreen(homeRefresh,
                     open = { openDetail(it) },
-                    seeAll = { spec, movies, entries -> screen = Screen.SeeAll(spec, movies, entries) },
+                    seeAll = { spec, movies, entries, filter, nextPage ->
+                        screen = Screen.SeeAll(spec, movies, entries, filter, nextPage)
+                    },
                     requireLogin = { screen = Screen.Settings },
                     openNotifications = { screen = Screen.Notifications },
                     openSmartSearch = { screen = Screen.SmartSearch },
@@ -689,7 +712,7 @@ fun App() {
                             null, null, entry.epLabel, entry.season, entry.episode,
                             entry.positionMs))
                     })
-                is Screen.SeeAll -> key(s.spec) { SeeAllScreen(s.spec, s.initial,
+                is Screen.SeeAll -> key(s.spec) { SeeAllScreen(s.spec, s.initial, s.filter, s.nextPage,
                     onBack = { screen = Screen.Home },
                     open = { m ->
                         val entry = s.continueEntries.firstOrNull { it.movie.id == m.id }
@@ -898,60 +921,22 @@ fun LibraryShelfIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun SplashScreen() {
-    // مثل ویدیوی نتفلیکس محمد: صفحه مشکی، حروف قرمز FRAME وسط صفحه با قوس ملایم،
-    // اسپینر دایره‌ای قرمز زیر لوگو هنگام لود و محو شدن در پایان به سمت خانه.
+    // طرح ۱ تأییدشده: قاب سفید کشیده می‌شود، مثلث پخش از چپ وارد می‌شود،
+    // FRAME زیر لوگو ظاهر می‌شود؛ هاله قرمز ملایم پشت لوگو روی مشکی.
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(2000, easing = LinearEasing))
     }
     val p = progress.value
-    val wordAlpha = when {
-        p < 0.10f -> p / 0.10f
-        p > 0.86f -> (1f - (p - 0.86f) / 0.14f).coerceIn(0f, 1f)
-        else -> 1f
-    }
-    val wordScale = 0.94f + 0.08f * FastOutSlowInEasing.transform((p / 0.55f).coerceIn(0f, 1f))
-    val spinnerAlpha = when {
-        p < 0.22f -> 0f
-        p < 0.34f -> (p - 0.22f) / 0.12f
-        p > 0.86f -> wordAlpha
-        else -> 1f
-    }
+    val wordAlpha = ((p - 0.72f) / 0.20f).coerceIn(0f, 1f)
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(340.dp).background(
+            Brush.radialGradient(listOf(Color(0xFF3A0A0E), Color.Transparent))))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = wordScale; scaleY = wordScale; alpha = wordAlpha
-                    },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    // قوس ملایم لوگو: حروف کناری پایین‌تر، حرف وسط بالاتر؛ اندازه همه حروف یکسان
-                    val arcY = listOf(16f, 6f, 0f, 6f, 16f)
-                    val arcRotation = listOf(-2.5f, -1.2f, 0f, 1.2f, 2.5f)
-                    "FRAME".forEachIndexed { i, ch ->
-                        val lp = ((p - i * 0.045f) / 0.34f).coerceIn(0f, 1f)
-                        val eased = FastOutSlowInEasing.transform(lp)
-                        Text(
-                            ch.toString(), color = Red, fontWeight = FontWeight.Black,
-                            fontSize = 66.sp, letterSpacing = 0.sp,
-                            modifier = Modifier.graphicsLayer {
-                                val sc = 0.72f + 0.28f * eased
-                                scaleX = sc
-                                scaleY = sc
-                                alpha = eased
-                                translationY = arcY[i] + (1f - eased) * 18f
-                                rotationZ = arcRotation[i] * eased
-                            })
-                    }
-                }
-            }
-            Spacer(Modifier.height(54.dp))
-            CircularProgressIndicator(
-                modifier = Modifier.size(42.dp).alpha(spinnerAlpha),
-                color = Red,
-                trackColor = Red.copy(alpha = 0.18f),
-                strokeWidth = 4.dp)
+            AnimatedFrameLogo(progress = p, size = 150.dp)
+            Spacer(Modifier.height(26.dp))
+            Text("F R A M E", color = Color.White.copy(alpha = wordAlpha),
+                fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
         }
     }
 }
@@ -969,11 +954,18 @@ fun MovieCard(m: Movie, modifier: Modifier = Modifier.width(132.dp), onClick: ()
 }
 
 @Composable
-fun RowTitle(title: String, onSeeAll: (() -> Unit)? = null) {
+fun RowTitle(title: String, filter: SectionFilter = SectionFilter(),
+             onFilter: (() -> Unit)? = null, onSeeAll: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text(title, color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+            fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.weight(1f))
+        if (onFilter != null) {
+            SectionFilterButton(filter, onFilter)
+            Spacer(Modifier.width(8.dp))
+        }
         if (onSeeAll != null) {
             // روبه‌روی عنوان (سمت چپ در چیدمان راست‌چین)
             Row(Modifier.clickable { onSeeAll() }.padding(vertical = 4.dp, horizontal = 2.dp),
@@ -985,27 +977,33 @@ fun RowTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     }
 }
 
-/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی همه منابع خانه */
+/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و فیلتر واقعی همان بخش */
 @Composable
-fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: (Movie) -> Unit) {
+fun SeeAllScreen(spec: RowSpec, initial: List<Movie>,
+                 initialFilter: SectionFilter = SectionFilter(), initialNextPage: Int = 0,
+                 onBack: () -> Unit, open: (Movie) -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
     fun movieKey(m: Movie) = "${m.isTv}:${m.id}"
     // منبع ادامه صفحه‌بندی از خود ردیف معلوم است: شناسه‌های cc یعنی کاتالوگ
     // بدون فیلترشکن، حتی اگر عنوانش با ردیف TMDB یکی باشد (محبوب‌ترین‌ها).
-    val useCatalog = spec.catalogSort.isNotBlank() &&
-        (initial.any { it.id.startsWith("cc") } || Api.iranMode ||
-            (spec.tmdbPath.isBlank() && spec.ytsSort.isBlank()))
+    val useCatalog = sectionUsesCatalog(spec, initial)
     var movies by remember(spec) { mutableStateOf(initial.distinctBy(::movieKey)) }
-    // صفحه اول کاتالوگ صفر است؛ TMDB/YTS از یک شروع می‌شوند.
-    var page by remember(spec) { mutableStateOf(if (useCatalog) 0 else 1) }
+    var filter by remember(spec) { mutableStateOf(initialFilter) }
+    var showFilter by remember(spec) { mutableStateOf(false) }
+    // صفحه اول کاتالوگ صفر است؛ TMDB/YTS از یک شروع می‌شوند. اگر خانه برای
+    // پر کردن ردیف فیلترشده چند صفحه گرفته باشد، از همان‌جا ادامه می‌دهیم.
+    var page by remember(spec) {
+        mutableStateOf(if (initialNextPage > 0) initialNextPage - 1 else if (useCatalog) 0 else 1)
+    }
     var totalPages by remember(spec) { mutableStateOf(Int.MAX_VALUE) }
     var loadingMore by remember(spec) { mutableStateOf(false) }
     var loadFailed by remember(spec) { mutableStateOf(false) }
     var endReached by remember(spec) { mutableStateOf(false) }
     var lastFetchedKeys by remember(spec) {
         mutableStateOf(initial.map(::movieKey).toSet()) }
-    val paged = useCatalog || spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
+    val paged = sectionIsPaged(spec, useCatalog)
+    val visibleMovies = remember(movies, filter) { filter.apply(movies) }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
@@ -1014,33 +1012,39 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
         loadingMore = true; loadFailed = false
         scope.launch {
             try {
-                val next = page + 1
-                // total صفر یعنی تعداد کل معلوم نیست، نه اینکه همین صفحه آخر است.
-                val (more, total) = withContext(Dispatchers.IO) {
-                    when {
-                        useCatalog -> {
-                            val result = CCloud.catalogRowPage(
-                                spec.catalogType, spec.catalogSort, next, spec.isTv)
-                            // null خطای شبکه است؛ لیست خالی پایان واقعی کاتالوگ.
-                            if (result == null) null to 0 else result to 0
-                        }
-                        spec.tmdbPath.isNotBlank() ->
-                            Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath,
-                                spec.isTv, next, spec.tmdbQuery)
-                        else -> Api.ytsRowPage(spec.ytsSort, next)
+                // با فیلتر فعال، یک صفحه منبع ممکن است فقط چند نتیجه بدهد؛
+                // صفحه‌های بعدی همان بخش پشت سر هم خوانده می‌شوند تا دست‌کم
+                // ۱۸ نتیجه تازه پیدا شود یا منبع تمام شود. بدون فیلتر رفتار
+                // قبلی یک صفحه در هر بار حفظ می‌شود.
+                val targetFreshMatches = if (filter.isActive) 18 else 1
+                val maxPagesThisLoad = if (filter.isActive) 12 else 1
+                var freshMatches = 0
+                var pagesRead = 0
+                while (!endReached && page < totalPages &&
+                    freshMatches < targetFreshMatches && pagesRead < maxPagesThisLoad) {
+                    val next = page + 1
+                    // total صفر یعنی تعداد کل معلوم نیست، نه اینکه همین صفحه آخر است.
+                    val (more, total) = withContext(Dispatchers.IO) {
+                        fetchSectionPage(ctx, spec, useCatalog, next)
                     }
-                }
-                if (more == null) {
-                    loadFailed = true
-                } else if (more.isEmpty()) {
-                    if (useCatalog || (total > 0 && next >= total)) endReached = true
-                    else loadFailed = true
-                    if (total > 0) totalPages = total
-                } else {
+                    pagesRead++
+                    if (more == null) {
+                        loadFailed = true
+                        break
+                    }
+                    if (more.isEmpty()) {
+                        if (useCatalog || (total > 0 && next >= total)) endReached = true
+                        else loadFailed = true
+                        if (total > 0) totalPages = total
+                        break
+                    }
                     val fetchedKeys = more.map(::movieKey).toSet()
                     val seen = movies.map(::movieKey).toHashSet()
                     val fresh = more.filter { seen.add(movieKey(it)) }
-                    if (fresh.isNotEmpty()) movies = movies + fresh
+                    if (fresh.isNotEmpty()) {
+                        movies = movies + fresh
+                        freshMatches += fresh.count { filter.matches(it) }
+                    }
                     // اگر منبع همان صفحه قبلی را تکرار کرد، بی‌نهایت درخواست نده؛
                     // ولی صفحه‌ای که فقط چند تکراری دارد هنوز می‌تواند بعدی داشته باشد.
                     if (fresh.isEmpty() && fetchedKeys == lastFetchedKeys) endReached = true
@@ -1054,17 +1058,32 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             finally { loadingMore = false }
         }
     }
-    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود. تغییر صفحه و
-    // پایان لود هم اثر را دوباره اجرا می‌کند تا صفحه کوتاه/پر از تکراری،
-    // اسکرول بی‌نهایت را همان‌جا متوقف نکند.
-    val nearEnd by remember {
+    // نزدیک انتهای نتیجه‌های فیلترشده که رسیدیم صفحه‌های بعدی همان بخش
+    // خودکار گرفته می‌شوند. اگر فیلتر هیچ نتیجه‌ای در صفحه‌های فعلی ندارد،
+    // جستجو در صفحه‌های بعدی بدون نیاز به اسکرول ادامه پیدا می‌کند.
+    val nearEnd by remember(visibleMovies.size) {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            movies.isNotEmpty() && last >= movies.size - 6
+            visibleMovies.isEmpty() || last >= visibleMovies.size - 6
         }
     }
-    LaunchedEffect(nearEnd, movies.size, page, loadingMore, loadFailed, endReached) {
+    LaunchedEffect(nearEnd, visibleMovies.size, page, loadingMore, loadFailed,
+        endReached, filter) {
         if (nearEnd && !loadingMore && !loadFailed && !endReached) loadNext()
+    }
+
+    if (showFilter) {
+        SectionFilterDialog(
+            sectionTitle = spec.title,
+            current = filter,
+            onDismiss = { showFilter = false },
+            onApply = { applied ->
+                filter = applied
+                loadFailed = false
+                showFilter = false
+                scope.launch { gridState.scrollToItem(0) }
+            },
+        )
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1075,11 +1094,45 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             }
             Text(spec.title, color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            SectionFilterButton(filter) { showFilter = true }
+            Spacer(Modifier.width(8.dp))
         }
-        if (movies.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("چیزی پیدا نشد؛ اینترنت را چک کن و برگرد.", color = Silver, fontFamily = Vazir)
+        ActiveSectionFilterBar(filter) {
+            filter = SectionFilter()
+            loadFailed = false
+            scope.launch { gridState.scrollToItem(0) }
+        }
+        if (visibleMovies.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (loadingMore) {
+                        CircularProgressIndicator(color = Red, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(14.dp))
+                        Text("دارم در صفحه‌های بعدی همین بخش دنبال نتیجه می‌گردم…",
+                            color = Silver, fontFamily = Vazir)
+                    } else if (loadFailed) {
+                        Text("صفحه بعد نیامد؛ اینترنت را چک کن.", color = Silver,
+                            fontFamily = Vazir)
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(onClick = { loadNext() }) {
+                            Text("تلاش دوباره", color = Red, fontFamily = Vazir,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Text(if (filter.isActive)
+                            "با این فیلتر در این بخش چیزی پیدا نشد."
+                        else "چیزی پیدا نشد؛ اینترنت را چک کن و برگرد.",
+                            color = Silver, fontFamily = Vazir)
+                        if (filter.isActive) {
+                            Spacer(Modifier.height(10.dp))
+                            TextButton(onClick = { filter = SectionFilter() }) {
+                                Text("پاک کردن فیلتر", color = Red, fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
             return@Column
         }
@@ -1089,7 +1142,7 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            gridItems(movies, key = { movieKey(it) }) { m ->
+            gridItems(visibleMovies, key = { movieKey(it) }) { m ->
                 MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
             }
             if (paged && !endReached && page < totalPages) item {
@@ -1106,7 +1159,8 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
 
 @Composable
 fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
-               seeAll: (RowSpec, List<Movie>, List<ContinueEntry>) -> Unit, requireLogin: () -> Unit,
+               seeAll: (RowSpec, List<Movie>, List<ContinueEntry>, SectionFilter, Int) -> Unit,
+               requireLogin: () -> Unit,
                openNotifications: () -> Unit, openSmartSearch: () -> Unit,
                resume: (ContinueEntry) -> Unit) {
     val ctx = LocalContext.current
@@ -1127,6 +1181,80 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     val continueList = remember(refresh) { Library.continueList(ctx) }
     var watchlist by remember(refresh) { mutableStateOf(Library.watchlist(ctx)) }
     val heartFavorites = remember(refresh) { Library.heartFavorites(ctx) }
+    // فیلتر هر بخش خانه جدا نگه داشته می‌شود. برای اینکه فیلتر فقط روی
+    // ۲۰ عنوان اول ردیف نماند، صفحه‌های بعدی همان بخش هم خوانده و به
+    // extraSectionMovies اضافه می‌شوند؛ کش اصلی خانه دست نمی‌خورد.
+    val sectionFilters = remember { mutableStateMapOf<String, SectionFilter>() }
+    val extraSectionMovies = remember { mutableStateMapOf<String, List<Movie>>() }
+    val sectionNextPages = remember { mutableStateMapOf<String, Int>() }
+    val exhaustedSections = remember { mutableStateMapOf<String, Boolean>() }
+    val failedSections = remember { mutableStateMapOf<String, Boolean>() }
+    val scanningSections = remember { mutableStateMapOf<String, Boolean>() }
+    val homeScope = rememberCoroutineScope()
+    fun sectionFilter(title: String): SectionFilter = sectionFilters[title] ?: SectionFilter()
+    fun applySectionFilter(title: String, filter: SectionFilter) {
+        if (filter.isActive) sectionFilters[title] = filter else sectionFilters.remove(title)
+        failedSections.remove(title)
+    }
+    fun scanFilteredSection(title: String, spec: RowSpec, initialMovies: List<Movie>) {
+        val filter = sectionFilter(title)
+        if (!filter.isActive || scanningSections[title] == true ||
+            exhaustedSections[title] == true || failedSections[title] == true) return
+        val useCatalog = sectionUsesCatalog(spec, initialMovies)
+        if (!sectionIsPaged(spec, useCatalog)) return
+        fun allMovies(): List<Movie> =
+            (initialMovies + extraSectionMovies[title].orEmpty())
+                .distinctBy { "${it.isTv}:${it.id}" }
+        if (filter.apply(allMovies()).size >= 18) return
+        scanningSections[title] = true
+        homeScope.launch {
+            try {
+                var pagesRead = 0
+                while (pagesRead < 12 && filter.apply(allMovies()).size < 18) {
+                    val next = sectionNextPages[title] ?: if (useCatalog) 1 else 2
+                    val (more, total) = withContext(Dispatchers.IO) {
+                        fetchSectionPage(ctx, spec, useCatalog, next)
+                    }
+                    pagesRead++
+                    if (more == null) {
+                        failedSections[title] = true
+                        break
+                    }
+                    sectionNextPages[title] = next + 1
+                    if (more.isEmpty() || (total > 0 && next >= total)) {
+                        exhaustedSections[title] = true
+                    }
+                    if (more.isEmpty()) break
+                    val known = allMovies().map { "${it.isTv}:${it.id}" }.toHashSet()
+                    val fresh = more.filter { known.add("${it.isTv}:${it.id}") }
+                    if (fresh.isNotEmpty()) {
+                        extraSectionMovies[title] =
+                            extraSectionMovies[title].orEmpty() + fresh
+                    } else if (pagesRead >= 3) {
+                        // منبع چند صفحه پشت سر هم فقط تکراری داد؛ اسکن خانه
+                        // متوقف می‌شود و «مشاهده همه» از همین کرسر ادامه می‌دهد.
+                        break
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { failedSections[title] = true }
+            finally {
+                scanningSections[title] = false
+                // اگر وسط اسکن فیلتر عوض شده باشد، اسکن تازه از همان کرسر ادامه می‌دهد.
+                if (sectionFilter(title) != filter) {
+                    scanFilteredSection(title, spec, initialMovies)
+                }
+            }
+        }
+    }
+    // عوض شدن حالت فیلترشکن یعنی منبع ردیف‌ها عوض شده؛ صفحه‌های اضافه و
+    // کرسرهای حالت قبلی نباید با ردیف تازه قاطی شوند. خود فیلترها می‌مانند.
+    LaunchedEffect(Api.iranMode) {
+        extraSectionMovies.clear()
+        sectionNextPages.clear()
+        exhaustedSections.clear()
+        failedSections.clear()
+    }
     var lastFetchAttempt by remember { mutableStateOf(0L) }
     var lastFetchIranMode by remember { mutableStateOf<Boolean?>(null) }
     // تغییر حالت فیلترشکن روی خانه: فقط وقتی حالت عوض شده تازه‌سازی شود،
@@ -1250,7 +1378,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     }
     // آیتم‌های غیرسینمایی کاتالوگ (آموزش زبان/به‌روزرسانی) حتی از کش قدیمی هم نیایند
     val displayRows = rows.map { (t, movies) -> t to movies.filterNot { CCloud.isJunk(it) } }
-    val hero = displayRows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
+    // بنر بزرگ زیر کپسول، پوستر همان فیلم/سریال دیالوگ امروز است و هر روز
+    // همراه دیالوگ عوض می‌شود؛ چرخه بدون تکرار در HomeQuotes نگه داشته می‌شود.
+    val hero = remember { HomeQuotes.today(ctx).movie }
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
@@ -1258,15 +1388,14 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("FRAME", color = Red, fontWeight = FontWeight.Black, fontSize = 27.sp,
-                    letterSpacing = 1.sp)
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text("خانه", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = openSmartSearch) {
+                FrameLogo(size = 36.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("خانه", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
+                Spacer(Modifier.width(10.dp))
+                HomeQuoteCapsule(open, Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
+                if (Prefs.aiFeaturesActive(ctx)) IconButton(onClick = openSmartSearch) {
                     Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
                 }
                 Box(Modifier.clickable { openNotifications() }) {
@@ -1281,40 +1410,12 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             }
         }
-        if (continueList.isNotEmpty()) item {
-            RowTitle("ادامه تماشا") { seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList) }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp)) {
-                items(continueList) { e ->
-                    Column(Modifier.width(160.dp).clickable { resume(e) }) {
-                        Box {
-                            NetImage(e.movie.backdrop.ifBlank { e.movie.poster },
-                                Modifier.width(160.dp).height(95.dp).clip(RoundedCornerShape(10.dp)))
-                            Icon(Icons.Filled.PlayCircle, null, tint = Color.White,
-                                modifier = Modifier.align(Alignment.Center).size(40.dp))
-                        }
-                        if (e.durationMs > 0) LinearProgressIndicator(
-                            progress = { (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) },
-                            modifier = Modifier.width(160.dp).padding(top = 4.dp), color = Red)
-                        Text(e.movie.title + if (e.epLabel.isNotBlank()) " • ${e.epLabel}" else "",
-                            color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-        if (watchlist.isNotEmpty()) item {
-            RowTitle("لیست تماشای من") { seeAll(RowSpec("لیست تماشای من"), watchlist, emptyList()) }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp)) {
-                items(watchlist) { m -> MovieCard(m) { open(m) } }
-            }
-        }
         if (hero != null) item {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                 .height(500.dp).clip(RoundedCornerShape(18.dp))
                 .clickable { open(hero) }) {
-                NetImage(hero.backdrop.ifBlank { hero.poster }, Modifier.fillMaxSize())
+                NetImage(hero.backdrop.ifBlank { hero.poster }, Modifier.fillMaxSize(),
+                    alignment = Alignment.TopCenter, fallbackUrl = hero.poster)
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
                 Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
@@ -1357,9 +1458,55 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             }
         }
+        if (continueList.isNotEmpty()) item {
+            val filter = sectionFilter("ادامه تماشا")
+            val visibleMovies = continueList.map { it.movie }
+            val visibleEntries = visibleMovies.mapNotNull { movie ->
+                continueList.firstOrNull { it.movie.id == movie.id && it.movie.isTv == movie.isTv }
+            }
+            RowTitle("ادامه تماشا") {
+                seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList, SectionFilter(), 0)
+            }
+            if (visibleEntries.isEmpty()) {
+                Text("با این فیلتر در ادامه تماشا چیزی نیست.", color = Silver, fontFamily = Vazir,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp)) {
+                items(visibleEntries, key = { "${it.movie.isTv}:${it.movie.id}" }) { e ->
+                    Column(Modifier.width(160.dp).clickable { resume(e) }) {
+                        Box {
+                            NetImage(e.movie.backdrop.ifBlank { e.movie.poster },
+                                Modifier.width(160.dp).height(95.dp).clip(RoundedCornerShape(10.dp)))
+                            Icon(Icons.Filled.PlayCircle, null, tint = Color.White,
+                                modifier = Modifier.align(Alignment.Center).size(40.dp))
+                        }
+                        if (e.durationMs > 0) LinearProgressIndicator(
+                            progress = { (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) },
+                            modifier = Modifier.width(160.dp).padding(top = 4.dp), color = Red)
+                        Text(e.movie.title + if (e.epLabel.isNotBlank()) " • ${e.epLabel}" else "",
+                            color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (watchlist.isNotEmpty()) item {
+            val filter = sectionFilter("لیست تماشای من")
+            val visibleMovies = watchlist
+            RowTitle("لیست تماشای من") {
+                seeAll(RowSpec("لیست تماشای من"), watchlist, emptyList(), SectionFilter(), 0)
+            }
+            if (visibleMovies.isEmpty()) {
+                Text("با این فیلتر در لیست تماشا چیزی نیست.", color = Silver, fontFamily = Vazir,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp)) {
+                items(visibleMovies, key = { "${it.isTv}:${it.id}" }) { m -> MovieCard(m) { open(m) } }
+            }
+        }
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
         // جای انیمه (سومین ردیف TMDB) را نمی‌گیرد و حذفش نمی‌کند.
-        item {
+        if (Prefs.aiFeaturesActive(ctx)) item {
             AiRecommendationsRow(open, heartFavorites, watchlist, continueList)
         }
         // چیدمان ثابت ردیف‌ها؛ انیمه همیشه هست و اگر خالی باشد
@@ -1367,6 +1514,17 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         items(displayRows.distinctBy { it.first }.filter { (t, movies) ->
             movies.isNotEmpty() || t == ANIME_ROW_TITLE
         }, key = { it.first }) { (title, movies) ->
+            val spec = HOME_ROW_SPECS[title] ?: RowSpec(title)
+            val filter = sectionFilter(title)
+            val sourceMovies = (movies + extraSectionMovies[title].orEmpty())
+                .filterNot { CCloud.isJunk(it) }
+                .distinctBy { "${it.isTv}:${it.id}" }
+            val visibleMovies = sourceMovies
+            LaunchedEffect(title, filter, movies) {
+                if (filter.isActive && movies.isNotEmpty()) {
+                    scanFilteredSection(title, spec, movies)
+                }
+            }
             if (title == ANIME_ROW_TITLE && movies.isEmpty()) {
                 RowTitle(title)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
@@ -1388,11 +1546,46 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 }
             } else {
                 RowTitle(title) {
-                    seeAll(HOME_ROW_SPECS[title] ?: RowSpec(title), movies, emptyList())
+                    seeAll(spec, sourceMovies, emptyList(), SectionFilter(),
+                        sectionNextPages[title] ?: 0)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
+                if (visibleMovies.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(10.dp)).background(Card)
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                        contentAlignment = Alignment.Center) {
+                        when {
+                            scanningSections[title] == true -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(color = Red,
+                                    modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Text("دارم در صفحه‌های بعدی همین بخش می‌گردم…",
+                                    color = Color.White, fontFamily = Vazir,
+                                    fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+                            failedSections[title] == true -> Text(
+                                "صفحه‌های بعدی نیامد؛ برای تلاش دوباره بزن",
+                                color = Red, fontFamily = Vazir, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    failedSections.remove(title)
+                                    scanFilteredSection(title, spec, movies)
+                                }.padding(6.dp))
+                            else -> Text("با این فیلتر در این بخش چیزی پیدا نشد.",
+                                color = Silver, fontFamily = Vazir)
+                        }
+                    }
+                } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp)) {
-                    items(movies) { m -> MovieCard(m) { open(m) } }
+                    items(visibleMovies, key = { "${it.isTv}:${it.id}" }) { m ->
+                        MovieCard(m) { open(m) }
+                    }
+                    if (filter.isActive && scanningSections[title] == true) item {
+                        Box(Modifier.width(72.dp).aspectRatio(2f / 3f),
+                            contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Red, modifier = Modifier.size(26.dp))
+                        }
+                    }
                 }
             }
         }
@@ -1583,7 +1776,15 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
             val out = mutableListOf<Movie>()
             // اول TMDB (مرتب‌شده با ربط و محبوبیت)، بعد کاتالوگ فارسی و YTS که در TMDB نیستند
             for (m in tmdb + catalog + yts) if (seen.add(keyOf(m))) out += m
-            out
+            // پیش‌بینی جلوتر: عنوان‌هایی که با متن تایپ‌شده شروع می‌شوند اول می‌آیند
+            val needle = query.lowercase()
+            out.sortedWith(compareByDescending<Movie> { m ->
+                listOf(m.title, m.originalTitle, m.englishTitle).any {
+                    it.lowercase().startsWith(needle) }
+            }.thenByDescending { m ->
+                listOf(m.title, m.originalTitle, m.englishTitle).any {
+                    it.lowercase().contains(needle) }
+            }.thenByDescending { it.popularity })
         }
     }
     fun applyAdvanced() {
@@ -1696,6 +1897,14 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
             searchText(spoken)
         }
     }
+    // جست‌وجوی پیش‌بینی: از سه حرف به بعد، هنگام تایپ نتایج جلوتر می‌آیند
+    LaunchedEffect(q) {
+        val query = q.trim()
+        if (query.length >= 3) {
+            delay(350)
+            if (q.trim() == query) searchText(query)
+        }
+    }
     val rememberedSearchState = rememberLazyListState()
     val listState = FrameCache.searchListState ?: rememberedSearchState.also { FrameCache.searchListState = it }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState,
@@ -1747,6 +1956,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 Text("جستجوی پیشرفته", color = Color.Black, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
+            if (Prefs.aiFeaturesActive(ctx)) {
             Spacer(Modifier.height(10.dp))
             Button(onClick = openSmartSearch,
                 Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(50),
@@ -1756,6 +1966,7 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text("جستجوی هوشمند با هوش مصنوعی", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
             }
             if (advanced) {
                 Spacer(Modifier.height(8.dp))

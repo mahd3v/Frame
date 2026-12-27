@@ -476,6 +476,9 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     }
 
     if (!aiOn) return
+    val visiblePicks = picks.map { it.item }.mapNotNull { movie ->
+        picks.firstOrNull { it.item.id == movie.id && it.item.isTv == movie.isTv }
+    }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.AutoAwesome, null, tint = Red, modifier = Modifier.size(20.dp))
@@ -490,8 +493,8 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
                 else -> "پیشنهادها نیامد؛ اینترنت را بررسی کن و دوباره تلاش کن"
             }, color = Silver, fontFamily = Vazir, fontSize = 11.sp)
         }
+        Spacer(Modifier.weight(1f))
         if (!loading && picks.isEmpty() && !taste.isEmpty) {
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = { reloadTick++ }) {
                 Text("تلاش دوباره", color = Red, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -499,9 +502,14 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
         }
     }
     if (picks.isEmpty()) return
+    if (visiblePicks.isEmpty()) {
+        Text("پیشنهادی نیست.", color = Silver,
+            fontFamily = Vazir, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        return
+    }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(horizontal = 16.dp)) {
-        items(picks, key = { "${it.item.isTv}:${it.item.id}" }) { pick ->
+        items(visiblePicks, key = { "${it.item.isTv}:${it.item.id}" }) { pick ->
             Column(Modifier.width(132.dp).clickable { open(pick.item) }) {
                 NetImage(pick.item.poster,
                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))

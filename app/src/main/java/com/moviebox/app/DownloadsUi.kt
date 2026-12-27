@@ -561,8 +561,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     Text("کتابخانه", color = Color.White, fontFamily = Vazir,
                         fontWeight = FontWeight.Bold, fontSize = 30.sp)
                 }
-                Text("FRAME", color = Red, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                FrameLogo(size = 34.dp)
             }
             Spacer(Modifier.height(14.dp))
             Row(

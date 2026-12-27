@@ -73,6 +73,23 @@ object Prefs {
     // ---------- آنبوردینگ و سلیقه هوش مصنوعی ----------
     fun onboardingDone(c: Context) = get(c, "onboarding_done") == "1"
     fun aiEnabled(c: Context) = get(c, "ai_enabled") == "1"
+    // بخش‌های هوش مصنوعی (جست‌وجوی هوشمند + پیشنهادها) پیش‌فرض برداشته شده‌اند؛
+    // فقط با کلید تنظیمات و بعد از یک بار باز و بسته شدن برنامه فعال می‌شوند.
+    @Volatile private var aiVpnActiveCache: Boolean? = null
+    fun aiVpnPending(c: Context) = get(c, "ai_vpn_enabled") == "1"
+    fun setAiVpnPending(c: Context, enabled: Boolean) {
+        runCatching {
+            c.getSharedPreferences("moviebox", 0).edit()
+                .putString("ai_vpn_enabled", if (enabled) "1" else "0").commit()
+        }
+    }
+    /** وضعیت فعال در همین اجرای برنامه؛ تغییر کلید تا اجرای بعدی اعمال نمی‌شود. */
+    fun aiFeaturesActive(c: Context): Boolean {
+        aiVpnActiveCache?.let { return it }
+        val v = aiVpnPending(c)
+        aiVpnActiveCache = v
+        return v
+    }
     private fun csv(c: Context, k: String) =
         get(c, k).split(",").map { it.trim() }.filter { it.isNotBlank() }
     fun taste(c: Context) = TasteProfile(
@@ -86,6 +103,7 @@ object Prefs {
      * روشن است، هر بار تکرار نمی‌شود و ویرایش از تنظیمات انجام می‌شود.
      */
     fun shouldShowTasteQuestionnaire(c: Context): Boolean {
+        if (!aiFeaturesActive(c)) return false
         if (aiEnabled(c) && !taste(c).isEmpty) return false
         if (get(c, "taste_questionnaire_v2_done") == "1") return false
         return true
