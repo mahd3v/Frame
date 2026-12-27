@@ -108,8 +108,7 @@ private fun BoxFeatureHeader(title: String, subtitle: String,
                 fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text("FRAME", color = Red, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            FrameLogo(size = 34.dp)
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(8.dp))
                 Row(

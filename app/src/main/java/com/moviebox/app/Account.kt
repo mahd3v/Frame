@@ -951,11 +951,7 @@ fun MyFrameScreen(updateMsg: String?, checkUpdate: () -> Unit) {
             Text("تنظیمات", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 25.sp)
             Spacer(Modifier.weight(1f))
-            Text("فریم", color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 19.sp)
-            Spacer(Modifier.width(7.dp))
-            Text("F", color = Red, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 27.sp)
+            FrameLogo(size = 34.dp)
         }
         Spacer(Modifier.height(18.dp))
 

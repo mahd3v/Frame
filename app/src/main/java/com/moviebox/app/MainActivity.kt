@@ -905,7 +905,7 @@ fun LibraryShelfIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun SplashScreen() {
-    // مثل ویدیوی نتفلیکس محمد: صفحه مشکی، حروف قرمز FRAME وسط صفحه با قوس ملایم،
+    // صفحه مشکی با لوگوی جدید فریم (بدون پس‌زمینه مشکی) وسط صفحه،
     // اسپینر دایره‌ای قرمز زیر لوگو هنگام لود و محو شدن در پایان به سمت خانه.
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
@@ -926,33 +926,11 @@ fun SplashScreen() {
     }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = wordScale; scaleY = wordScale; alpha = wordAlpha
-                    },
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    // قوس ملایم لوگو: حروف کناری پایین‌تر، حرف وسط بالاتر؛ اندازه همه حروف یکسان
-                    val arcY = listOf(16f, 6f, 0f, 6f, 16f)
-                    val arcRotation = listOf(-2.5f, -1.2f, 0f, 1.2f, 2.5f)
-                    "FRAME".forEachIndexed { i, ch ->
-                        val lp = ((p - i * 0.045f) / 0.34f).coerceIn(0f, 1f)
-                        val eased = FastOutSlowInEasing.transform(lp)
-                        Text(
-                            ch.toString(), color = Red, fontWeight = FontWeight.Black,
-                            fontSize = 66.sp, letterSpacing = 0.sp,
-                            modifier = Modifier.graphicsLayer {
-                                val sc = 0.72f + 0.28f * eased
-                                scaleX = sc
-                                scaleY = sc
-                                alpha = eased
-                                translationY = arcY[i] + (1f - eased) * 18f
-                                rotationZ = arcRotation[i] * eased
-                            })
-                    }
-                }
-            }
+            FrameLogo(
+                modifier = Modifier.graphicsLayer {
+                    scaleX = wordScale; scaleY = wordScale; alpha = wordAlpha
+                },
+                size = 150.dp)
             Spacer(Modifier.height(54.dp))
             CircularProgressIndicator(
                 modifier = Modifier.size(42.dp).alpha(spinnerAlpha),
@@ -1408,8 +1386,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("FRAME", color = Red, fontWeight = FontWeight.Black, fontSize = 27.sp,
-                    letterSpacing = 1.sp)
+                FrameLogo(size = 40.dp)
                 Spacer(Modifier.width(8.dp))
                 Column {
                     Text("خانه", color = Color.White, fontFamily = Vazir,
