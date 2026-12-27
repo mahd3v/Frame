@@ -192,20 +192,35 @@ data class PlayReq(
 
 /** مشخصات ردیف خانه برای صفحه «مشاهده همه»؛ خالی بودن هر دو مسیر یعنی ردیف محلی (ادامه تماشا/علاقه‌مندی) */
 data class RowSpec(val title: String, val tmdbPath: String = "", val isTv: Boolean = false,
-                   val ytsSort: String = "", val tmdbQuery: String = "")
+                   val ytsSort: String = "", val tmdbQuery: String = "",
+                   val catalogType: String = "", val catalogSort: String = "")
 
 val HOME_ROW_SPECS = mapOf(
     "ترند فیلم هفته" to RowSpec("ترند فیلم هفته", "trending/movie/week"),
     "ترند سریال هفته" to RowSpec("ترند سریال هفته", "trending/tv/week", isTv = true),
     ANIME_ROW_TITLE to RowSpec(ANIME_ROW_TITLE, "discover/tv", isTv = true, tmdbQuery = ANIME_QUERY),
-    "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular"),
-    "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true),
+    // عنوان محبوب‌ترین در هر دو حالت خانه هست؛ مشخصات کاتالوگ هم کنار TMDB
+    // می‌ماند تا صفحه‌بندی دقیقاً از همان منبعی ادامه پیدا کند که ردیف آمده.
+    "محبوب‌ترین فیلم‌ها" to RowSpec("محبوب‌ترین فیلم‌ها", "movie/popular",
+        catalogType = "movie", catalogSort = "imdb"),
+    "محبوب‌ترین سریال‌ها" to RowSpec("محبوب‌ترین سریال‌ها", "tv/popular", isTv = true,
+        catalogType = "serie", catalogSort = "imdb"),
     "بهترین امتیاز فیلم‌ها" to RowSpec("بهترین امتیاز فیلم‌ها", "movie/top_rated"),
     "بهترین امتیاز سریال‌ها" to RowSpec("بهترین امتیاز سریال‌ها", "tv/top_rated", isTv = true),
     "پردانلودترین‌ها" to RowSpec("پردانلودترین‌ها", ytsSort = "download_count"),
     "بهترین امتیازها" to RowSpec("بهترین امتیازها", ytsSort = "rating"),
     "محبوب‌ترین‌ها" to RowSpec("محبوب‌ترین‌ها", ytsSort = "like_count"),
     "تازه‌ترین‌ها" to RowSpec("تازه‌ترین‌ها", ytsSort = "date_added"),
+    // ردیف‌های خانه بدون فیلترشکن؛ قبلاً مشخصات صفحه‌بندی نداشتند و
+    // «مشاهده همه» فقط همان صفحه اول را نشان می‌داد.
+    "جدیدترین فیلم‌ها" to RowSpec("جدیدترین فیلم‌ها",
+        catalogType = "movie", catalogSort = "created"),
+    "جدیدترین سریال‌ها" to RowSpec("جدیدترین سریال‌ها", isTv = true,
+        catalogType = "serie", catalogSort = "created"),
+    "تازه‌ترین فیلم‌ها" to RowSpec("تازه‌ترین فیلم‌ها",
+        catalogType = "movie", catalogSort = "year"),
+    "تازه‌ترین سریال‌ها" to RowSpec("تازه‌ترین سریال‌ها", isTv = true,
+        catalogType = "serie", catalogSort = "year"),
 )
 
 sealed class Screen {
@@ -970,50 +985,87 @@ fun RowTitle(title: String, onSeeAll: (() -> Unit)? = null) {
     }
 }
 
-/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی TMDB/YTS */
+/** صفحه «مشاهده همه»: شبکه کامل ردیف با اسکرول بی‌نهایت و صفحه‌بندی همه منابع خانه */
 @Composable
 fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: (Movie) -> Unit) {
     val ctx = LocalContext.current
     BackHandler { onBack() }
-    var movies by remember(spec) { mutableStateOf(initial.distinctBy { it.id }) }
-    var page by remember(spec) { mutableStateOf(1) }
+    fun movieKey(m: Movie) = "${m.isTv}:${m.id}"
+    // منبع ادامه صفحه‌بندی از خود ردیف معلوم است: شناسه‌های cc یعنی کاتالوگ
+    // بدون فیلترشکن، حتی اگر عنوانش با ردیف TMDB یکی باشد (محبوب‌ترین‌ها).
+    val useCatalog = spec.catalogSort.isNotBlank() &&
+        (initial.any { it.id.startsWith("cc") } || Api.iranMode ||
+            (spec.tmdbPath.isBlank() && spec.ytsSort.isBlank()))
+    var movies by remember(spec) { mutableStateOf(initial.distinctBy(::movieKey)) }
+    // صفحه اول کاتالوگ صفر است؛ TMDB/YTS از یک شروع می‌شوند.
+    var page by remember(spec) { mutableStateOf(if (useCatalog) 0 else 1) }
     var totalPages by remember(spec) { mutableStateOf(Int.MAX_VALUE) }
     var loadingMore by remember(spec) { mutableStateOf(false) }
     var loadFailed by remember(spec) { mutableStateOf(false) }
-    val paged = spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
+    var endReached by remember(spec) { mutableStateOf(false) }
+    var lastFetchedKeys by remember(spec) {
+        mutableStateOf(initial.map(::movieKey).toSet()) }
+    val paged = useCatalog || spec.tmdbPath.isNotBlank() || spec.ytsSort.isNotBlank()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
     fun loadNext() {
-        if (!paged || loadingMore || page >= totalPages) return
+        if (!paged || loadingMore || endReached || page >= totalPages) return
         loadingMore = true; loadFailed = false
         scope.launch {
             try {
                 val next = page + 1
+                // total صفر یعنی تعداد کل معلوم نیست، نه اینکه همین صفحه آخر است.
                 val (more, total) = withContext(Dispatchers.IO) {
-                    if (spec.tmdbPath.isNotBlank())
-                        Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath, spec.isTv, next, spec.tmdbQuery)
-                    else Api.ytsRowPage(spec.ytsSort, next)
+                    when {
+                        useCatalog -> {
+                            val result = CCloud.catalogRowPage(
+                                spec.catalogType, spec.catalogSort, next, spec.isTv)
+                            // null خطای شبکه است؛ لیست خالی پایان واقعی کاتالوگ.
+                            if (result == null) null to 0 else result to 0
+                        }
+                        spec.tmdbPath.isNotBlank() ->
+                            Api.tmdbRowPage(Prefs.tmdbKey(ctx), spec.tmdbPath,
+                                spec.isTv, next, spec.tmdbQuery)
+                        else -> Api.ytsRowPage(spec.ytsSort, next)
+                    }
                 }
-                if (more.isEmpty()) { loadFailed = true; if (total > 0) totalPages = total }
-                else {
-                    val seen = movies.map { it.id }.toHashSet()
-                    movies = movies + more.filter { it.id !in seen }
-                    page = next; totalPages = if (total > 0) total else next
+                if (more == null) {
+                    loadFailed = true
+                } else if (more.isEmpty()) {
+                    if (useCatalog || (total > 0 && next >= total)) endReached = true
+                    else loadFailed = true
+                    if (total > 0) totalPages = total
+                } else {
+                    val fetchedKeys = more.map(::movieKey).toSet()
+                    val seen = movies.map(::movieKey).toHashSet()
+                    val fresh = more.filter { seen.add(movieKey(it)) }
+                    if (fresh.isNotEmpty()) movies = movies + fresh
+                    // اگر منبع همان صفحه قبلی را تکرار کرد، بی‌نهایت درخواست نده؛
+                    // ولی صفحه‌ای که فقط چند تکراری دارد هنوز می‌تواند بعدی داشته باشد.
+                    if (fresh.isEmpty() && fetchedKeys == lastFetchedKeys) endReached = true
+                    lastFetchedKeys = fetchedKeys
+                    page = next
+                    if (total > 0) totalPages = total
+                    if (page >= totalPages) endReached = true
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { loadFailed = true }
             finally { loadingMore = false }
         }
     }
-    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود
+    // نزدیک انتهای شبکه که رسیدیم صفحه بعد خودکار گرفته می‌شود. تغییر صفحه و
+    // پایان لود هم اثر را دوباره اجرا می‌کند تا صفحه کوتاه/پر از تکراری،
+    // اسکرول بی‌نهایت را همان‌جا متوقف نکند.
     val nearEnd by remember {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             movies.isNotEmpty() && last >= movies.size - 6
         }
     }
-    LaunchedEffect(nearEnd, movies.size) { if (nearEnd) loadNext() }
+    LaunchedEffect(nearEnd, movies.size, page, loadingMore, loadFailed, endReached) {
+        if (nearEnd && !loadingMore && !loadFailed && !endReached) loadNext()
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
@@ -1037,10 +1089,10 @@ fun SeeAllScreen(spec: RowSpec, initial: List<Movie>, onBack: () -> Unit, open: 
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            gridItems(movies, key = { it.id }) { m ->
+            gridItems(movies, key = { movieKey(it) }) { m ->
                 MovieCard(m, Modifier.fillMaxWidth()) { open(m) }
             }
-            if (paged && page < totalPages) item {
+            if (paged && !endReached && page < totalPages) item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     if (loadingMore) CircularProgressIndicator(color = Red, modifier = Modifier.size(28.dp))
                     else if (loadFailed) Text("صفحه بعد نیامد؛ برای تلاش دوباره بزن",
@@ -1596,9 +1648,12 @@ fun SearchScreen(open: (Movie) -> Unit, openSmartSearch: () -> Unit) {
                 }
                 // جستجوی تازه/پاک‌کردن وسط راه: نتیجه قدیمی نباید برگردد
                 if (gen != runGen) return@launch
-                val seen = results.map { "${it.isTv}:${it.id}" }.toMutableSet()
-                results = results + page.movies.filter { seen.add("${it.isTv}:${it.id}") }
-                advPage = next; advTotalPages = page.totalPages
+                if (page.movies.isNotEmpty()) {
+                    val seen = results.map { "${it.isTv}:${it.id}" }.toMutableSet()
+                    results = results + page.movies.filter { seen.add("${it.isTv}:${it.id}") }
+                    advPage = next
+                    if (page.totalPages > 0) advTotalPages = page.totalPages
+                }
                 rememberSearch()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { /* دکمه نمایش بیشتر برای تلاش دوباره می‌ماند */ }

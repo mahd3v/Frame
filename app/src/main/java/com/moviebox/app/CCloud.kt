@@ -546,13 +546,28 @@ object CCloud {
         )
     }
 
-    private fun catalogList(path: String, isTvHint: Boolean): List<Movie> {
-        val body = get(path) ?: return emptyList()
-        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return emptyList()
+    private fun catalogList(path: String, isTvHint: Boolean): List<Movie> =
+        catalogListResult(path, isTvHint) ?: emptyList()
+
+    /** null یعنی درخواست/پاسخ خراب است؛ لیست خالی یعنی صفحه واقعاً تمام شده. */
+    private fun catalogListResult(path: String, isTvHint: Boolean): List<Movie>? {
+        val body = get(path) ?: return null
+        val arr = runCatching { JSONArray(body) }.getOrNull() ?: return null
         val seen = mutableSetOf<String>()
         return (0 until arr.length())
             .mapNotNull { i -> arr.optJSONObject(i)?.let { parseItem(it, isTvHint) } }
             .filter { seen.add(it.id + it.isTv) }
+    }
+
+    /**
+     * یک صفحه از ردیف کاتالوگ منبع دوم برای «مشاهده همه».
+     * شماره صفحه این منبع از صفر شروع می‌شود؛ صفحه خانه صفر است و بعدی‌ها
+     * ۱، ۲، ... تا عنوان‌های قدیمی‌تر هم پشت سر هم بیایند.
+     */
+    fun catalogRowPage(type: String, sort: String, page: Int, isTv: Boolean): List<Movie>? {
+        if (type !in setOf("movie", "serie") || sort !in setOf("created", "imdb", "year")) return null
+        return catalogListResult(
+            "/api/$type/by/filtres/0/$sort/${page.coerceAtLeast(0)}/$KEY", isTv)
     }
 
     /** ردیف‌های خانه از کاتالوگ منبع دوم؛ فقط پشتیبان وقتی کاتالوگ خودمان نیامد. */
