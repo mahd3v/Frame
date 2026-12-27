@@ -403,6 +403,8 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     val aiOn = Prefs.aiEnabled(ctx)
     val taste = Prefs.taste(ctx)
     var picks by remember { mutableStateOf<List<SmartPick<Movie>>>(emptyList()) }
+    var sectionFilter by remember { mutableStateOf(SectionFilter()) }
+    var showSectionFilter by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var reloadTick by remember { mutableIntStateOf(0) }
     val seedKey = (favorites.map { it.id } + watchlist.map { it.id } +
@@ -476,6 +478,20 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
     }
 
     if (!aiOn) return
+    if (showSectionFilter) {
+        SectionFilterDialog(
+            sectionTitle = "پیشنهاد هوش مصنوعی برای تو",
+            current = sectionFilter,
+            onDismiss = { showSectionFilter = false },
+            onApply = { applied ->
+                sectionFilter = applied
+                showSectionFilter = false
+            },
+        )
+    }
+    val visiblePicks = sectionFilter.apply(picks.map { it.item }).mapNotNull { movie ->
+        picks.firstOrNull { it.item.id == movie.id && it.item.isTv == movie.isTv }
+    }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.AutoAwesome, null, tint = Red, modifier = Modifier.size(20.dp))
@@ -490,18 +506,25 @@ fun AiRecommendationsRow(open: (Movie) -> Unit, favorites: List<Movie>,
                 else -> "پیشنهادها نیامد؛ اینترنت را بررسی کن و دوباره تلاش کن"
             }, color = Silver, fontFamily = Vazir, fontSize = 11.sp)
         }
+        Spacer(Modifier.weight(1f))
+        SectionFilterButton(sectionFilter) { showSectionFilter = true }
         if (!loading && picks.isEmpty() && !taste.isEmpty) {
-            Spacer(Modifier.weight(1f))
             TextButton(onClick = { reloadTick++ }) {
                 Text("تلاش دوباره", color = Red, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
     }
+    ActiveSectionFilterBar(sectionFilter) { sectionFilter = SectionFilter() }
     if (picks.isEmpty()) return
+    if (visiblePicks.isEmpty()) {
+        Text("با این فیلتر در پیشنهادهای هوش مصنوعی چیزی نیست.", color = Silver,
+            fontFamily = Vazir, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        return
+    }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(horizontal = 16.dp)) {
-        items(picks, key = { "${it.item.isTv}:${it.item.id}" }) { pick ->
+        items(visiblePicks, key = { "${it.item.isTv}:${it.item.id}" }) { pick ->
             Column(Modifier.width(132.dp).clickable { open(pick.item) }) {
                 NetImage(pick.item.poster,
                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)))
