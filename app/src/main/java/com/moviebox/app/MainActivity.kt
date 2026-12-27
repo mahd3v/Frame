@@ -1212,7 +1212,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     val exhaustedSections = remember { mutableStateMapOf<String, Boolean>() }
     val failedSections = remember { mutableStateMapOf<String, Boolean>() }
     val scanningSections = remember { mutableStateMapOf<String, Boolean>() }
-    var filterTarget by remember { mutableStateOf<String?>(null) }
     val homeScope = rememberCoroutineScope()
     fun sectionFilter(title: String): SectionFilter = sectionFilters[title] ?: SectionFilter()
     fun applySectionFilter(title: String, filter: SectionFilter) {
@@ -1405,17 +1404,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
-    filterTarget?.let { title ->
-        SectionFilterDialog(
-            sectionTitle = title,
-            current = sectionFilter(title),
-            onDismiss = { filterTarget = null },
-            onApply = { applied ->
-                applySectionFilter(title, applied)
-                filterTarget = null
-            },
-        )
-    }
     LazyColumn(Modifier.fillMaxSize(), state = listState) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1445,14 +1433,13 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         if (continueList.isNotEmpty()) item {
             val filter = sectionFilter("ادامه تماشا")
-            val visibleMovies = filter.apply(continueList.map { it.movie })
+            val visibleMovies = continueList.map { it.movie }
             val visibleEntries = visibleMovies.mapNotNull { movie ->
                 continueList.firstOrNull { it.movie.id == movie.id && it.movie.isTv == movie.isTv }
             }
-            RowTitle("ادامه تماشا", filter, onFilter = { filterTarget = "ادامه تماشا" }) {
-                seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList, filter, 0)
+            RowTitle("ادامه تماشا") {
+                seeAll(RowSpec("ادامه تماشا"), continueList.map { it.movie }, continueList, SectionFilter(), 0)
             }
-            ActiveSectionFilterBar(filter) { applySectionFilter("ادامه تماشا", SectionFilter()) }
             if (visibleEntries.isEmpty()) {
                 Text("با این فیلتر در ادامه تماشا چیزی نیست.", color = Silver, fontFamily = Vazir,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
@@ -1478,11 +1465,10 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         if (watchlist.isNotEmpty()) item {
             val filter = sectionFilter("لیست تماشای من")
-            val visibleMovies = filter.apply(watchlist)
-            RowTitle("لیست تماشای من", filter, onFilter = { filterTarget = "لیست تماشای من" }) {
-                seeAll(RowSpec("لیست تماشای من"), watchlist, emptyList(), filter, 0)
+            val visibleMovies = watchlist
+            RowTitle("لیست تماشای من") {
+                seeAll(RowSpec("لیست تماشای من"), watchlist, emptyList(), SectionFilter(), 0)
             }
-            ActiveSectionFilterBar(filter) { applySectionFilter("لیست تماشای من", SectionFilter()) }
             if (visibleMovies.isEmpty()) {
                 Text("با این فیلتر در لیست تماشا چیزی نیست.", color = Silver, fontFamily = Vazir,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
@@ -1553,15 +1539,14 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             val sourceMovies = (movies + extraSectionMovies[title].orEmpty())
                 .filterNot { CCloud.isJunk(it) }
                 .distinctBy { "${it.isTv}:${it.id}" }
-            val visibleMovies = filter.apply(sourceMovies)
+            val visibleMovies = sourceMovies
             LaunchedEffect(title, filter, movies) {
                 if (filter.isActive && movies.isNotEmpty()) {
                     scanFilteredSection(title, spec, movies)
                 }
             }
             if (title == ANIME_ROW_TITLE && movies.isEmpty()) {
-                RowTitle(title, filter, onFilter = { filterTarget = title })
-                ActiveSectionFilterBar(filter) { applySectionFilter(title, SectionFilter()) }
+                RowTitle(title)
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(10.dp)).background(Card)
                     .clickable(enabled = !reloading) { reloadTick++ }
@@ -1580,11 +1565,10 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                     }
                 }
             } else {
-                RowTitle(title, filter, onFilter = { filterTarget = title }) {
-                    seeAll(spec, sourceMovies, emptyList(), filter,
+                RowTitle(title) {
+                    seeAll(spec, sourceMovies, emptyList(), SectionFilter(),
                         sectionNextPages[title] ?: 0)
                 }
-                ActiveSectionFilterBar(filter) { applySectionFilter(title, SectionFilter()) }
                 if (visibleMovies.isEmpty()) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                         .clip(RoundedCornerShape(10.dp)).background(Card)
