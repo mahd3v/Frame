@@ -2167,19 +2167,25 @@ fun StorySection(movie: Movie) {
  *  مثل طرح مرجع؛ رأی همان سیستم شمرده‌شده موجود است (هر دستگاه یک رأی). */
 @Composable
 fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
-                         voteBusy: Boolean, onVote: () -> Unit) {
-    // کادر بازیگران برای همه عنوان‌ها می‌آید؛ اگر هیچ اسمی در هیچ منبعی
-    // نبود، دایره‌های خالی با حرف اول عنوان می‌مانند و اسم جعلی ساخته نمی‌شود.
+                         voteBusy: Boolean, castLoading: Boolean = false,
+                         onVote: () -> Unit) {
+    // کادر بازیگران برای همه عنوان‌ها می‌آید؛ تا وقتی اسم واقعی پیدا نشده
+    // دایره تکراری با حرف اول عنوان ساخته نمی‌شود و اسم جعلی هم نمی‌آید.
     run {
         Column(Modifier.padding(top = 20.dp)) {
             Text("بازیگران", color = Color.White, fontFamily = Vazir,
                 fontWeight = FontWeight.Bold, fontSize = 19.sp,
                 modifier = Modifier.padding(horizontal = 16.dp))
             Spacer(Modifier.height(12.dp))
-            androidx.compose.foundation.lazy.LazyRow(
+            if (movie.cast.isEmpty()) {
+                Text(if (castLoading) "در حال پیدا کردن بازیگران…"
+                    else "بازیگران این عنوان پیدا نشد",
+                    color = Silver, fontFamily = Vazir, fontSize = 14.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp))
+            } else androidx.compose.foundation.lazy.LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(maxOf(movie.cast.size, 4)) { i ->
+                items(movie.cast.size) { i ->
                     val member = movie.cast.getOrNull(i)
                     val name = member?.name ?: ""
                     Column(Modifier.width(76.dp),
@@ -2209,14 +2215,13 @@ fun CastAndRatingSection(movie: Movie, voteCount: Int?, myVote: Boolean,
                                     name.trim().take(1),
                                     alignment = BiasAlignment(0f, -0.65f))
                             else
-                                Text(name.trim().take(1)
-                                    .ifBlank { movie.title.trim().take(1) },
+                                Text(name.trim().take(1),
                                     color = Color.White,
                                     fontFamily = Vazir, fontWeight = FontWeight.Bold,
                                     fontSize = 24.sp)
                         }
                         Spacer(Modifier.height(6.dp))
-                        Text(name.ifBlank { "—" }, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
+                        Text(name, color = Silver, fontFamily = Vazir, fontSize = 12.sp,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             lineHeight = 17.sp)
@@ -2556,25 +2561,41 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
     var voteCount by remember { mutableStateOf<Int?>(null) }
     var myVote by remember { mutableStateOf(false) }
     var voteBusy by remember { mutableStateOf(false) }
-    // کش داخلی بازیگران: اگر شبکه/کاتالوگ دوم بازیگر نداد، از داخل اپ بیاید
-    var bundledCast by remember { mutableStateOf<List<CastMember>>(emptyList()) }
-    LaunchedEffect(movie0.id) {
-        bundledCast = withContext(Dispatchers.IO) {
-            runCatching { CastCache.lookup(ctx, movie) }.getOrDefault(emptyList())
-                .ifEmpty { CCloud.castFor(movie) }
+    // بازیگران از چند مسیر واقعی کامل می‌شوند: کش داخلی عکس‌دار، دامنه
+    // فریم با تطبیق دقیق عنوان، و نام‌های توضیح کاتالوگ. کش جزئیات قدیمی
+    // بدون بازیگر دیگر جلوی این تلاش را نمی‌گیرد.
+    var resolvedCast by remember { mutableStateOf<List<CastMember>?>(null) }
+    val castLookupKey = listOf(movie0.id, movie.title, movie.originalTitle,
+        movie.englishTitle, movie.year.toString(), movie.isTv.toString(),
+        movie.imdb).joinToString("|")
+    LaunchedEffect(castLookupKey) {
+        if (movie.cast.any { it.photo.isNotBlank() }) {
+            resolvedCast = movie.cast
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(movie.englishTitle) {
-        if (bundledCast.isEmpty() && movie.englishTitle.isNotBlank()) {
-            bundledCast = withContext(Dispatchers.IO) {
-                runCatching { CastCache.lookup(ctx, movie) }.getOrDefault(emptyList())
-                    .ifEmpty { CCloud.castFor(movie) }
+        resolvedCast = null
+        val lookupMovie = movie
+        resolvedCast = withContext(Dispatchers.IO) {
+            val bundled = runCatching { CastCache.lookup(ctx, lookupMovie) }
+                .getOrDefault(emptyList())
+            if (bundled.any { it.photo.isNotBlank() }) return@withContext bundled
+            val viaFrame = runCatching {
+                Api.castViaFrame(Prefs.tmdbKey(ctx), lookupMovie)
+            }.getOrDefault(emptyList())
+            if (viaFrame.isNotEmpty()) return@withContext viaFrame
+            val catalog = runCatching { CCloud.castFor(lookupMovie) }
+                .getOrDefault(emptyList())
+            when {
+                catalog.isNotEmpty() -> catalog
+                bundled.isNotEmpty() -> bundled
+                else -> lookupMovie.cast
             }
         }
     }
-    // بازیگر شبکه با عکس اولویت دارد؛ کش داخلی/کاتالوگ فقط وقتی شبکه نداد
+    val castLoading = resolvedCast == null &&
+        movie.cast.none { it.photo.isNotBlank() }
     val movieForCast = if (movie.cast.any { it.photo.isNotBlank() }) movie
-        else if (bundledCast.isNotEmpty()) movie.copy(cast = bundledCast)
+        else if (!resolvedCast.isNullOrEmpty()) movie.copy(cast = resolvedCast!!)
         else movie
     LaunchedEffect(movie0.id) {
         try {
@@ -3369,7 +3390,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
             // بازیگران و امتیاز بعد از لیست قسمت‌ها می‌آیند تا انتخاب قسمت
             // بلافاصله دیده شود و زیر بخش بازیگران گم نشود.
             item {
-                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
+                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy, castLoading) { toggleVote() }
             }
         } else {
             item {
@@ -3392,7 +3413,7 @@ fun DetailScreen(movie0: Movie, initialSeason: Int = 0, initialEpisode: Int = 0,
                             only = movieBoxMode, linksOnly = true)
                     }
                 }
-                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy) { toggleVote() }
+                CastAndRatingSection(movieForCast, voteCount, myVote, voteBusy, castLoading) { toggleVote() }
             }
         }
 
