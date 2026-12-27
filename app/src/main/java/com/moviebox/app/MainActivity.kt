@@ -532,7 +532,7 @@ fun App() {
             withContext(Dispatchers.IO) { Api.probeMode(Prefs.tmdbKey(ctx)) }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { /* سنجش شبکه ناموفق نباید ورود را ببندد */ }
-        val wait = 1200 - (System.currentTimeMillis() - started)
+        val wait = 2000 - (System.currentTimeMillis() - started)
         if (wait > 0) delay(wait)
         showSplash = false
     }
@@ -905,38 +905,22 @@ fun LibraryShelfIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 fun SplashScreen() {
-    // صفحه مشکی با لوگوی جدید فریم (بدون پس‌زمینه مشکی) وسط صفحه،
-    // اسپینر دایره‌ای قرمز زیر لوگو هنگام لود و محو شدن در پایان به سمت خانه.
+    // طرح ۱ تأییدشده: قاب سفید کشیده می‌شود، مثلث پخش از چپ وارد می‌شود،
+    // FRAME زیر لوگو ظاهر می‌شود؛ هاله قرمز ملایم پشت لوگو روی مشکی.
     val progress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(2000, easing = LinearEasing))
     }
     val p = progress.value
-    val wordAlpha = when {
-        p < 0.10f -> p / 0.10f
-        p > 0.86f -> (1f - (p - 0.86f) / 0.14f).coerceIn(0f, 1f)
-        else -> 1f
-    }
-    val wordScale = 0.94f + 0.08f * FastOutSlowInEasing.transform((p / 0.55f).coerceIn(0f, 1f))
-    val spinnerAlpha = when {
-        p < 0.22f -> 0f
-        p < 0.34f -> (p - 0.22f) / 0.12f
-        p > 0.86f -> wordAlpha
-        else -> 1f
-    }
+    val wordAlpha = ((p - 0.72f) / 0.20f).coerceIn(0f, 1f)
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(340.dp).background(
+            Brush.radialGradient(listOf(Color(0xFF3A0A0E), Color.Transparent))))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            FrameLogo(
-                modifier = Modifier.graphicsLayer {
-                    scaleX = wordScale; scaleY = wordScale; alpha = wordAlpha
-                },
-                size = 150.dp)
-            Spacer(Modifier.height(54.dp))
-            CircularProgressIndicator(
-                modifier = Modifier.size(42.dp).alpha(spinnerAlpha),
-                color = Red,
-                trackColor = Red.copy(alpha = 0.18f),
-                strokeWidth = 4.dp)
+            AnimatedFrameLogo(progress = p, size = 150.dp)
+            Spacer(Modifier.height(26.dp))
+            Text("F R A M E", color = Color.White.copy(alpha = wordAlpha),
+                fontFamily = Vazir, fontWeight = FontWeight.Bold, fontSize = 22.sp)
         }
     }
 }
@@ -1378,7 +1362,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     }
     // آیتم‌های غیرسینمایی کاتالوگ (آموزش زبان/به‌روزرسانی) حتی از کش قدیمی هم نیایند
     val displayRows = rows.map { (t, movies) -> t to movies.filterNot { CCloud.isJunk(it) } }
-    val hero = displayRows.firstOrNull { it.second.isNotEmpty() }?.second?.firstOrNull()
+    // بنر بزرگ زیر کپسول، پوستر همان فیلم/سریال دیالوگ امروز است و هر روز
+    // همراه دیالوگ عوض می‌شود؛ چرخه بدون تکرار در HomeQuotes نگه داشته می‌شود.
+    val hero = remember { HomeQuotes.today(ctx).movie }
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
@@ -1386,13 +1372,13 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                FrameLogo(size = 40.dp)
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text("خانه", color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                }
-                Spacer(Modifier.weight(1f))
+                FrameLogo(size = 36.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("خانه", color = Color.White, fontFamily = Vazir,
+                    fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
+                Spacer(Modifier.width(10.dp))
+                HomeQuoteCapsule(open, Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 if (Prefs.aiFeaturesActive(ctx)) IconButton(onClick = openSmartSearch) {
                     Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
                 }
@@ -1404,6 +1390,54 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                         contentAlignment = Alignment.Center) {
                         Text("$unread", color = Color.White, fontSize = 10.sp,
                             fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        if (hero != null) item {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .height(500.dp).clip(RoundedCornerShape(18.dp))
+                .clickable { open(hero) }) {
+                NetImage(hero.backdrop.ifBlank { hero.poster }, Modifier.fillMaxSize(),
+                    alignment = Alignment.TopCenter, fallbackUrl = hero.poster)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
+                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                    // عنوان فارسی بلند: فونت کوچک‌تر + ارتفاع خط کافی تا خط‌ها روی هم نیفتند
+                    val heroTitleSize = when {
+                        hero.title.length > 34 -> 27.sp
+                        hero.title.length > 22 -> 32.sp
+                        else -> 38.sp
+                    }
+                    Text(hero.title, color = Color.White, fontFamily = Vazir,
+                        fontWeight = FontWeight.Bold, fontSize = heroTitleSize,
+                        lineHeight = heroTitleSize * 1.45f, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    Text("${hero.year}  ★ ${String.format("%.1f", hero.rating)}  ${hero.genres.joinToString("، ")}",
+                        color = Silver, fontFamily = Vazir)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { open(hero) }, shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White)) {
+                            Icon(Icons.Filled.PlayArrow, null, tint = Color.Black)
+                            Text("پخش", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                        }
+                        var heroWatch by remember(hero.id, watchlist) {
+                            mutableStateOf(Library.isWatchlisted(ctx, hero))
+                        }
+                        Button(onClick = {
+                            heroWatch = Library.toggleWatchlist(ctx, hero)
+                            watchlist = Library.watchlist(ctx)
+                            Toast.makeText(ctx,
+                                if (heroWatch) "به لیست تماشا اضافه شد" else "از لیست تماشا حذف شد",
+                                Toast.LENGTH_SHORT).show()
+                        }, shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (heroWatch) Red else Color(0xCC333333))) {
+                            Icon(Icons.Filled.Bookmark, null,
+                                tint = Color.White)
+                            Text("لیست تماشا", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -1452,53 +1486,6 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
             } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(visibleMovies, key = { "${it.isTv}:${it.id}" }) { m -> MovieCard(m) { open(m) } }
-            }
-        }
-        if (hero != null) item {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-                .height(500.dp).clip(RoundedCornerShape(18.dp))
-                .clickable { open(hero) }) {
-                NetImage(hero.backdrop.ifBlank { hero.poster }, Modifier.fillMaxSize())
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))))
-                Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                    // عنوان فارسی بلند: فونت کوچک‌تر + ارتفاع خط کافی تا خط‌ها روی هم نیفتند
-                    val heroTitleSize = when {
-                        hero.title.length > 34 -> 27.sp
-                        hero.title.length > 22 -> 32.sp
-                        else -> 38.sp
-                    }
-                    Text(hero.title, color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = heroTitleSize,
-                        lineHeight = heroTitleSize * 1.45f, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                    Text("${hero.year}  ★ ${String.format("%.1f", hero.rating)}  ${hero.genres.joinToString("، ")}",
-                        color = Silver, fontFamily = Vazir)
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { open(hero) }, shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White)) {
-                            Icon(Icons.Filled.PlayArrow, null, tint = Color.Black)
-                            Text("پخش", color = Color.Black, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-                        }
-                        var heroWatch by remember(hero.id, watchlist) {
-                            mutableStateOf(Library.isWatchlisted(ctx, hero))
-                        }
-                        Button(onClick = {
-                            heroWatch = Library.toggleWatchlist(ctx, hero)
-                            watchlist = Library.watchlist(ctx)
-                            Toast.makeText(ctx,
-                                if (heroWatch) "به لیست تماشا اضافه شد" else "از لیست تماشا حذف شد",
-                                Toast.LENGTH_SHORT).show()
-                        }, shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (heroWatch) Red else Color(0xCC333333))) {
-                            Icon(Icons.Filled.Bookmark, null,
-                                tint = Color.White)
-                            Text("لیست تماشا", color = Color.White, fontFamily = Vazir, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
             }
         }
         // ردیف پیشنهاد هوش مصنوعی: جای ثابت بعد از هیرو و قبل از ردیف‌های ثابت؛
