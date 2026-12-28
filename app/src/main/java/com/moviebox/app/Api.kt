@@ -1790,6 +1790,24 @@ object Api {
             .take(600)
 
     fun latestRelease(repo: String): Release? {
+        // اول دامنه خود فریم: بررسی و دانلود آپدیت بدون VPN هم کار کند.
+        // گیت‌هاب مستقیم فقط مسیر پشتیبان است، چون روی اینترنت ایران باز نمی‌شود.
+        if (repo == "mahd3v/Frame") {
+            val body = get("https://frameapp.cv/api/update?ts=${System.currentTimeMillis()}",
+                mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache",
+                      "Accept" to "application/json"), callTimeoutSec = 20)
+            val j = body?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (j?.optBoolean("ok") == true) {
+                val version = normalizeVersion(j.optString("version"))
+                val url = j.optString("apkUrl")
+                val assetName = j.optString("assetName")
+                if (version != "0" && url.startsWith("https://frameapp.cv/api/update") &&
+                    assetName.endsWith(".apk", true)) {
+                    return Release(version, url, j.optLong("size"), assetName,
+                        cleanReleaseNotes(j.optString("notes")))
+                }
+            }
+        }
         // بدون کش: پاسخ قدیمی گیت‌هاب/پروکسی نباید نسخه قبلی را برگرداند
         val s = get("https://api.github.com/repos/$repo/releases/latest?ts=${System.currentTimeMillis()}",
             mapOf("Cache-Control" to "no-cache", "Pragma" to "no-cache",

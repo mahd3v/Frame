@@ -462,7 +462,7 @@ fun App() {
             try {
                 val rel = withContext(Dispatchers.IO) { Api.latestRelease("mahd3v/Frame") }
                 if (rel == null) {
-                    if (manual) updateInfoDialog = "به گیت‌هاب وصل نشد یا ریلیزی پیدا نشد؛ اینترنت را چک کن و دوباره بزن"
+                    if (manual) updateInfoDialog = "به سرور به‌روزرسانی فریم وصل نشد؛ اینترنت را چک کن و دوباره بزن"
                     return@launch
                 }
                 if (Api.compareVersions(rel.version, BuildConfig.VERSION_NAME) <= 0) {
