@@ -52,6 +52,10 @@ const acct={
  remembered(u){try{return JSON.parse(localStorage.getItem("frame_user_email")||"{}")[u]||""}catch(x){return""}},
  async register(u,email,p,name){u=this.norm(u);email=this.norm(email);
   const v=this.valid(u,p);if(v)return v;
+  if(["admin","administrator","frame","frameapp","frame_app","support","moderator","mod",
+   "root","system","official","staff","owner","supabase","google","apple","netflix",
+   "help","info","security"].includes(u))
+   return"این نام کاربری رزرو مدیریت فریم است؛ نام دیگری انتخاب کن";
   if(!this.validEmail(email))return"ایمیل واقعی را درست وارد کن";
   const av=await this.req("/rest/v1/rpc/username_available",{method:"POST",body:{p_username:u}});
   if(av.ok&&av.t.trim()==="false")return"این نام کاربری قبلاً گرفته شده؛ نام دیگری انتخاب کن";
@@ -84,6 +88,10 @@ const acct={
   const prof=await this.ensureProfile(u||email.split("@")[0].replace(/[^a-z0-9_]/g,"").slice(0,20),"");
   const realU=(prof&&prof.username)||u;
   if(realU&&!email.endsWith("@frame.app"))this.remember(realU,email);
+  try{const st=await this.req("/rest/v1/rpc/my_account_state",{method:"POST",auth:true,body:{}});
+   if(st.ok&&st.j){try{localStorage.setItem("frame_role",st.j.role||"user")}catch(x){}
+    if(st.j.is_banned){this.s=null;
+     return"حسابت مسدود شده است"+(st.j.ban_reason?"؛ دلیل: "+st.j.ban_reason:"")}}}catch(x){}
   return null},
  async recover(email){const e=this.norm(email);
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)||e.endsWith("@frame.app"))return"ایمیل واقعی حسابت را وارد کن";
@@ -131,5 +139,16 @@ document.addEventListener("DOMContentLoaded",()=>{
  if(btns&&!document.getElementById("acctBtn")){
   const a=document.createElement("a");a.id="acctBtn";a.href=ACCOUNT_URL;
   a.className=btns.classList.contains("brandBtns")?"pillBtn":"";
-  a.textContent=acct.user?"حساب من":"ورود / ثبت‌نام";btns.appendChild(a);}
+  a.textContent=acct.user?"حساب من":"ورود / ثبت‌نام";btns.appendChild(a);
+  let role="";try{role=localStorage.getItem("frame_role")||""}catch(e){}
+  if(acct.user&&(role==="admin"||role==="moderator")&&!document.getElementById("admBtn")){
+   const b=document.createElement("a");b.id="admBtn";
+   b.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/admin.html":"admin.html";
+   b.className=btns.classList.contains("brandBtns")?"pillBtn red":"";
+   b.textContent="پنل ادمین";btns.appendChild(b);}}
+ const foot=document.querySelector(".footLinks");
+ if(foot&&!foot.querySelector('a[href$="support.html"]')){
+  const a=document.createElement("a");
+  a.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/support.html":"support.html";
+  a.textContent="پشتیبانی";foot.appendChild(a);}
 });

@@ -1,0 +1,60 @@
+<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>پشتیبانی | فریم</title><meta name="description" content="گزارش خطا و درخواست فیلم و سریال در فریم.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+<link rel="stylesheet" href="site.css?v=15"><link rel="stylesheet" href="admin.css?v=1"></head><body>
+<header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a>
+<nav class="navlinks"><a href="./">خانه</a><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav>
+<a class="btn small" href="download.html">دانلود فریم</a></div></header>
+<main class="admWrap" id="supRoot"><p class="emptyBox" style="padding:70px 0">در حال بارگذاری…</p></main>
+<footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span>
+<nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
+<script src="site.js?v=18"></script><script src="account.js?v=9"></script><script>
+const root=document.getElementById("supRoot");
+const statusFa=s=>({new:"جدید",in_progress:"در حال بررسی",resolved:"حل‌شده",closed:"بسته‌شده",
+ pending:"در انتظار",approved:"تأییدشده",rejected:"ردشده",done:"انجام‌شده"}[s]||s);
+function toast2(msg,err){let t=document.querySelector(".toast");if(!t){t=document.createElement("div");t.className="toast";document.body.appendChild(t)}
+ t.textContent=msg;t.className="toast show"+(err?" err":"");setTimeout(()=>t.classList.remove("show"),3400)}
+async function rpc2(name,body){const r=await acct.req("/rest/v1/rpc/"+name,{method:"POST",auth:true,body});
+ if(!r.ok)throw new Error("انجام نشد؛ اینترنت را چک کن و دوباره تلاش کن");return r.j}
+async function render(){
+ if(!acct.user){root.innerHTML=`<div class="loginBox"><div class="admCard">
+  <h2>پشتیبانی فریم</h2><p class="sub">برای گزارش خطا یا درخواست فیلم و سریال، اول با حساب فریمت وارد شو.</p>
+  <a class="btn" href="https://account.frameapp.cv/">ورود / ثبت‌نام</a></div></div>`;return}
+ root.innerHTML=`
+ <div class="admHead"><div><h1>پشتیبانی <span class="r">فریم</span></h1>
+ <p>خطا دیدی گزارش بده؛ فیلمی پیدا نکردی درخواستش کن.</p></div></div>
+ <div class="formRow" style="align-items:start">
+ <div class="admCard"><h2>گزارش خطا</h2><p class="sub">چه اتفاقی افتاد و کجا؟</p>
+ <form class="admForm" id="bugForm">
+ <label>عنوان خطا<input id="bugTitle" maxlength="160" required placeholder="مثلاً: زیرنویس قسمت سوم نمی‌آید"></label>
+ <label>توضیح<textarea id="bugBody" maxlength="3000" placeholder="مرحله‌به‌مرحله بگو چه کار کردی و چه شد…"></textarea></label>
+ <div><button class="btn small" type="submit">ارسال گزارش</button></div></form></div>
+ <div class="admCard"><h2>درخواست فیلم و سریال</h2><p class="sub">عنوانی که دنبالش هستی را بفرست.</p>
+ <form class="admForm" id="reqForm">
+ <label>نام فیلم یا سریال<input id="reqTitle" maxlength="200" required placeholder="مثلاً: Dune: Part Two"></label>
+ <div class="formRow"><label>سال ساخت<input id="reqYear" maxlength="10" dir="ltr" placeholder="2024"></label>
+ <label>نوع<select id="reqKind"><option value="movie">فیلم</option><option value="tv">سریال</option><option value="anime">انیمه</option></select></label></div>
+ <label>توضیح (اختیاری)<textarea id="reqNote" maxlength="1000"></textarea></label>
+ <div><button class="btn small" type="submit">ارسال درخواست</button></div></form></div></div>
+ <div class="admCard"><h2>ارسال‌های من</h2><div id="myList"><p class="emptyBox">در حال بارگذاری…</p></div></div>`;
+ document.getElementById("bugForm").onsubmit=async e=>{e.preventDefault();
+  try{await rpc2("submit_bug_report",{p_title:document.getElementById("bugTitle").value,
+   p_body:document.getElementById("bugBody").value,p_page:location.href});
+   toast2("گزارشت ثبت شد؛ ممنون");e.target.reset();loadMine()}catch(err){toast2(err.message,true)}};
+ document.getElementById("reqForm").onsubmit=async e=>{e.preventDefault();
+  try{await rpc2("submit_title_request",{p_title:document.getElementById("reqTitle").value,
+   p_year:document.getElementById("reqYear").value,p_kind:document.getElementById("reqKind").value,
+   p_note:document.getElementById("reqNote").value});
+   toast2("درخواستت ثبت شد");e.target.reset();loadMine()}catch(err){toast2(err.message,true)}};
+ loadMine();}
+async function loadMine(){const box=document.getElementById("myList");if(!box)return;
+ try{const d=await rpc2("my_submissions",{});
+  const items=[...(d.bugs||[]).map(x=>({...x,kind:"گزارش خطا"})),
+               ...(d.requests||[]).map(x=>({...x,kind:"درخواست"}))];
+  box.innerHTML=items.length?items.map(x=>`<div class="listItem"><div class="top">
+   <span class="pill">${x.kind}</span><b>${esc(x.title)}</b>
+   <span class="pill ${x.status==="new"||x.status==="pending"?"red":x.status==="resolved"||x.status==="done"?"green":"amber"}">${statusFa(x.status)}</span>
+   </div></div>`).join(""):`<p class="emptyBox">هنوز چیزی نفرستاده‌ای.</p>`;
+ }catch(e){box.innerHTML=`<p class="emptyBox">بارگذاری نشد.</p>`}}
+render();
+</script></body></html>

@@ -4,7 +4,7 @@
 <header><div class="wrap nav"><a class="logo" href="./">FR<b>A</b>ME</a><nav class="navlinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav><a class="btn small" href="download.html">دانلود فریم</a></div></header>
 <main id="main"><div class="wrap"><p class="empty" style="padding:70px 0">در حال بارگذاری…</p></div></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=16"></script><script src="account.js?v=8"></script><script>
+<script src="site.js?v=18"></script><script src="account.js?v=9"></script><script>
 const raw=new URLSearchParams(location.search).get("id")||"";
 const tv=raw.startsWith("s"),id=raw.replace(/^[ms]/,""),kind=tv?"tv":"movie";
 async function load(){
@@ -103,12 +103,18 @@ async function userBoxInit(d,en,t){
   await paintVote();voteBtn.disabled=false;};
  async function paintComments(){
   const r=await acct.req("/rest/v1/comments?tmdb_id=eq."+id+"&media_type=eq."+(tv?"tv":"movie")+
-   "&select=username,body,spoiler,created_at&order=created_at.desc&limit=100",{auth:!!acct.user});
+   "&select=id,username,body,spoiler,created_at&order=created_at.desc&limit=100",{auth:!!acct.user});
   const rows=(r.ok&&Array.isArray(r.j))?r.j:[];
   cList.innerHTML=rows.length?rows.map(c=>`<div class="commentItem"><b>${esc(c.username||"کاربر فریم")}</b>
    <span>${esc((c.created_at||"").slice(0,10))}</span>
-   <p class="${c.spoiler?"spoilerBlur":""}" ${c.spoiler?'title="برای دیدن اسپویل کلیک کن" onclick="this.classList.remove(\'spoilerBlur\')"':""}>${esc(c.body||"")}</p></div>`).join("")
-   :`<p class="empty">هنوز نظری نیست؛ اولین نظر را تو بنویس.</p>`;}
+   <p class="${c.spoiler?"spoilerBlur":""}" ${c.spoiler?'title="برای دیدن اسپویل کلیک کن" onclick="this.classList.remove(\'spoilerBlur\')"':""}>${esc(c.body||"")}</p>
+   ${acct.user&&c.id?`<button type="button" data-report="${c.id}" style="background:none;border:0;color:#8b8b96;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;padding:4px 0">گزارش این نظر</button>`:""}</div>`).join("")
+   :`<p class="empty">هنوز نظری نیست؛ اولین نظر را تو بنویس.</p>`;
+  cList.querySelectorAll("[data-report]").forEach(b=>b.onclick=async()=>{
+   const reason=prompt("دلیل گزارش این نظر چیست؟ (اختیاری)")||"";
+   const r=await acct.req("/rest/v1/rpc/report_comment",{method:"POST",auth:true,
+    body:{p_comment_id:+b.dataset.report,p_reason:reason.slice(0,500)}});
+   b.textContent=r.ok?"گزارشت ثبت شد":"گزارش ثبت نشد؛ دوباره تلاش کن";b.disabled=r.ok;});}
  paintComments();
  cGo.onclick=async()=>{const body=cBody.value.trim();
   if(!body){uMsg.textContent="نظر خالی ثبت نمی‌شود";return}

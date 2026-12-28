@@ -6,7 +6,14 @@ async function api(path,params={}){const u=new URL(API+path);u.searchParams.set(
 function norm(x,tv){return{id:x.id,tv:!!tv,title:x.title||x.name||x.original_title||x.original_name||"بدون نام",orig:x.original_title||x.original_name||"",year:(x.release_date||x.first_air_date||"").slice(0,4),poster:x.poster_path,backdrop:x.backdrop_path,rate:x.vote_average||0,overview:x.overview||""}}
 function card(x){const t=norm(x,x._tv);return `<a class="tcard" href="title.html?id=${t.tv?"s":"m"}${t.id}">${t.poster?`<img loading="lazy" src="${IMG}w342${t.poster}" alt="">`:`<div class="noimg">FRAME</div>`}<div class="tinfo"><b>${esc(t.title)}</b><span>${fa(t.year)} · ${t.tv?"سریال":"فیلم"}${t.rate?` · ★ ${fa(t.rate.toFixed(1))}`:""}</span></div></a>`}
 async function row(el,title,path,tv,params={}){el.innerHTML=`<div class="rowHead"><h2>${title}</h2></div><div class="rail"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;try{const d=await api(path,params);const items=(d.results||[]).filter(x=>x.poster_path).slice(0,18);items.forEach(x=>x._tv=tv);el.querySelector(".rail").innerHTML=items.map(card).join("")||`<p class="empty">چیزی پیدا نشد.</p>`}catch(e){el.querySelector(".rail").innerHTML=`<p class="empty">بارگذاری نشد؛ اینترنت یا فیلترشکن را چک کن.</p>`}}
-async function latestDownloads(){async function latest(repo,pre){const r=await fetch("https://api.github.com/repos/"+repo+"/releases?per_page=30");if(!r.ok)throw 0;const l=await r.json();return l.find(x=>!!x.prerelease===pre&&(x.assets||[]).some(a=>a.name.endsWith(".apk")))}function apply(kind,rel){if(!rel)return;const apk=rel.assets.find(a=>a.name.endsWith(".apk")),ver=fa(rel.tag_name.replace(/^v/,""));document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=ver)}latest("mahd3v/Frame",false).then(r=>apply("phone",r)).catch(()=>{});latest("mahd3v/FrameTV",false).then(r=>apply("tv",r)).catch(()=>{})}
+async function latestDownloads(){
+ const cfg=await loadSiteConfig().catch(()=>null);
+ const managed={};
+ if(cfg&&cfg.versions)for(const k of["phone","tv"]){const v=cfg.versions[k];
+  if(v&&v.active&&v.download_url){managed[k]=true;
+   document.querySelectorAll('[data-dl="'+k+'"]').forEach(a=>a.href=v.download_url);
+   if(v.version)document.querySelectorAll('[data-ver="'+k+'"]').forEach(e=>e.textContent=fa(v.version))}}
+ async function latest(repo,pre){const r=await fetch("https://api.github.com/repos/"+repo+"/releases?per_page=30");if(!r.ok)throw 0;const l=await r.json();return l.find(x=>!!x.prerelease===pre&&(x.assets||[]).some(a=>a.name.endsWith(".apk")))}function apply(kind,rel){if(!rel)return;const apk=rel.assets.find(a=>a.name.endsWith(".apk")),ver=fa(rel.tag_name.replace(/^v/,""));document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=ver)}if(!managed.phone)latest("mahd3v/Frame",false).then(r=>apply("phone",r)).catch(()=>{});if(!managed.tv)latest("mahd3v/FrameTV",false).then(r=>apply("tv",r)).catch(()=>{})}
 
 /* --- live search suggestions --- */
 function liveSuggest(input){
@@ -85,3 +92,43 @@ document.addEventListener("click",e=>{
   e.preventDefault();
   openFrameApp(a.getAttribute("data-open-app"));
 });
+
+/* --- بنر، اعلان همگانی و نسخه‌های مدیریت‌شده از پنل ادمین --- */
+const FRAME_SB_URL="https://scnqbiytlodrsazuyuih.supabase.co";
+const FRAME_SB_KEY="sb_publishable_5z79A8cu1kj4vDxoa9rXVw_Sx5kpIlu";
+let frameSiteConfig=null;
+async function loadSiteConfig(){
+ if(frameSiteConfig)return frameSiteConfig;
+ try{const r=await fetch(FRAME_SB_URL+"/rest/v1/rpc/public_site_config",{method:"POST",
+  headers:{"apikey":FRAME_SB_KEY,"Authorization":"Bearer "+FRAME_SB_KEY,"Content-Type":"application/json"},
+  body:"{}"});
+  if(r.ok)frameSiteConfig=await r.json()}catch(e){}
+ return frameSiteConfig}
+function safeSiteLink(u){u=String(u||"").trim();
+ return /^https:\/\//.test(u)||/^[a-z0-9._/-]+(\?.*)?$/i.test(u)?u:""}
+async function initSiteNotices(){
+ if(/admin\.html/.test(location.pathname))return;
+ const cfg=await loadSiteConfig();if(!cfg)return;
+ const b=cfg.banner||{};
+ if(b.enabled&&b.text){const el=document.createElement("div");
+  el.style.cssText="background:linear-gradient(90deg,#7a0a10,#e50914,#7a0a10);color:#fff;text-align:center;"+
+   "padding:11px 16px;font-weight:900;font-size:15px;line-height:1.9;position:relative;z-index:60";
+  const link=safeSiteLink(b.link);
+  el.innerHTML=link?`<a href="${esc(link)}" style="color:#fff">${esc(b.text)}</a>`:esc(b.text);
+  document.body.prepend(el)}
+ const ann=(cfg.announcements||[])[0];
+ if(ann){const seenKey="frame_ann_"+ann.id+"_"+String(ann.updated_at||"");
+  if(!localStorage.getItem(seenKey)){const el=document.createElement("div");
+   el.style.cssText="position:fixed;bottom:18px;right:18px;left:18px;max-width:440px;margin-inline:auto;"+
+    "background:#17171c;border:1px solid rgba(229,9,20,.5);border-radius:18px;padding:18px;z-index:150;"+
+    "box-shadow:0 22px 60px rgba(0,0,0,.6);line-height:1.9";
+   const link=safeSiteLink(ann.link);
+   el.innerHTML=`<b style="font-size:17px">${esc(ann.title)}</b>`+
+    (ann.body?`<p style="color:#c9c9d1;margin-top:6px">${esc(ann.body)}</p>`:"")+
+    `<div style="display:flex;gap:9px;margin-top:14px">`+
+    (link?`<a class="btn small" href="${esc(link)}">مشاهده</a>`:"")+
+    `<button class="btn small ghost" type="button">بستن</button></div>`;
+   el.querySelector("button").onclick=()=>{localStorage.setItem(seenKey,"1");el.remove()};
+   document.body.appendChild(el)}}}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initSiteNotices);
+else initSiteNotices();

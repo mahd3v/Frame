@@ -1,0 +1,77 @@
+.admWrap{width:min(1280px,100%);margin-inline:auto;padding:22px 16px 70px}
+.admHead{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:8px 0 18px}
+.admHead h1{font-size:clamp(26px,5vw,40px);font-weight:900}
+.admHead h1 .r{color:var(--red2)}
+.admHead p{color:var(--mut);margin-top:6px;line-height:1.9}
+.admWho{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:10px 14px}
+.admWho b{font-size:15px}.admWho span{color:var(--mut);font-size:13px}
+.roleBadge{background:linear-gradient(180deg,var(--red2),var(--red));color:#fff;font-weight:900;font-size:12px;padding:4px 10px;border-radius:999px}
+.roleBadge.mod{background:#2a2a30}
+.admLayout{display:grid;grid-template-columns:220px 1fr;gap:16px;align-items:start}
+.admNav{position:sticky;top:86px;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:4px}
+.admNav button{display:flex;align-items:center;justify-content:space-between;gap:8px;background:none;border:0;color:var(--mut);font-family:inherit;font-weight:800;font-size:15px;text-align:right;padding:12px 13px;border-radius:12px;cursor:pointer}
+.admNav button:hover{color:#fff;background:#1b1b1f}
+.admNav button.on{color:#fff;background:linear-gradient(180deg,rgba(229,9,20,.28),rgba(229,9,20,.14));box-shadow:inset 0 0 0 1px rgba(229,9,20,.45)}
+.admNav .cnt{background:var(--red);color:#fff;font-size:11px;font-weight:900;min-width:22px;text-align:center;padding:2px 7px;border-radius:999px}
+.admMain{min-width:0}
+.admCard{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:16px}
+.admCard h2{font-size:20px;font-weight:900;margin-bottom:6px}
+.admCard .sub{color:var(--mut);line-height:1.9;font-size:14px;margin-bottom:14px}
+.statGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.stat{background:linear-gradient(180deg,#17171b,#101013);border:1px solid var(--line);border-radius:16px;padding:16px}
+.stat b{display:block;font-size:30px;font-weight:900;line-height:1.2}
+.stat span{color:var(--mut);font-size:13px;font-weight:700}
+.stat.hot b{color:var(--red2)}
+.chart{display:flex;align-items:flex-end;gap:6px;height:130px;padding-top:14px}
+.chart .bar{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0}
+.chart .bar i{display:block;width:100%;max-width:34px;background:linear-gradient(180deg,var(--red2),#7a0a10);border-radius:7px 7px 3px 3px;min-height:3px}
+.chart .bar span{color:var(--mut);font-size:10px;white-space:nowrap}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.toolbar input[type=search],.toolbar select,.admForm input,.admForm select,.admForm textarea{background:#141417;border:1px solid var(--line);border-radius:12px;color:#fff;padding:12px 14px;font-size:15px;font-family:inherit;outline:none;min-width:0}
+.toolbar input[type=search]{flex:1 1 220px}
+.toolbar input:focus,.toolbar select:focus,.admForm input:focus,.admForm select:focus,.admForm textarea:focus{border-color:var(--red)}
+.tblWrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table.admTbl{width:100%;border-collapse:collapse;min-width:640px;font-size:14px}
+.admTbl th{background:#17171b;color:var(--mut);font-weight:800;text-align:right;padding:12px 14px;white-space:nowrap}
+.admTbl td{padding:12px 14px;border-top:1px solid var(--line);vertical-align:middle;line-height:1.8}
+.admTbl tr:hover td{background:rgba(255,255,255,.02)}
+.mut{color:var(--mut)}.small{font-size:12.5px}
+.pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:900;background:#232329;color:#ddd;white-space:nowrap}
+.pill.red{background:rgba(229,9,20,.18);color:#ff6b73}
+.pill.green{background:rgba(34,197,94,.16);color:#4ade80}
+.pill.amber{background:rgba(245,197,24,.16);color:var(--gold)}
+.pill.blue{background:rgba(59,130,246,.18);color:#93c5fd}
+.rowBtns{display:flex;gap:7px;flex-wrap:wrap}
+.miniBtn{background:#1e1e23;border:1px solid var(--line);color:#fff;font-family:inherit;font-weight:800;font-size:13px;padding:8px 12px;border-radius:10px;cursor:pointer;white-space:nowrap}
+.miniBtn:hover{border-color:#3a3a42}
+.miniBtn.danger{color:#ff6b73;border-color:rgba(229,9,20,.4)}
+.miniBtn.good{color:#4ade80}
+.miniBtn:disabled{opacity:.45;cursor:default}
+.admForm{display:grid;gap:12px}
+.admForm label{display:grid;gap:7px;font-weight:800;font-size:14px}
+.admForm textarea{resize:vertical;min-height:84px;line-height:1.9}
+.formRow{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.switchRow{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#141417;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-weight:800}
+.switchRow input{width:22px;height:22px;accent-color:var(--red)}
+.listItem{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:10px;background:#101013}
+.listItem .top{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-bottom:6px}
+.listItem .body{line-height:2;color:#e8e8ec;white-space:pre-wrap;word-break:break-word}
+.emptyBox{text-align:center;color:var(--mut);padding:34px 12px;line-height:2}
+.loginBox{max-width:440px;margin:40px auto}
+.loginBox .admCard{padding:26px}
+.toast{position:fixed;bottom:22px;right:50%;transform:translateX(50%) translateY(20px);background:#1c1c21;border:1px solid var(--line);color:#fff;font-weight:800;padding:14px 20px;border-radius:14px;z-index:200;opacity:0;pointer-events:none;transition:.25s;max-width:min(92vw,520px);text-align:center;line-height:1.9;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+.toast.show{opacity:1;transform:translateX(50%) translateY(0)}
+.toast.err{border-color:rgba(229,9,20,.6)}
+.modalBg{position:fixed;inset:0;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);z-index:190;display:flex;align-items:center;justify-content:center;padding:18px}
+.modal{background:#141418;border:1px solid var(--line);border-radius:20px;padding:24px;max-width:460px;width:100%}
+.modal h3{font-size:19px;font-weight:900;margin-bottom:10px}
+.modal p{color:var(--mut);line-height:2;margin-bottom:18px}
+.modal .rowBtns{justify-content:flex-start}
+.modal input{width:100%;background:#101013;border:1px solid var(--line);border-radius:12px;color:#fff;padding:12px 14px;font-family:inherit;font-size:15px;margin-bottom:16px;outline:none}
+@media(max-width:860px){
+ .admLayout{grid-template-columns:1fr}
+ .admNav{position:static;flex-direction:row;overflow-x:auto;padding:8px}
+ .admNav button{white-space:nowrap;padding:10px 13px}
+ .formRow{grid-template-columns:1fr}
+ .chart .bar span{display:none}
+}
