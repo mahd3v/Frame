@@ -216,50 +216,48 @@ private fun StoryRingPoster(
     framePoster: String,
     timerRemaining: Float? = null,
 ) {
+    // دقیقاً مثل پیش‌نمایش تأییدشده: دایره بیرونی 50dp و پوستر داخلی
+    // 36dp است؛ پس نوار قرمز تایمر در هر طرف 7dp ضخامت دارد و کاملاً
+    // واضح دیده می‌شود. بخش خالی‌شده تایمر بنفش می‌شود.
     Box(
-        Modifier.size(44.dp).clip(CircleShape)
-            .background(
-                if (timerRemaining == null) {
-                    Brush.sweepGradient(
-                        listOf(
-                            Color(0xFFFEDA75), Color(0xFFFA7E1E),
-                            Color(0xFFD62976), Color(0xFF962FBF),
-                            Color(0xFF4F5BD5), Color(0xFFFEDA75),
-                        ),
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(Color(0xFF5A3A80), Color(0xFF5A3A80)),
-                    )
-                },
-            )
-            .padding(1.dp),
+        Modifier.size(50.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (timerRemaining != null) {
-            Canvas(Modifier.fillMaxSize()) {
-                val stroke = 3.dp.toPx()
-                drawArc(
-                    color = Color(0xFFE50914),
-                    startAngle = -90f,
-                    sweepAngle = 360f * timerRemaining.coerceIn(0f, 1f),
-                    useCenter = false,
-                    topLeft = Offset(stroke / 2f, stroke / 2f),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    style = Stroke(width = stroke),
-                )
-            }
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 7.dp.toPx()
+            val arcSize = Size(size.width - stroke, size.height - stroke)
+            val arcTopLeft = Offset(stroke / 2f, stroke / 2f)
+            drawArc(
+                color = Color(0xFF5A3A80),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = stroke),
+            )
+            drawArc(
+                color = Color(0xFFE50914),
+                startAngle = -90f,
+                sweepAngle = 360f * (timerRemaining ?: 1f).coerceIn(0f, 1f),
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = stroke),
+            )
         }
-        Box(
-            Modifier.size(42.dp).clip(CircleShape).background(Color.Black)
-                .padding(1.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            NetImage(
-                framePoster,
-                Modifier.size(40.dp).clip(CircleShape),
-                fallbackText = movie.title.take(1),
-                fallbackUrl = movie.poster,
+        NetImage(
+            framePoster,
+            Modifier.size(36.dp).clip(CircleShape),
+            fallbackText = movie.title.take(1),
+            fallbackUrl = movie.poster,
+        )
+        Canvas(Modifier.size(36.dp)) {
+            val separator = 1.dp.toPx()
+            drawCircle(
+                color = Color(0xFF1B1A1E),
+                radius = (size.minDimension - separator) / 2f,
+                style = Stroke(width = separator),
             )
         }
     }
@@ -288,7 +286,7 @@ fun HomeQuoteCapsule(
 
     Row(
         modifier = modifier
-            .height(48.dp)
+            .height(52.dp)
             .onGloballyPositioned { coords ->
                 if (!expanded) {
                     val pos = coords.positionInWindow()
@@ -298,7 +296,7 @@ fun HomeQuoteCapsule(
                 }
             }
             .alpha(if (expanded) 0f else 1f)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(26.dp))
             .background(Color(0xFF1B1A1E))
             .clickable {
                 // فقط دیالوگ بریده‌شده جزیره را باز می‌کند؛ دیالوگ کامل با
@@ -443,8 +441,8 @@ private fun QuoteIsland(
                 ) { close() },
             )
             val islandWidth = lerpFloat(startWidth, screenWidth - 40f, w)
-            val islandHeight = lerpFloat(48f, 224f, h)
-            val radius = lerpFloat(24f, 32f, q)
+            val islandHeight = lerpFloat(52f, 224f, h)
+            val radius = lerpFloat(26f, 32f, q)
             val shape = RoundedCornerShape(radius.dp)
             Box(
                 Modifier
@@ -487,8 +485,8 @@ private fun QuoteIsland(
                 if (miniAlpha > 0f) {
                     Column(
                         Modifier.align(Alignment.TopStart)
-                            .padding(start = 58.dp, top = 8.dp)
-                            .width((startWidth - 66f).coerceAtLeast(60f).dp)
+                            .padding(start = 64.dp, top = 8.dp)
+                            .width((startWidth - 72f).coerceAtLeast(60f).dp)
                             .alpha(miniAlpha)
                             .blur((q * 6f).dp),
                     ) {
@@ -528,7 +526,7 @@ private fun QuoteIsland(
                 // عنوان و «دیالوگ امروز» بالا، کنار دایره.
                 Column(
                     Modifier.align(Alignment.TopStart)
-                        .padding(start = 82.dp, top = 22.dp)
+                        .padding(start = 74.dp, top = 22.dp)
                         .widthIn(max = 240.dp)
                         .stageIn(0),
                 ) {
@@ -589,7 +587,7 @@ private fun QuoteIsland(
                     Modifier.align(Alignment.TopStart)
                         .padding(
                             start = lerpFloat(4f, 16f, w).dp,
-                            top = lerpFloat(2f, 18f, h).dp,
+                            top = lerpFloat(1f, 16f, h).dp,
                         ),
                 ) {
                     StoryRingPoster(movie, framePoster, timerRemaining.value)
