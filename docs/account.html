@@ -18,7 +18,7 @@
 </div></header>
 <main class="wrap" id="main"><p class="empty" style="padding:60px 0">در حال بارگذاری…</p></main>
 <footer><div class="wrap foot"><a class="logo" href="./">FR<b>A</b>ME</a><span>فریم؛ فیلم و سریال، ساده و حرفه‌ای.</span><nav class="footLinks"><a href="catalog.html">کاتالوگ</a><a href="download.html">دانلود</a><a href="about.html">قابلیت‌ها و پرسش‌ها</a></nav></div></footer>
-<script src="site.js?v=18"></script><script src="account.js?v=9"></script><script>
+<script src="site.js?v=18"></script><script src="account.js?v=10"></script><script>
 const main=document.getElementById("main");
 const posterUrl=p=>{p=typeof p==="string"?p:"";return!p?"":(p.startsWith("http")?p:IMG+"w342"+p)};
 function grid(items,cont){
@@ -103,6 +103,9 @@ async function profileView(){
  main.innerHTML=`<p class="empty" style="padding:60px 0">در حال گرفتن حساب…</p>`;
  let p=null;
  try{p=await acct.profile()}catch(e){profileError();return}
+ const acctState=p?await refreshAccountState():null;
+ const isStaff=!!acctState&&(acctState.role==="admin"||acctState.role==="moderator");
+ if(p){try{localStorage.setItem("frame_name",p.display_name||p.username||"")}catch(e){}updateFrameHeader()}
  if(!p){if(acct.user&&acct.lastNetErr){profileError();return}acct.s=null;authView("login");return}
  const favs=Array.isArray(p.favorites)?p.favorites:[];
  const cont=Array.isArray(p.continue_watching)?p.continue_watching:[];
@@ -115,6 +118,7 @@ async function profileView(){
     <span class="acctKicker">حساب کاربری فریم</span>
     <h1>${esc(p.display_name||p.username)}</h1>
     <span class="acctUser" dir="ltr">@${esc(p.username)}</span>
+    ${isStaff?`<a class="btn small" id="adminPanelBtn" href="https://frameapp.cv/admin.html" style="margin-top:8px">ورود به پنل ادمین</a>`:""}
    </div>
   </div>
   <div class="acctStats">

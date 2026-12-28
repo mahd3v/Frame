@@ -65,7 +65,7 @@ const acct={
   if(!r.j||!r.j.access_token){const ids=r.j&&r.j.user&&r.j.user.identities;
    return(ids&&ids.length===0)?"این ایمیل قبلاً ثبت شده؛ وارد شو یا ایمیل دیگری بده"
     :"حساب ساخته شد؛ ایمیلت را برای تأیید چک کن و بعد وارد شو"}
-  this.s=r.j;this.remember(u,email);await this.ensureProfile(u,name);return null},
+  this.s=r.j;this.remember(u,email);await this.ensureProfile(u,name);await refreshAccountState();updateFrameHeader();return null},
  async login(u,p){const inp=this.norm(u);
   if(inp.includes("@")){
    if(!this.validEmail(inp)&&!inp.endsWith("@frame.app"))return"ایمیل را درست وارد کن";
@@ -88,10 +88,10 @@ const acct={
   const prof=await this.ensureProfile(u||email.split("@")[0].replace(/[^a-z0-9_]/g,"").slice(0,20),"");
   const realU=(prof&&prof.username)||u;
   if(realU&&!email.endsWith("@frame.app"))this.remember(realU,email);
-  try{const st=await this.req("/rest/v1/rpc/my_account_state",{method:"POST",auth:true,body:{}});
-   if(st.ok&&st.j){try{localStorage.setItem("frame_role",st.j.role||"user")}catch(x){}
-    if(st.j.is_banned){this.s=null;
-     return"حسابت مسدود شده است"+(st.j.ban_reason?"؛ دلیل: "+st.j.ban_reason:"")}}}catch(x){}
+  const st=await refreshAccountState();
+  if(st&&st.is_banned){this.s=null;updateFrameHeader();
+   return"حسابت مسدود شده است"+(st.ban_reason?"؛ دلیل: "+st.ban_reason:"")}
+  updateFrameHeader();
   return null},
  async recover(email){const e=this.norm(email);
   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)||e.endsWith("@frame.app"))return"ایمیل واقعی حسابت را وارد کن";
@@ -106,7 +106,8 @@ const acct={
   catch(e){return"ارتباط برقرار نشد؛ اینترنت را چک کن و دوباره تلاش کن"}
   return r.ok?null:"لینک بازیابی معتبر نیست یا منقضی شده؛ دوباره درخواست بده"},
  async logout(){try{await this.req("/auth/v1/logout",{method:"POST",auth:true})}catch(e){}
-  this.s=null;location.href=ACCOUNT_URL},
+  this.s=null;try{localStorage.removeItem("frame_role");localStorage.removeItem("frame_name")}catch(e){}
+  updateFrameHeader();location.href=ACCOUNT_URL},
  async ensureProfile(u,name){if(!this.user)return;
   const r=await this.req("/rest/v1/profiles?id=eq."+this.user.id+"&select=id,username,display_name,avatar",{auth:true});
   if(r.ok&&Array.isArray(r.j)&&r.j[0])return r.j[0];
@@ -133,22 +134,46 @@ if(location.hostname==="account.frameapp.cv"){
   if(/^(account\.html)?([?#].*)?$/.test(h))return;
   e.preventDefault();location.href="https://"+FRAME_HOST+"/"+h.replace(/^\.\//,"");},true);
 }
-/* دکمه حساب در هدر همه صفحه‌ها */
-document.addEventListener("DOMContentLoaded",()=>{
+/* دکمه حساب در هدر همه صفحه‌ها؛ بعد از ورود/خروج همان لحظه به‌روز می‌شود */
+function frameAccountName(){
+ try{const n=localStorage.getItem("frame_name");if(n)return n}catch(e){}
+ const m=(acct.user&&acct.user.user_metadata)||{};
+ return m.display_name||m.username||""}
+async function refreshAccountState(){
+ if(!acct.user)return null;
+ try{const st=await acct.req("/rest/v1/rpc/my_account_state",{method:"POST",auth:true,body:{}});
+  if(st.ok&&st.j){try{localStorage.setItem("frame_role",st.j.role||"user");
+    const n=st.j.display_name||st.j.username||"";if(n)localStorage.setItem("frame_name",n)}catch(x){}
+   return st.j}}catch(x){}
+ return null}
+function updateFrameHeader(){
  const btns=document.querySelector(".brandBtns")||document.querySelector(".navlinks");
- if(btns&&!document.getElementById("acctBtn")){
-  const a=document.createElement("a");a.id="acctBtn";a.href=ACCOUNT_URL;
-  a.className=btns.classList.contains("brandBtns")?"pillBtn":"";
-  a.textContent=acct.user?"حساب من":"ورود / ثبت‌نام";btns.appendChild(a);
-  let role="";try{role=localStorage.getItem("frame_role")||""}catch(e){}
-  if(acct.user&&(role==="admin"||role==="moderator")&&!document.getElementById("admBtn")){
-   const b=document.createElement("a");b.id="admBtn";
-   b.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/admin.html":"admin.html";
-   b.className=btns.classList.contains("brandBtns")?"pillBtn red":"";
-   b.textContent="پنل ادمین";btns.appendChild(b);}}
+ if(!btns)return;
+ const pill=btns.classList.contains("brandBtns");
+ let a=document.getElementById("acctBtn");
+ if(!a){a=document.createElement("a");a.id="acctBtn";btns.appendChild(a)}
+ a.href=ACCOUNT_URL;a.className=pill?"pillBtn":"";
+ const name=acct.user?frameAccountName():"";
+ a.textContent=acct.user?(name?name+" · حساب من":"حساب من"):"ورود / ثبت‌نام";
+ let role="";try{role=localStorage.getItem("frame_role")||""}catch(e){}
+ const staff=!!acct.user&&(role==="admin"||role==="moderator");
+ let b=document.getElementById("admBtn");
+ if(staff&&!b){b=document.createElement("a");b.id="admBtn";const lo=document.getElementById("logoutBtnHdr");lo?btns.insertBefore(b,lo):btns.appendChild(b)}
+ if(b){if(staff){b.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/admin.html":"admin.html";
+   b.className=pill?"pillBtn red":"";b.textContent="پنل ادمین";b.style.display=""}
+  else b.remove()}
+ let out=document.getElementById("logoutBtnHdr");
+ if(acct.user&&!out){out=document.createElement("button");out.id="logoutBtnHdr";out.type="button";
+  out.onclick=()=>acct.logout();btns.appendChild(out)}
+ if(out){if(acct.user){out.className=pill?"pillBtn":"";out.textContent="خروج";out.style.display=""}
+  else out.remove()}
  const foot=document.querySelector(".footLinks");
  if(foot&&!foot.querySelector('a[href$="support.html"]')){
-  const a=document.createElement("a");
-  a.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/support.html":"support.html";
-  a.textContent="پشتیبانی";foot.appendChild(a);}
-});
+  const sa=document.createElement("a");
+  sa.href=location.hostname==="account.frameapp.cv"?"https://"+FRAME_HOST+"/support.html":"support.html";
+  sa.textContent="پشتیبانی";foot.appendChild(sa);}}
+window.updateFrameHeader=updateFrameHeader;
+window.refreshAccountState=refreshAccountState;
+document.addEventListener("DOMContentLoaded",async()=>{
+ updateFrameHeader();
+ if(acct.user){await refreshAccountState();updateFrameHeader()}});
