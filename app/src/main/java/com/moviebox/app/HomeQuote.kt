@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,6 +186,9 @@ fun QuoteIsland(
     movie: String,
     poster: @Composable (Modifier) -> Unit,
     onWatch: () -> Unit,
+    // مقدار اسکرول خانه (پیکسل)؛ کپسول بسته همراه بالای خانه بالا می‌رود و
+    // از صفحه خارج می‌شود، ولی جزیره بازشده سر جایش می‌ماند.
+    capsuleShiftPx: () -> Int = { 0 },
 ) {
     var open by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
@@ -221,11 +225,13 @@ fun QuoteIsland(
                 .clickable(remember { MutableInteractionSource() }, null) { if (!leaving) open = false }
         )
 
+        val density = LocalDensity.current
+        val shiftDp = with(density) { capsuleShiftPx().coerceAtLeast(0).toDp() }
         fun size(small: Dp, card: Dp, full: Dp, t: Float) = lerp(lerp(small, card, t), full, p)
         val width = size(maxWidth - 159.dp, maxWidth - 40.dp, maxWidth, w.value)
         val height = size(52.dp, 224.dp, maxHeight, h.value)
         val x = size(51.dp, 20.dp, 0.dp, w.value)
-        val y = size(top + 8.dp, top + 4.dp, 0.dp, h.value)
+        val y = size(top + 8.dp - shiftDp, top + 4.dp, 0.dp, h.value)
         val shape = RoundedCornerShape(size(26.dp, 32.dp, 0.dp, q).coerceAtLeast(0.dp))
 
         Box(
@@ -235,7 +241,7 @@ fun QuoteIsland(
                 .clip(shape)
                 .background(Color(0xFF1B1A1E))
                 .border(1.dp, Color.White.copy(alpha = 0.1f * (1 - p)), shape)
-                .clickable(enabled = !open) { open = true }
+                .clickable(enabled = !open && shiftDp < 60.dp) { open = true }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures { _, dy -> if (dy < -8 && !leaving) open = false }
                 }
@@ -309,7 +315,7 @@ fun QuoteIsland(
 
 /** اتصال کد ارسالی به دیالوگ روزانه و صفحه اثر؛ رفتار QuoteIsland دست نخورده است. */
 @Composable
-fun DailyQuoteIsland(open: (Movie) -> Unit) {
+fun DailyQuoteIsland(open: (Movie) -> Unit, capsuleShiftPx: () -> Int = { 0 }) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val quote = remember { HomeQuotes.today(ctx) }
     val movie = quote.movie
@@ -327,5 +333,6 @@ fun DailyQuoteIsland(open: (Movie) -> Unit) {
             )
         },
         onWatch = { open(movie) },
+        capsuleShiftPx = capsuleShiftPx,
     )
 }

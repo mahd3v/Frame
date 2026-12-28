@@ -1600,7 +1600,12 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         item { Spacer(Modifier.height(20.dp)) }
     }
-    DailyQuoteIsland(open)
+    // کپسول دیالوگ فقط بالای خانه است؛ با اسکرول همراه هدر بالا می‌رود و
+    // روی ردیف‌ها و پوسترها نمی‌ماند.
+    DailyQuoteIsland(open) {
+        if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset
+        else Int.MAX_VALUE / 2
+    }
     }
 }
 
