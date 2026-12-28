@@ -1,56 +1,32 @@
 package com.moviebox.app
 
 import android.content.Context
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import java.time.LocalDate
+import kotlin.random.Random
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import java.time.LocalDate
-import kotlin.math.sqrt
-import kotlin.random.Random
+import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+
 
 data class HomeQuote(val text: String, val fullText: String, val movie: Movie)
 
@@ -202,397 +178,154 @@ object HomeQuotes {
     }
 }
 
-/**
- * پوستر گرد با حلقه استوری.
- *
- * اندازه و شکل دایره در کپسول و جزیره دقیقاً ثابت و سمت راست است؛ هیچ
- * انیمیشن مقیاس، چرخش یا برشی روی آن اعمال نمی‌شود. در جزیره بازشده،
- * حلقه نوار قرمز تایمر است که در ۷ ثانیه خالی می‌شود و بخش بنفش جای آن
- * را می‌گیرد تا جزیره خودکار بسته شود.
- */
+/** روی صفحه خانه، داخل یک Box تمام‌صفحه و بعد از محتوا صدا زده شود. */
 @Composable
-private fun StoryRingPoster(
-    movie: Movie,
-    framePoster: String,
-    timerRemaining: Float? = null,
+fun QuoteIsland(
+    quote: String,
+    movie: String,
+    poster: @Composable (Modifier) -> Unit,
+    onWatch: () -> Unit,
 ) {
-    // دقیقاً مثل پیش‌نمایش تأییدشده: دایره بیرونی 50dp و پوستر داخلی
-    // 36dp است؛ پس نوار قرمز تایمر در هر طرف 7dp ضخامت دارد و کاملاً
-    // واضح دیده می‌شود. بخش خالی‌شده تایمر بنفش می‌شود.
-    Box(
-        Modifier.size(50.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val stroke = 7.dp.toPx()
-            val arcSize = Size(size.width - stroke, size.height - stroke)
-            val arcTopLeft = Offset(stroke / 2f, stroke / 2f)
-            drawArc(
-                color = Color(0xFF5A3A80),
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = stroke),
-            )
-            drawArc(
-                color = Color(0xFFE50914),
-                startAngle = -90f,
-                sweepAngle = 360f * (timerRemaining ?: 1f).coerceIn(0f, 1f),
-                useCenter = false,
-                topLeft = arcTopLeft,
-                size = arcSize,
-                style = Stroke(width = stroke),
-            )
+    var open by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    val w = remember { Animatable(0f) }
+    val h = remember { Animatable(0f) }
+    val page = remember { Animatable(0f) }
+    val timer = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(open) {
+        if (open) {
+            timer.snapTo(1f)
+            val a = launch { w.animateTo(1f, spring(0.73f, 420f)) }
+            val b = launch { delay(40); h.animateTo(1f, spring(0.72f, 300f)) }
+            joinAll(a, b)
+            timer.animateTo(0f, tween(7000, easing = LinearEasing))
+            open = false
+        } else {
+            launch { h.animateTo(0f, spring(0.93f, 420f)) }
+            launch { delay(50); w.animateTo(0f, spring(0.84f, 360f)) }
         }
-        NetImage(
-            framePoster,
-            Modifier.size(36.dp).clip(CircleShape),
-            fallbackText = movie.title.take(1),
-            fallbackUrl = movie.poster,
+    }
+    BackHandler(open && !leaving) { open = false }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val screenWidth = maxWidth
+        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val p = page.value
+        val q = h.value.coerceIn(0f, 1f)
+
+        if (open || q > 0.01f) Box(
+            Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.6f * q))
+                .clickable(remember { MutableInteractionSource() }, null) { if (!leaving) open = false }
         )
-        Canvas(Modifier.size(36.dp)) {
-            val separator = 1.dp.toPx()
-            drawCircle(
-                color = Color(0xFF1B1A1E),
-                radius = (size.minDimension - separator) / 2f,
-                style = Stroke(width = separator),
-            )
+
+        fun size(small: Dp, card: Dp, full: Dp, t: Float) = lerp(lerp(small, card, t), full, p)
+        val width = size(maxWidth - 159.dp, maxWidth - 40.dp, maxWidth, w.value)
+        val height = size(52.dp, 224.dp, maxHeight, h.value)
+        val x = size(51.dp, 20.dp, 0.dp, w.value)
+        val y = size(top + 8.dp, top + 4.dp, 0.dp, h.value)
+        val shape = RoundedCornerShape(size(26.dp, 32.dp, 0.dp, q).coerceAtLeast(0.dp))
+
+        Box(
+            Modifier.align(AbsoluteAlignment.TopLeft)
+                .absoluteOffset(x, y)
+                .size(width, height)
+                .clip(shape)
+                .background(Color(0xFF1B1A1E))
+                .border(1.dp, Color.White.copy(alpha = 0.1f * (1 - p)), shape)
+                .clickable(enabled = !open) { open = true }
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dy -> if (dy < -8 && !leaving) open = false }
+                }
+        ) {
+            // پوستر با حلقه تایمر
+            val avatar = lerp(46.dp, 54.dp, q)
+            Box(
+                Modifier.padding(start = lerp(3.dp, 16.dp, w.value).coerceAtLeast(0.dp),
+                        top = lerp(3.dp, 18.dp, q))
+                    .size(avatar)
+                    .alpha((1 - p * 3).coerceIn(0f, 1f))
+                    .drawBehind {
+                        val s = 3.5.dp.toPx()
+                        drawArc(Color(0xFFE50914), -90f, 360f * timer.value, false,
+                            topLeft = Offset(s / 2, s / 2),
+                            size = Size(this.size.width - s, this.size.height - s),
+                            style = Stroke(s))
+                    }
+                    .padding(5.dp)
+            ) { poster(Modifier.fillMaxSize().clip(CircleShape)) }
+
+            // متن حالت کپسول
+            Column(
+                Modifier.align(Alignment.CenterStart)
+                    .padding(start = 58.dp, end = 12.dp)
+                    .alpha((1 - h.value * 3).coerceIn(0f, 1f))
+            ) {
+                Text("«$quote»", color = Color.White, fontFamily = Vazir, fontSize = 13.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(movie, color = Color.Gray, fontFamily = Vazir, fontSize = 10.sp, maxLines = 1)
+            }
+
+            // محتوای کارت: پشت سر هم ظاهر می‌شود
+            fun step(i: Int) = Modifier.graphicsLayer {
+                val t = ((h.value - 0.35f - i * 0.12f) / 0.4f).coerceIn(0f, 1f)
+                alpha = t * (1 - page.value * 3).coerceIn(0f, 1f)
+                translationY = -10.dp.toPx() * (1 - t)
+                scaleX = 0.94f + 0.06f * t
+                scaleY = scaleX
+            }
+            if (q > 0.3f) Box(
+                Modifier.align(Alignment.TopCenter)
+                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                    .requiredSize(screenWidth - 40.dp, 224.dp)
+            ) {
+                Column(step(0).padding(start = 82.dp, top = 24.dp)) {
+                    Text(movie, color = Color.White, fontFamily = Vazir, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("دیالوگ امروز", color = Color.Gray, fontFamily = Vazir, fontSize = 12.sp)
+                }
+                Text("«$quote»", step(1).fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 90.dp),
+                    color = Color.White, fontFamily = Vazir, fontSize = 18.sp, lineHeight = 32.sp,
+                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2)
+                Button(
+                    onClick = {
+                        if (!leaving) scope.launch {
+                            leaving = true
+                            timer.stop()
+                            page.animateTo(1f, spring(0.88f, 240f))
+                            onWatch()
+                            delay(400)
+                            open = false; page.snapTo(0f); leaving = false
+                        }
+                    },
+                    modifier = step(2).align(Alignment.BottomCenter).padding(bottom = 14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914)),
+                ) { Text("برای دیدن فیلم لمس کن", color = Color.White, fontFamily = Vazir) }
+            }
         }
     }
 }
 
-/** کپسول دیالوگ بالای خانه؛ پوستر گرد فیلم با حلقه گرادیانی شبیه استوری. */
+/** اتصال کد ارسالی به دیالوگ روزانه و صفحه اثر؛ رفتار QuoteIsland دست نخورده است. */
 @Composable
-fun HomeQuoteCapsule(
-    open: (Movie) -> Unit,
-    modifier: Modifier = Modifier,
-    onIslandProgress: (Float) -> Unit = {},
-) {
+fun DailyQuoteIsland(open: (Movie) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val density = LocalDensity.current
     val quote = remember { HomeQuotes.today(ctx) }
     val movie = quote.movie
     val posterFile = movie.poster.substringAfterLast("/")
     val framePoster = "https://frameapp.cv/api/box-office-image/w500/$posterFile"
-    var textTruncated by remember(quote) { mutableStateOf(false) }
-    var expanded by remember(quote) { mutableStateOf(false) }
-    // جای و اندازه واقعی کپسول روی صفحه؛ جزیره از دقیقاً همین‌جا باز می‌شود
-    // تا همان کپسول به جزیره تبدیل شود، نه یک کارت جدا.
-    var capsuleX by remember(quote) { mutableStateOf(0f) }
-    var capsuleY by remember(quote) { mutableStateOf(0f) }
-    var capsuleWidth by remember(quote) { mutableStateOf(231f) }
-
-    Row(
-        modifier = modifier
-            .height(52.dp)
-            .onGloballyPositioned { coords ->
-                if (!expanded) {
-                    val pos = coords.positionInWindow()
-                    capsuleX = with(density) { pos.x.toDp().value }
-                    capsuleY = with(density) { pos.y.toDp().value }
-                    capsuleWidth = with(density) { coords.size.width.toDp().value }
-                }
-            }
-            .alpha(if (expanded) 0f else 1f)
-            .clip(RoundedCornerShape(26.dp))
-            .background(Color(0xFF1B1A1E))
-            .clickable {
-                // فقط دیالوگ بریده‌شده جزیره را باز می‌کند؛ دیالوگ کامل با
-                // همان لمس اول مستقیم صفحه اثر را باز می‌کند.
-                if (textTruncated) expanded = true else open(movie)
-            }
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StoryRingPoster(movie, framePoster)
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "«${quote.fullText}»",
-                color = Color.White, fontFamily = Vazir,
-                fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                lineHeight = 15.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { textTruncated = it.hasVisualOverflow },
+    QuoteIsland(
+        quote = quote.fullText,
+        movie = movie.title,
+        poster = { modifier ->
+            NetImage(
+                framePoster,
+                modifier,
+                fallbackText = movie.title.take(1),
+                fallbackUrl = movie.poster,
             )
-            Text(
-                movie.title,
-                color = Silver, fontFamily = Vazir, fontSize = 9.sp,
-                lineHeight = 11.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-    }
-
-    if (expanded) {
-        QuoteIsland(
-            quote = quote,
-            framePoster = framePoster,
-            startX = capsuleX,
-            startY = capsuleY,
-            startWidth = capsuleWidth,
-            onProgress = onIslandProgress,
-            onClose = { expanded = false },
-            onOpenMovie = {
-                onIslandProgress(0f)
-                expanded = false
-                open(movie)
-            },
-        )
-    }
-}
-
-// فنر پروتوتایپ با جرم ۱: نسبت میرایی از ضریب میرایی به دست می‌آید.
-private fun prototypeSpring(stiffness: Float, damping: Float) = spring<Float>(
-    dampingRatio = damping / (2f * sqrt(stiffness)),
-    stiffness = stiffness,
-)
-
-private fun lerpFloat(from: Float, to: Float, t: Float) = from + (to - from) * t
-
-/**
- * همان کپسول، بازشده به شکل جزیره داینامیک.
- *
- * فنرها دقیقاً مال پروتوتایپ‌اند (جرم ۱): باز شدن عرض stiffness=420 و
- * damping=30 بدون تأخیر، ارتفاع 300/25 با ۴۰ میلی‌ثانیه تأخیر؛ بستن
- * ارتفاع 420/38 بدون تأخیر، عرض 360/32 با ۵۰ میلی‌ثانیه تأخیر. محتوا
- * مرحله‌ای با پیشرفت ارتفاع وارد می‌شود. فقط دکمه قرمز صفحه اثر را باز
- * می‌کند؛ لمس بیرون جزیره یا کشیدن آن به بالا می‌بنددش. دایره و حلقه
- * در تمام مدت همان اندازه و رنگ ثابت را دارند؛ تایمر و تغییر شکل ندارند.
- */
-@Composable
-private fun QuoteIsland(
-    quote: HomeQuote,
-    framePoster: String,
-    startX: Float,
-    startY: Float,
-    startWidth: Float,
-    onProgress: (Float) -> Unit,
-    onClose: () -> Unit,
-    onOpenMovie: () -> Unit,
-) {
-    val movie = quote.movie
-    val scope = rememberCoroutineScope()
-    val widthProgress = remember { Animatable(0f) }
-    val heightProgress = remember { Animatable(0f) }
-    var closing by remember { mutableStateOf(false) }
-    val timerRemaining = remember { Animatable(1f) }
-
-    fun close() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            launch { heightProgress.animateTo(0f, prototypeSpring(420f, 38f)) }
-            launch {
-                delay(50)
-                widthProgress.animateTo(0f, prototypeSpring(360f, 32f))
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        launch { widthProgress.animateTo(1f, prototypeSpring(420f, 30f)) }
-        launch {
-            delay(40)
-            heightProgress.animateTo(1f, prototypeSpring(300f, 25f))
-        }
-        launch {
-            // نوار قرمز دور دایره در ۷ ثانیه خالی می‌شود و جزیره خودکار
-            // با همان فنرهای بستن بسته می‌شود.
-            timerRemaining.animateTo(
-                0f,
-                tween(durationMillis = 7000, easing = LinearEasing),
-            )
-            close()
-        }
-    }
-    // خانه پشت جزیره با پیشرفت ارتفاع تا ۹۶٪ کوچک و تیره می‌شود.
-    LaunchedEffect(heightProgress) {
-        snapshotFlow { heightProgress.value }.collect { onProgress(it.coerceIn(0f, 1f)) }
-    }
-    LaunchedEffect(closing, widthProgress.value, heightProgress.value) {
-        if (closing && widthProgress.value <= 0.01f && heightProgress.value <= 0.01f) {
-            onProgress(0f)
-            onClose()
-        }
-    }
-
-    val w = widthProgress.value
-    val h = heightProgress.value
-    val q = h.coerceIn(0f, 1f)
-
-    Dialog(
-        onDismissRequest = { close() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-        ),
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val screenWidth = maxWidth.value
-            // لمس هر نقطه بیرون جزیره آن را می‌بندد.
-            Box(
-                Modifier.fillMaxSize().clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { close() },
-            )
-            val islandWidth = lerpFloat(startWidth, screenWidth - 40f, w)
-            val islandHeight = lerpFloat(52f, 224f, h)
-            val radius = lerpFloat(26f, 32f, q)
-            val shape = RoundedCornerShape(radius.dp)
-            Box(
-                Modifier
-                    .offset(
-                        x = lerpFloat(startX, 20f, w).dp,
-                        y = lerpFloat(startY, startY - 8f, h).dp,
-                    )
-                    .width(islandWidth.dp)
-                    .height(islandHeight.dp)
-                    .shadow((20f * q).dp, shape)
-                    .clip(shape)
-                    .background(Color(0xFF1B1A1E))
-                    .border(
-                        1.dp,
-                        Color.White.copy(alpha = 0.06f + 0.10f * q),
-                        shape,
-                    )
-                    // لمس خود جزیره کاری نمی‌کند؛ فقط دکمه قرمز صفحه اثر
-                    // را باز می‌کند. کشیدن به بالا جزیره را می‌بندد.
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {}
-                    .pointerInput(Unit) {
-                        var dragY = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { dragY = 0f },
-                            onVerticalDrag = { change, amount ->
-                                dragY += amount
-                                if (dragY < -25.dp.toPx()) {
-                                    change.consume()
-                                    close()
-                                }
-                            },
-                        )
-                    },
-            ) {
-                // متن کوچک کپسول هنگام باز شدن محو و تار می‌شود.
-                val miniAlpha = (1f - h * 3f).coerceIn(0f, 1f)
-                if (miniAlpha > 0f) {
-                    Column(
-                        Modifier.align(Alignment.TopStart)
-                            .padding(start = 64.dp, top = 8.dp)
-                            .width((startWidth - 72f).coerceAtLeast(60f).dp)
-                            .alpha(miniAlpha)
-                            .blur((q * 6f).dp),
-                    ) {
-                        Text(
-                            "«${quote.fullText}»",
-                            color = Color.White, fontFamily = Vazir,
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            lineHeight = 20.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            movie.title,
-                            color = Silver, fontFamily = Vazir, fontSize = 10.sp,
-                            lineHeight = 13.sp, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // ورود مرحله‌ای محتوا با پیشرفت ارتفاع، مثل پروتوتایپ.
-                fun stage(index: Int): Float =
-                    ((h - 0.35f - index * 0.12f) / 0.4f).coerceIn(0f, 1f)
-
-                fun Modifier.stageIn(index: Int): Modifier {
-                    val t = stage(index)
-                    return this
-                        .alpha(t)
-                        .blur(((1f - t) * 5f).dp)
-                        .graphicsLayer {
-                            translationY = (1f - t) * -10f * density
-                            val s = lerpFloat(0.94f, 1f, t)
-                            scaleX = s
-                            scaleY = s
-                        }
-                }
-
-                // عنوان و «دیالوگ امروز» بالا، کنار دایره.
-                Column(
-                    Modifier.align(Alignment.TopStart)
-                        .padding(start = 74.dp, top = 22.dp)
-                        .widthIn(max = 240.dp)
-                        .stageIn(0),
-                ) {
-                    Text(
-                        movie.title,
-                        color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                        lineHeight = 20.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "دیالوگ امروز",
-                        color = Silver, fontFamily = Vazir, fontSize = 11.sp,
-                        lineHeight = 15.sp, maxLines = 1,
-                    )
-                }
-
-                // دیالوگ کامل وسط جزیره.
-                val quoteSize = when {
-                    quote.fullText.length <= 42 -> 18.sp
-                    quote.fullText.length <= 58 -> 16.sp
-                    else -> 15.sp
-                }
-                Text(
-                    "«${quote.fullText}»",
-                    color = Color.White, fontFamily = Vazir,
-                    fontWeight = FontWeight.Bold, fontSize = quoteSize,
-                    lineHeight = quoteSize * 1.8f,
-                    textAlign = TextAlign.Center, maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.TopCenter)
-                        .padding(top = 88.dp, start = 16.dp, end = 16.dp)
-                        .fillMaxWidth()
-                        .stageIn(1),
-                )
-
-                // دکمه قرمز پایین؛ تنها راه باز شدن صفحه اثر از جزیره.
-                Box(
-                    Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp)
-                        .stageIn(2)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xFFE50914))
-                        .clickable(enabled = stage(2) > 0.6f) { onOpenMovie() }
-                        .padding(horizontal = 30.dp, vertical = 10.dp),
-                ) {
-                    Text(
-                        "برای دیدن فیلم لمس کن",
-                        color = Color.White, fontFamily = Vazir,
-                        fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                        lineHeight = 18.sp, maxLines = 1,
-                    )
-                }
-
-                // همان دایره ثابت کپسول، سمت راست؛ اندازه و شکلش در تمام
-                // انیمیشن یکی است و نوار قرمز تایمر دور آن خالی می‌شود.
-                Box(
-                    Modifier.align(Alignment.TopStart)
-                        .padding(
-                            start = lerpFloat(4f, 16f, w).dp,
-                            top = lerpFloat(1f, 16f, h).dp,
-                        ),
-                ) {
-                    StoryRingPoster(movie, framePoster, timerRemaining.value)
-                }
-            }
-        }
-    }
+        },
+        onWatch = { open(movie) },
+    )
 }

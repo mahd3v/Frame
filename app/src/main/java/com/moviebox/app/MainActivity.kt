@@ -1385,16 +1385,9 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
-    // پیشرفت باز شدن جزیره دیالوگ؛ خانه هم‌زمان تا ۹۶٪ کوچک و تیره می‌شود.
-    var quoteIslandProgress by remember { mutableStateOf(0f) }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        Modifier.fillMaxSize().graphicsLayer {
-            val p = quoteIslandProgress.coerceIn(0f, 1f)
-            scaleX = 1f - 0.04f * p
-            scaleY = 1f - 0.04f * p
-            transformOrigin = TransformOrigin(0.5f, 0f)
-        },
+        Modifier.fillMaxSize(),
         state = listState,
     ) {
         item {
@@ -1405,7 +1398,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 Text("خانه", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
-                HomeQuoteCapsule(open, Modifier.weight(1f)) { quoteIslandProgress = it }
+                Spacer(Modifier.weight(1f))
                 Spacer(Modifier.width(6.dp))
                 if (Prefs.aiFeaturesActive(ctx)) IconButton(onClick = openSmartSearch) {
                     Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
@@ -1607,12 +1600,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
         }
         item { Spacer(Modifier.height(20.dp)) }
     }
-    if (quoteIslandProgress > 0f) {
-        Box(
-            Modifier.fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.6f * quoteIslandProgress.coerceIn(0f, 1f))),
-        )
-    }
+    DailyQuoteIsland(open)
     }
 }
 
