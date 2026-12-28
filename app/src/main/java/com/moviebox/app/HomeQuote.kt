@@ -3,6 +3,9 @@ package com.moviebox.app
 import android.content.Context
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +32,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -199,26 +205,51 @@ object HomeQuotes {
 /**
  * پوستر گرد با حلقه استوری.
  *
- * این کامپوننت در کپسول و جزیره بازشده دقیقاً یکی است: اندازه، گرادیان،
- * ضخامت حلقه و فاصله‌ها ثابت‌اند و هیچ انیمیشن مقیاس، چرخش، برش یا
- * تغییر رنگی روی آن اعمال نمی‌شود تا دایره هنگام باز/بسته شدن به‌هم نریزد.
+ * اندازه و شکل دایره در کپسول و جزیره دقیقاً ثابت و سمت راست است؛ هیچ
+ * انیمیشن مقیاس، چرخش یا برشی روی آن اعمال نمی‌شود. در جزیره بازشده،
+ * حلقه نوار قرمز تایمر است که در ۷ ثانیه خالی می‌شود و بخش بنفش جای آن
+ * را می‌گیرد تا جزیره خودکار بسته شود.
  */
 @Composable
-private fun StoryRingPoster(movie: Movie, framePoster: String) {
+private fun StoryRingPoster(
+    movie: Movie,
+    framePoster: String,
+    timerRemaining: Float? = null,
+) {
     Box(
         Modifier.size(44.dp).clip(CircleShape)
             .background(
-                Brush.sweepGradient(
-                    listOf(
-                        Color(0xFFFEDA75), Color(0xFFFA7E1E),
-                        Color(0xFFD62976), Color(0xFF962FBF),
-                        Color(0xFF4F5BD5), Color(0xFFFEDA75),
-                    ),
-                ),
+                if (timerRemaining == null) {
+                    Brush.sweepGradient(
+                        listOf(
+                            Color(0xFFFEDA75), Color(0xFFFA7E1E),
+                            Color(0xFFD62976), Color(0xFF962FBF),
+                            Color(0xFF4F5BD5), Color(0xFFFEDA75),
+                        ),
+                    )
+                } else {
+                    Brush.linearGradient(
+                        listOf(Color(0xFF5A3A80), Color(0xFF5A3A80)),
+                    )
+                },
             )
             .padding(1.dp),
         contentAlignment = Alignment.Center,
     ) {
+        if (timerRemaining != null) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = 3.dp.toPx()
+                drawArc(
+                    color = Color(0xFFE50914),
+                    startAngle = -90f,
+                    sweepAngle = 360f * timerRemaining.coerceIn(0f, 1f),
+                    useCenter = false,
+                    topLeft = Offset(stroke / 2f, stroke / 2f),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(width = stroke),
+                )
+            }
+        }
         Box(
             Modifier.size(42.dp).clip(CircleShape).background(Color.Black)
                 .padding(1.dp),
@@ -350,6 +381,7 @@ private fun QuoteIsland(
     val widthProgress = remember { Animatable(0f) }
     val heightProgress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
+    val timerRemaining = remember { Animatable(1f) }
 
     fun close() {
         if (closing) return
@@ -368,6 +400,15 @@ private fun QuoteIsland(
         launch {
             delay(40)
             heightProgress.animateTo(1f, prototypeSpring(300f, 25f))
+        }
+        launch {
+            // نوار قرمز دور دایره در ۷ ثانیه خالی می‌شود و جزیره خودکار
+            // با همان فنرهای بستن بسته می‌شود.
+            timerRemaining.animateTo(
+                0f,
+                tween(durationMillis = 7000, easing = LinearEasing),
+            )
+            close()
         }
     }
     // خانه پشت جزیره با پیشرفت ارتفاع تا ۹۶٪ کوچک و تیره می‌شود.
@@ -445,8 +486,8 @@ private fun QuoteIsland(
                 val miniAlpha = (1f - h * 3f).coerceIn(0f, 1f)
                 if (miniAlpha > 0f) {
                     Column(
-                        Modifier.align(Alignment.TopEnd)
-                            .padding(end = 58.dp, top = 8.dp)
+                        Modifier.align(Alignment.TopStart)
+                            .padding(start = 58.dp, top = 8.dp)
                             .width((startWidth - 66f).coerceAtLeast(60f).dp)
                             .alpha(miniAlpha)
                             .blur((q * 6f).dp),
@@ -486,8 +527,8 @@ private fun QuoteIsland(
 
                 // عنوان و «دیالوگ امروز» بالا، کنار دایره.
                 Column(
-                    Modifier.align(Alignment.TopEnd)
-                        .padding(end = 82.dp, top = 22.dp)
+                    Modifier.align(Alignment.TopStart)
+                        .padding(start = 82.dp, top = 22.dp)
                         .widthIn(max = 240.dp)
                         .stageIn(0),
                 ) {
@@ -542,16 +583,16 @@ private fun QuoteIsland(
                     )
                 }
 
-                // همان دایره ثابت کپسول؛ اندازه و رنگش در تمام انیمیشن
-                // یکی است و فقط جایش با باز شدن جزیره جابه‌جا می‌شود.
+                // همان دایره ثابت کپسول، سمت راست؛ اندازه و شکلش در تمام
+                // انیمیشن یکی است و نوار قرمز تایمر دور آن خالی می‌شود.
                 Box(
-                    Modifier.align(Alignment.TopEnd)
+                    Modifier.align(Alignment.TopStart)
                         .padding(
-                            end = lerpFloat(4f, 16f, w).dp,
+                            start = lerpFloat(4f, 16f, w).dp,
                             top = lerpFloat(2f, 18f, h).dp,
                         ),
                 ) {
-                    StoryRingPoster(movie, framePoster)
+                    StoryRingPoster(movie, framePoster, timerRemaining.value)
                 }
             }
         }
