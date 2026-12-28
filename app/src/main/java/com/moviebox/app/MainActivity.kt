@@ -62,6 +62,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -1384,7 +1385,18 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
     // جای اسکرول خانه هم بین تب‌ها حفظ می‌شود
     val rememberedHomeState = rememberLazyListState()
     val listState = FrameCache.homeListState ?: rememberedHomeState.also { FrameCache.homeListState = it }
-    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+    // پیشرفت باز شدن جزیره دیالوگ؛ خانه هم‌زمان تا ۹۶٪ کوچک و تیره می‌شود.
+    var quoteIslandProgress by remember { mutableStateOf(0f) }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier.fillMaxSize().graphicsLayer {
+            val p = quoteIslandProgress.coerceIn(0f, 1f)
+            scaleX = 1f - 0.04f * p
+            scaleY = 1f - 0.04f * p
+            transformOrigin = TransformOrigin(0.5f, 0f)
+        },
+        state = listState,
+    ) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1393,7 +1405,7 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 Text("خانه", color = Color.White, fontFamily = Vazir,
                     fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1)
                 Spacer(Modifier.width(10.dp))
-                HomeQuoteCapsule(open, Modifier.weight(1f))
+                HomeQuoteCapsule(open, Modifier.weight(1f)) { quoteIslandProgress = it }
                 Spacer(Modifier.width(6.dp))
                 if (Prefs.aiFeaturesActive(ctx)) IconButton(onClick = openSmartSearch) {
                     Icon(Icons.Filled.AutoAwesome, "جستجوی هوشمند", tint = Color(0xFFFF3B47))
@@ -1594,6 +1606,13 @@ fun HomeScreen(refresh: Int, open: (Movie) -> Unit,
                 fontFamily = Vazir, modifier = Modifier.padding(24.dp))
         }
         item { Spacer(Modifier.height(20.dp)) }
+    }
+    if (quoteIslandProgress > 0f) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.6f * quoteIslandProgress.coerceIn(0f, 1f))),
+        )
+    }
     }
 }
 
