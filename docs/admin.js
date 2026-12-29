@@ -241,7 +241,7 @@ async function tabAnnounce(){const d=await rpc("admin_list_announcements");
  <div class="admCard"><h2>اعلان همگانی تازه</h2>
  <p class="sub">اعلان فعال بالای سایت به همه کاربرها نشان داده می‌شود و هر کاربر می‌تواند ببنددش.</p>
  <form class="admForm" id="annForm">
- <label>عنوان اعلان<input id="anTitle" maxlength="120" required placeholder="مثلاً: نسخه ۸٫۵ فریم آمد"></label>
+ <label>عنوان اعلان<input id="anTitle" maxlength="120" required placeholder="مثلاً: نسخه 8.5 فریم آمد"></label>
  <label>متن اعلان<textarea id="anBody" maxlength="1000" placeholder="توضیح کوتاه…"></textarea></label>
  <label>لینک (اختیاری)<input id="anLink" dir="ltr" placeholder="https://frameapp.cv/download.html"></label>
  <div class="switchRow"><span>همین حالا فعال باشد</span><input type="checkbox" id="anOn" checked></div>

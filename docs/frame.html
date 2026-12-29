@@ -129,7 +129,7 @@ if(id)setTimeout(openApp,650);
 </script>
 <script>
 (function(){
-const fa=s=>String(s).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]).replace(/\./g,'٫');
+const ver=s=>String(s).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/٫/g,'.').replace(/^v/,'');
 async function latest(repo,pre){
   const r=await fetch('https://api.github.com/repos/'+repo+'/releases?per_page=30');
   if(!r.ok)throw 0;
@@ -139,10 +139,10 @@ async function latest(repo,pre){
 function apply(kind,rel){
   if(!rel)return;
   const apk=rel.assets.find(a=>a.name.endsWith('.apk'));
-  const ver=fa(rel.tag_name.replace(/^v/,''));
+  const verText=ver(rel.tag_name);
   document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);
-  document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=ver);
-  document.querySelectorAll('[data-dltext="'+kind+'"]').forEach(e=>e.textContent=e.dataset.dltext.replace('{v}',ver));
+  document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=verText);
+  document.querySelectorAll('[data-dltext="'+kind+'"]').forEach(e=>e.textContent=e.dataset.dltext.replace('{v}',verText));
 }
 latest('mahd3v/Frame',false).then(r=>apply('phone',r)).catch(()=>{});
 latest('mahd3v/FrameTV',false).then(r=>apply('tv',r)).catch(()=>{});

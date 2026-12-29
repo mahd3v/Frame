@@ -1,6 +1,7 @@
 const KEY="154af46672b74f4741d136d32601dd91";
 const API="https://api.themoviedb.org/3/",IMG="https://image.tmdb.org/t/p/";
 const fa=s=>String(s??"").replace(/\d/g,d=>"۰۱۲۳۴۵۶۷۸۹"[d]).replace(/\./g,"٫");
+const ver=s=>String(s??"").replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/٫/g,".").replace(/^v/,"");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,params={}){const u=new URL(API+path);u.searchParams.set("api_key",KEY);u.searchParams.set("language","fa-IR");Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()}
 function norm(x,tv){return{id:x.id,tv:!!tv,title:x.title||x.name||x.original_title||x.original_name||"بدون نام",orig:x.original_title||x.original_name||"",year:(x.release_date||x.first_air_date||"").slice(0,4),poster:x.poster_path,backdrop:x.backdrop_path,rate:x.vote_average||0,overview:x.overview||""}}
@@ -12,8 +13,8 @@ async function latestDownloads(){
  if(cfg&&cfg.versions)for(const k of["phone","tv"]){const v=cfg.versions[k];
   if(v&&v.active&&v.download_url){managed[k]=true;
    document.querySelectorAll('[data-dl="'+k+'"]').forEach(a=>a.href=v.download_url);
-   if(v.version)document.querySelectorAll('[data-ver="'+k+'"]').forEach(e=>e.textContent=fa(v.version))}}
- async function latest(repo,pre){const r=await fetch("https://api.github.com/repos/"+repo+"/releases?per_page=30");if(!r.ok)throw 0;const l=await r.json();return l.find(x=>!!x.prerelease===pre&&(x.assets||[]).some(a=>a.name.endsWith(".apk")))}function apply(kind,rel){if(!rel)return;const apk=rel.assets.find(a=>a.name.endsWith(".apk")),ver=fa(rel.tag_name.replace(/^v/,""));document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=ver)}if(!managed.phone)latest("mahd3v/Frame",false).then(r=>apply("phone",r)).catch(()=>{});if(!managed.tv)latest("mahd3v/FrameTV",false).then(r=>apply("tv",r)).catch(()=>{})}
+   if(v.version)document.querySelectorAll('[data-ver="'+k+'"]').forEach(e=>e.textContent=ver(v.version))}}
+ async function latest(repo,pre){const r=await fetch("https://api.github.com/repos/"+repo+"/releases?per_page=30");if(!r.ok)throw 0;const l=await r.json();return l.find(x=>!!x.prerelease===pre&&(x.assets||[]).some(a=>a.name.endsWith(".apk")))}function apply(kind,rel){if(!rel)return;const apk=rel.assets.find(a=>a.name.endsWith(".apk")),verText=ver(rel.tag_name);document.querySelectorAll('[data-dl="'+kind+'"]').forEach(a=>a.href=apk.browser_download_url);document.querySelectorAll('[data-ver="'+kind+'"]').forEach(e=>e.textContent=verText)}if(!managed.phone)latest("mahd3v/Frame",false).then(r=>apply("phone",r)).catch(()=>{});if(!managed.tv)latest("mahd3v/FrameTV",false).then(r=>apply("tv",r)).catch(()=>{})}
 
 /* --- live search suggestions --- */
 function liveSuggest(input){
