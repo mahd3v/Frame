@@ -367,6 +367,9 @@ fun App() {
     // پشته برگشت جزئیات: مبدأ دقیق هر عنوان نگه داشته می‌شود؛ تقویم و
     // باکس‌آفیس به همان بخش برمی‌گردند و عنوان مرتبط هم یک‌به‌یک عقب می‌رود.
     var detailBackStack by remember { mutableStateOf<List<Screen>>(emptyList()) }
+    // بخش فعلی کتابخانه (دانلود/تماشا/علاقه‌مندی‌ها/پیگیری/مشاهده‌ها)؛
+    // با رفتن به صفحه اثر از بین نمی‌رود تا برگشت به همان بخش باشد.
+    var libraryTab by remember { mutableIntStateOf(0) }
     val calendarUiState = remember { CalendarUiState() }
     val boxOfficeUiState = remember { BoxOfficeUiState() }
     fun openDetail(movie: Movie, season: Int = 0, episode: Int = 0) {
@@ -768,7 +771,9 @@ fun App() {
                             entry.positionMs))
                     },
                     requireLogin = { screen = Screen.Settings },
-                    openSmart = { openSmart(it) })
+                    openSmart = { openSmart(it) },
+                    initialTab = libraryTab,
+                    onTabChange = { libraryTab = it })
                 is Screen.Settings -> MyFrameScreen(updateMsg) { checkUpdate(true) }
                 is Screen.Notifications -> NotificationsScreen(
                     onBack = { homeRefresh++; screen = Screen.Home },

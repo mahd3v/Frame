@@ -462,9 +462,12 @@ private fun ShareListBar(kind: String, listTitle: String, itemCount: Int) {
 @Composable
 fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     resume: (ContinueEntry) -> Unit, requireLogin: () -> Unit,
-                    openSmart: (Movie) -> Unit = {}) {
+                    openSmart: (Movie) -> Unit = {},
+                    initialTab: Int = 0, onTabChange: (Int) -> Unit = {}) {
     val ctx = LocalContext.current
-    var tab by remember { mutableIntStateOf(0) }
+    // بخش انتخاب‌شده از بیرون نگه داشته می‌شود تا برگشت از صفحه اثر
+    // دقیقاً به همان بخش کتابخانه برگردد، نه اول کتابخانه.
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 4)) }
     var list by remember { mutableStateOf(Library.downloads(ctx)) }
     var continueList by remember { mutableStateOf(Library.continueList(ctx)) }
     var watchlist by remember { mutableStateOf(Library.watchlist(ctx)) }
@@ -573,7 +576,7 @@ fun DownloadsScreen(playLocal: (DownloadEntry) -> Unit, open: (Movie) -> Unit,
                     .forEachIndexed { i, label ->
                         Box(
                             Modifier.weight(1f).clip(RoundedCornerShape(11.dp))
-                                .clickable { tab = i }
+                                .clickable { tab = i; onTabChange(i) }
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center,
                         ) {
